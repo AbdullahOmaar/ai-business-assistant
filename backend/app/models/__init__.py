@@ -16,8 +16,11 @@ from app.models.assistant import (
 from app.models.base import Base, MembershipRole, membership_role_type
 from app.models.catalog import (
     Product,
+    StockCountLine,
+    StockCountSession,
     StockMovement,
     StockMovementIdempotency,
+    StockTransfer,
     Supplier,
 )
 from app.models.finance import (
@@ -104,8 +107,11 @@ __all__ = [
     "RecurringInvoiceSchedule",
     "SalesReturn",
     "SalesReturnLine",
+    "StockCountLine",
+    "StockCountSession",
     "StockMovement",
     "StockMovementIdempotency",
+    "StockTransfer",
     "Supplier",
     "Team",
     "WhatsAppLink",
