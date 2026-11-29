@@ -577,6 +577,27 @@ def test_expired_proposal_reports_expired_and_cannot_approve_or_execute(executio
     assert client.post(f"{_proposals(client, business['id'])}/{proposal_id}/execute").status_code == 410
 
 
+def test_expired_proposal_denies_stranger_before_revealing_expiry(execution_client, business) -> None:
+    """3A-255 C5: authorization precedes the expiry disclosure — a
+    caller who may not execute/cancel the proposal gets 403 even when
+    it expired, while the requester still sees 410. (The route matrix
+    fires the execute/cancel rows minutes after the proposals were
+    created, so the 410 must never leak past the identity check.)"""
+    client, subject = execution_client
+    _as(client, subject, OWNER_A)
+    created = _create(client, business["id"], "customer.create", {"name": "Late customer"})
+    proposal_id = created.json()["id"]
+    _expire_proposal(business["uuid"], proposal_id)
+    _as(client, subject, STAFF_A)
+    assert client.post(f"{_proposals(client, business['id'])}/{proposal_id}/execute").status_code == 403
+    assert client.post(f"{_proposals(client, business['id'])}/{proposal_id}/cancel").status_code == 403
+    _as(client, subject, OWNER_B)
+    assert client.post(f"{_proposals(client, business['id'])}/{proposal_id}/execute").status_code == 403
+    _as(client, subject, OWNER_A)
+    assert client.post(f"{_proposals(client, business['id'])}/{proposal_id}/execute").status_code == 410
+    assert client.post(f"{_proposals(client, business['id'])}/{proposal_id}/cancel").status_code == 410
+
+
 def test_expiry_does_not_mutate_the_stored_row(execution_client, business) -> None:
     """Derived expiry: reading an expired proposal leaves its stored
     status untouched, so denial probes never write."""

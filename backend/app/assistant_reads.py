@@ -1321,8 +1321,12 @@ def _low_stock(
     low = []
     for product in products:
         quantity = _stock_quantity(session, business_id=business_id, product_id=product.id)
-        if quantity <= brief.LOW_STOCK_THRESHOLD:
-            low.append((product, quantity))
+        # 3A-255 C5: the product's own reorder point when set, else the
+        # global threshold — the same rule the morning brief uses.
+        threshold = (product.reorder_point if product.reorder_point is not None
+                     else brief.LOW_STOCK_THRESHOLD)
+        if quantity <= threshold:
+            low.append((product, quantity, threshold))
     threshold = brief.LOW_STOCK_THRESHOLD
     if not low:
         if arabic:
@@ -1337,7 +1341,9 @@ def _low_stock(
     low.sort(key=lambda pair: pair[1])
     lines = [
         f"• {product.name}: {_qty(quantity)}"
-        for product, quantity in low[:_LIST_LIMIT]
+        + (f" (threshold {_qty(threshold)})"
+           if product.reorder_point is not None else "")
+        for product, quantity, threshold in low[:_LIST_LIMIT]
     ]
     if len(low) > _LIST_LIMIT:
         lines.append(f"… +{len(low) - _LIST_LIMIT}")
@@ -1352,7 +1358,7 @@ def _low_stock(
             + "\n".join(lines)
         )
     sources = [_section_source("products")] + [
-        _record_source("product", product) for product, _q in low[:_LIST_LIMIT]
+        _record_source("product", product) for product, _q, _t in low[:_LIST_LIMIT]
     ]
     return ReadAnswer(answer, sources)
 

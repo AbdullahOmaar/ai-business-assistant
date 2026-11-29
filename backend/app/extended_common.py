@@ -190,6 +190,9 @@ class ProductPatch(BaseModel):
     # null clears the pair — the merged validation lives in patch_product).
     second_unit_name: str | None = Field(default=None, max_length=32)
     conversion_factor: Decimal | None = Field(default=None, gt=0, max_digits=14, decimal_places=3)
+    # 3A-255 C5: the per-product reorder threshold (NULL clears it).
+    # An inventory control, so it is owner-only like unit_price.
+    reorder_point: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=3)
     is_stock_tracked: bool | None = None
 
 

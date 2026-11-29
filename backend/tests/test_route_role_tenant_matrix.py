@@ -36,6 +36,7 @@ from app import (
     demo_auth_api,
     employee_payroll_api,
     extended_api,
+    inventory_api,
     orders_api,
     org_api,
     platform_admin_api,
@@ -192,6 +193,26 @@ MATRIX = [
     ("GET", "/api/v1/businesses/{business_id}/transport-entitlements", "deny"),
     ("POST", "/api/v1/businesses/{business_id}/transport-entitlements/{invoice_id}/confirm", "deny"),
     ("POST", "/api/v1/businesses/{business_id}/transport-entitlements/{invoice_id}/dismiss", "deny"),
+    # 3A-255 C5: inventory count sessions, transfers and the low-stock
+    # signal. Opening / counting / closing a session and recording a
+    # transfer are owner-only (every quantity change is an auditable
+    # adjustment); reads and the low-stock list are member-level.
+    # Placement is deliberate: the inventory rows sit AFTER the
+    # assistant cluster and BEFORE the bulk rows (the count session
+    # must open while Product Bulk is still active — the bulk rows
+    # deactivate it). The 5-minute proposal TTL no longer constrains
+    # this placement: execute/cancel check the requester identity
+    # before expiry (see test_expired_proposal_denies_stranger_before_
+    # revealing_expiry), so a late execute row answers 403 either way.
+    ("POST", "/api/v1/businesses/{business_id}/count-sessions", "deny"),
+    ("GET", "/api/v1/businesses/{business_id}/count-sessions", "allow"),
+    ("GET", "/api/v1/businesses/{business_id}/count-sessions/{count_session_id}", "allow"),
+    ("POST", "/api/v1/businesses/{business_id}/count-sessions/{count_session_id}/count", "deny"),
+    ("POST", "/api/v1/businesses/{business_id}/count-sessions/{count_session_id}/close", "deny"),
+    ("POST", "/api/v1/businesses/{business_id}/transfers", "deny"),
+    ("GET", "/api/v1/businesses/{business_id}/transfers", "allow"),
+    ("GET", "/api/v1/businesses/{business_id}/transfers/{transfer_id}", "allow"),
+    ("GET", "/api/v1/businesses/{business_id}/low-stock", "allow"),
     ("GET", "/api/v1/platform-admin/access", "deny"),
     ("GET", "/api/v1/platform-admin/system-status", "deny"),
     ("GET", "/api/v1/platform-admin/overview", "deny"),
@@ -256,6 +277,7 @@ def _live_route_table() -> set[tuple[str, str]]:
         demo_auth_api.router,
         org_api.router,
         orders_api.router,
+        inventory_api.router,
         whatsapp_api.router,
     ):
         for route in router.routes:
@@ -370,6 +392,20 @@ def test_full_route_role_tenant_denial_matrix():
         )
         assert customer_order.status_code == 201, customer_order.text
         customer_order_id = customer_order.json()["id"]
+        # 3A-255 C5: one open count session and one transfer, so the
+        # count-session-id and transfer-id rows fire on real rows.
+        count_session = client.post(
+            f"/api/v1/businesses/{a_id}/count-sessions", json={"note": "Matrix count"},
+        )
+        assert count_session.status_code == 201, count_session.text
+        count_session_id = count_session.json()["id"]
+        transfer = client.post(
+            f"/api/v1/businesses/{a_id}/transfers",
+            json={"product_id": product_id, "quantity": "1",
+                  "from_name": "Warehouse", "to_name": "Store"},
+        )
+        assert transfer.status_code == 201, transfer.text
+        transfer_id = transfer.json()["id"]
         employee = client.post(
             f"/api/v1/businesses/{a_id}/employees",
             json={"name": "Employee A", "monthly_salary": "1000"},
@@ -467,6 +503,8 @@ def test_full_route_role_tenant_denial_matrix():
             "invoice_id": draft_invoice_id,
             "order_id": purchase_order_id,
             "customer_order_id": customer_order_id,
+            "count_session_id": count_session_id,
+            "transfer_id": transfer_id,
             "return_id": random_id,
             "employee_id": employee_id,
             "payroll_id": payroll_id,
@@ -511,6 +549,16 @@ def test_full_route_role_tenant_denial_matrix():
             ("PATCH", "/api/v1/businesses/{business_id}/orders/{customer_order_id}"): {
                 "order_number": "ORD-PROBE-EDIT", "currency_code": "EGP", "customer_id": customer_id,
                 "lines": [{"product_id": product_id, "quantity": "1", "unit_price": "1.00"}],
+            },
+            # 3A-255 C5: the count and transfer bodies must be VALID —
+            # the denial rows expect 403 (owner-only), not a 422 from
+            # body validation, for every denied actor.
+            ("POST", "/api/v1/businesses/{business_id}/count-sessions/{count_session_id}/count"): {
+                "counts": [{"product_id": product_id, "counted_quantity": "10"}],
+            },
+            ("POST", "/api/v1/businesses/{business_id}/transfers"): {
+                "product_id": product_id, "quantity": "1",
+                "from_name": "Warehouse", "to_name": "Store",
             },
             ("POST", "/api/v1/businesses/{business_id}/invoices/issue"): {
                 "invoice_number": "INV-PROBE-ISSUE", "currency_code": "EGP", "customer_id": customer_id,
@@ -970,6 +1018,11 @@ def test_owner_positive_matrix():
             "invoice_id": draft_a_id,
             "order_id": po_a_id,
             "customer_order_id": order_a_id,
+            # 3A-255 C5: the positive fixture seeds nothing for
+            # inventory — these are filled from the loop responses
+            # (open, then transfer) before the id rows fire.
+            "count_session_id": str(uuid4()),
+            "transfer_id": str(uuid4()),
             "return_id": str(uuid4()),
             "employee_id": employee_id,
             "payroll_id": payroll_id,
@@ -1004,6 +1057,20 @@ def test_owner_positive_matrix():
             ("PATCH", "/api/v1/businesses/{business_id}/orders/{customer_order_id}"): {
                 "order_number": "ORD-PROBE-EDIT", "currency_code": "EGP", "customer_id": customer_id,
                 "lines": [{"product_id": product_id, "quantity": "1", "unit_price": "1.00"}],
+            },
+            # 3A-255 C5: the session opens on the two stock-tracked
+            # products (A + Bulk), so the count covers both; Bulk's
+            # system quantity is its untouched opening 10 (variance 0)
+            # and A's variance posts as one adjustment on close.
+            ("POST", "/api/v1/businesses/{business_id}/count-sessions/{count_session_id}/count"): {
+                "counts": [
+                    {"product_id": product_id, "counted_quantity": "10"},
+                    {"product_id": bulk_product_id, "counted_quantity": "10"},
+                ],
+            },
+            ("POST", "/api/v1/businesses/{business_id}/transfers"): {
+                "product_id": product_id, "quantity": "1",
+                "from_name": "Warehouse", "to_name": "Store",
             },
             ("POST", "/api/v1/businesses/{business_id}/invoices/issue"): {
                 "invoice_number": "INV-PROBE-ISSUE", "currency_code": "EGP", "customer_id": customer_id,
@@ -1203,6 +1270,12 @@ def test_owner_positive_matrix():
                     ids["invitation_id"] = items[0]["id"]
             if (method, template) == ("POST", "/api/v1/businesses/{business_id}/sales-returns"):
                 ids["return_id"] = response.json()["id"]
+            # 3A-255 C5: the session and the transfer exist only after
+            # their POST rows fire — the id rows below use these.
+            if (method, template) == ("POST", "/api/v1/businesses/{business_id}/count-sessions"):
+                ids["count_session_id"] = response.json()["id"]
+            if (method, template) == ("POST", "/api/v1/businesses/{business_id}/transfers"):
+                ids["transfer_id"] = response.json()["id"]
 
         as_user("matrix-super-admin")
         for method, template in platform_rows:

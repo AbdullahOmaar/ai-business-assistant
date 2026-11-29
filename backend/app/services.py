@@ -33,6 +33,7 @@ from app.models import (
     Product,
     SalesReturn,
     StockMovement,
+    StockTransfer,
     Supplier,
 )
 from app.security import AuthenticatedPrincipal, authorize_membership
@@ -166,7 +167,12 @@ def record_stock_movement(
     reference_id: UUID | None = None,
 ) -> StockMovement:
     _membership(session, principal, business_id, owner_only=True)
-    allowed = {"opening", "receipt", "sale", "return", "adjustment"}
+    # 3A-255 C5: 'transfer' joins the set — a transfer posts two
+    # movements (out -q, in +q) through record_stock_transfer, never
+    # through the manual endpoint (its input pattern excludes it, so
+    # a transfer can only be created as a pair). Like 'adjustment' it
+    # takes either sign; the negative-stock check below still applies.
+    allowed = {"opening", "receipt", "sale", "return", "adjustment", "transfer"}
     if movement_type not in allowed:
         raise WorkflowError("Unsupported stock movement type")
     if quantity_delta == ZERO:
@@ -197,6 +203,71 @@ def record_stock_movement(
            action="stock.movement_recorded", target_type="stock_movement",
            target_id=movement.id, summary=f"{movement_type}: {quantity_delta}")
     return movement
+
+
+def _current_stock(session: Session, *, business_id: UUID, product_id: UUID) -> Decimal:
+    """Current stock of one product = the signed sum of its movements
+    (the ledger is the source; no quantity is stored on the product)."""
+    total = session.scalar(select(func.coalesce(func.sum(StockMovement.quantity_delta), 0))
+        .where(StockMovement.business_id == business_id,
+               StockMovement.product_id == product_id))
+    return Decimal(str(total or 0))
+
+
+def record_stock_transfer(
+    session: Session, *, principal: AuthenticatedPrincipal, business_id: UUID,
+    product_id: UUID, quantity: Decimal,
+    from_name: str, to_name: str, reason: str | None = None,
+) -> StockTransfer:
+    """Record one transfer between two named points (3A-255 C5).
+
+    The transfer is atomic: the header plus exactly TWO ``transfer``
+    movements (out -q, then in +q) sharing the header's id as their
+    reference, so the business-wide total is preserved and the pair
+    is verifiable in the ledger. The out leg reuses
+    ``record_stock_movement``, whose negative-stock check enforces
+    "the source must have the quantity". Owner-only, like every
+    stock adjustment.
+    """
+    _membership(session, principal, business_id, owner_only=True)
+    if quantity <= ZERO:
+        raise WorkflowError("Transfer quantity must be positive")
+    clean_from = (from_name or "").strip()
+    clean_to = (to_name or "").strip()
+    if not clean_from or not clean_to:
+        raise WorkflowError("Transfer source and destination names are required")
+    product = session.scalars(select(Product).where(
+        Product.id == product_id, Product.business_id == business_id,
+        Product.is_active.is_(True), Product.is_stock_tracked.is_(True),
+    ).with_for_update()).one_or_none()
+    if product is None:
+        raise WorkflowError("Active stock-tracked product not found in this business")
+    transfer = StockTransfer(
+        business_id=business_id, product_id=product_id, quantity=quantity,
+        from_name=clean_from, to_name=clean_to, reason=reason,
+        created_by_subject=principal.subject,
+    )
+    session.add(transfer)
+    session.flush()
+    # Out first: its negative-stock check is the "source must have
+    # the quantity" rule. The in leg then restores the total.
+    record_stock_movement(
+        session, principal=principal, business_id=business_id,
+        product_id=product_id, movement_type="transfer",
+        quantity_delta=-quantity,
+        reason=reason, reference_type="stock_transfer", reference_id=transfer.id,
+    )
+    record_stock_movement(
+        session, principal=principal, business_id=business_id,
+        product_id=product_id, movement_type="transfer",
+        quantity_delta=quantity,
+        reason=reason, reference_type="stock_transfer", reference_id=transfer.id,
+    )
+    _audit(session, business_id=business_id, principal=principal,
+           action="stock.transfer_recorded", target_type="stock_transfer",
+           target_id=transfer.id,
+           summary=f"{quantity} {product.unit} from {clean_from} to {clean_to}")
+    return transfer
 
 
 def _line_base_quantity(line: InvoiceLine) -> Decimal:

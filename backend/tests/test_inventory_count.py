@@ -1,0 +1,294 @@
+"""3A-255 C5 — inventory count sessions, reorder points, low stock (T46).
+
+A count session freezes the system quantity (the signed sum of the
+stock movements ledger) per product at open; the counted quantity is
+entered per product; the variance is COMPUTED (counted - system),
+never typed. Closing posts one ``adjustment`` movement per non-zero
+variance with reference_type 'stock_count' and the session id as its
+reference, and returns the count report. One open session per
+business; adjustments are owner-only.
+
+Reorder points are per-product thresholds (Product.reorder_point);
+the low-stock list is a read-only computed list (current stock <=
+reorder_point), and the morning brief uses the per-product threshold
+when set, falling back to its global threshold when unset.
+"""
+from decimal import Decimal
+from uuid import UUID, uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.main import app
+from app.models import (
+    AuditEvent,
+    Base,
+    BusinessMembership,
+    MembershipRole,
+    StockMovement,
+)
+from app.security import AuthenticatedPrincipal
+
+OWNER = "inventory-count-test-owner"
+STAFF = "inventory-count-test-staff"
+
+
+@pytest.fixture
+def inventory_environment(monkeypatch):
+    engine = create_engine(
+        "sqlite+pysqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    current_subject = {"value": OWNER}
+    previous_factory = getattr(app.state, "session_factory", None)
+    previous_resolver = getattr(app.state, "principal_resolver", None)
+    app.state.session_factory = sessionmaker(bind=engine, expire_on_commit=False)
+    app.state.principal_resolver = lambda request: AuthenticatedPrincipal(current_subject["value"])
+    monkeypatch.delenv("PLATFORM_SUPER_ADMIN_UIDS", raising=False)
+    try:
+        client = TestClient(app)
+        created = client.post("/api/v1/businesses", json={"name": "Count test", "currency_code": "EGP"})
+        assert created.status_code == 201
+        business_id = created.json()["id"]
+        with app.state.session_factory() as session:
+            session.add(BusinessMembership(
+                business_id=UUID(business_id),
+                user_subject=STAFF, role=MembershipRole.STAFF,
+            ))
+            session.commit()
+        yield {"client": client, "business_id": business_id, "subject": current_subject, "engine": engine}
+    finally:
+        if previous_factory is None:
+            if hasattr(app.state, "session_factory"):
+                del app.state.session_factory
+        else:
+            app.state.session_factory = previous_factory
+        if previous_resolver is None:
+            if hasattr(app.state, "principal_resolver"):
+                del app.state.principal_resolver
+        else:
+            app.state.principal_resolver = previous_resolver
+        engine.dispose()
+
+
+def _as(env, subject: str):
+    env["subject"]["value"] = subject
+
+
+def _base(env):
+    return f"/api/v1/businesses/{env['business_id']}"
+
+
+def _make_product(env, *, name="Sand", unit_price="10.00", opening="100"):
+    created = env["client"].post(
+        f"{_base(env)}/products",
+        json={"name": name, "unit_price": unit_price, "is_stock_tracked": True,
+              "opening_quantity": opening},
+    )
+    assert created.status_code == 201, created.text
+    return created.json()
+
+
+def _open_session(env, note=None):
+    return env["client"].post(f"{_base(env)}/count-sessions", json={"note": note} if note else {})
+
+
+def _count(env, session_id, counts):
+    return env["client"].post(
+        f"{_base(env)}/count-sessions/{session_id}/count", json={"counts": counts})
+
+
+def _close(env, session_id):
+    return env["client"].post(f"{_base(env)}/count-sessions/{session_id}/close", json={})
+
+
+def _stock(env, product_id):
+    with app.state.session_factory() as session:
+        rows = session.scalars(select(StockMovement).where(
+            StockMovement.business_id == UUID(env["business_id"]),
+            StockMovement.product_id == UUID(product_id),
+        )).all()
+        return Decimal(str(sum((row.quantity_delta for row in rows), Decimal(0)))), rows
+
+
+def _audits(env, action):
+    with app.state.session_factory() as session:
+        return session.scalars(select(AuditEvent).where(
+            AuditEvent.business_id == UUID(env["business_id"]),
+            AuditEvent.action == action,
+        )).all()
+
+
+def test_open_session_freezes_system_quantities(inventory_environment):
+    env = inventory_environment
+    product = _make_product(env, opening="100")
+    other = _make_product(env, name="Cement", opening="40")
+    response = _open_session(env, note="Year-end count")
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["status"] == "open"
+    assert body["note"] == "Year-end count"
+    lines = {line["product_id"]: line for line in body["lines"]}
+    assert lines[product["id"]]["system_quantity"] == "100.000"
+    assert lines[other["id"]]["system_quantity"] == "40.000"
+    assert lines[product["id"]]["counted_quantity"] is None
+    assert lines[product["id"]]["variance"] is None
+
+
+def test_second_open_session_conflicts(inventory_environment):
+    env = inventory_environment
+    _make_product(env)
+    assert _open_session(env).status_code == 201
+    second = _open_session(env)
+    assert second.status_code == 409, second.text
+
+
+def test_count_and_close_posts_variance_adjustment(inventory_environment):
+    env = inventory_environment
+    product = _make_product(env, opening="100")
+    session_id = _open_session(env).json()["id"]
+    counted = _count(env, session_id, [
+        {"product_id": product["id"], "counted_quantity": "96", "reason": "Damaged bags"},
+    ])
+    assert counted.status_code == 200, counted.text
+    line = counted.json()["lines"][0]
+    assert Decimal(line["counted_quantity"]) == Decimal(96)
+    closed = _close(env, session_id)
+    assert closed.status_code == 200, closed.text
+    body = closed.json()
+    assert body["status"] == "closed"
+    assert body["report"]["lines_counted"] == 1
+    assert body["report"]["variances_posted"] == 1
+    assert Decimal(body["report"]["total_variance"]) == Decimal(-4)
+    assert body["report"]["skipped"] == 0
+    assert Decimal(body["lines"][0]["variance"]) == Decimal(-4)
+    stock, movements = _stock(env, product["id"])
+    assert stock == Decimal(96)
+    adjustments = [m for m in movements if m.movement_type == "adjustment"]
+    assert len(adjustments) == 1
+    assert adjustments[0].quantity_delta == Decimal(-4)
+    assert adjustments[0].reference_type == "stock_count"
+    assert str(adjustments[0].reference_id) == session_id
+    assert adjustments[0].reason == "Damaged bags"
+    assert len(_audits(env, "stock.count_opened")) == 1
+    assert len(_audits(env, "stock.counted")) == 1
+    assert len(_audits(env, "stock.count_closed")) == 1
+
+
+def test_zero_variance_posts_no_adjustment(inventory_environment):
+    env = inventory_environment
+    product = _make_product(env, opening="25")
+    session_id = _open_session(env).json()["id"]
+    assert _count(env, session_id, [
+        {"product_id": product["id"], "counted_quantity": "25"},
+    ]).status_code == 200
+    closed = _close(env, session_id)
+    assert closed.status_code == 200, closed.text
+    assert closed.json()["report"]["variances_posted"] == 0
+    stock, movements = _stock(env, product["id"])
+    assert stock == Decimal(25)
+    assert [m for m in movements if m.movement_type == "adjustment"] == []
+
+
+def test_close_refused_while_lines_uncounted(inventory_environment):
+    env = inventory_environment
+    first = _make_product(env, name="Sand", opening="10")
+    _make_product(env, name="Cement", opening="5")
+    session_id = _open_session(env).json()["id"]
+    assert _count(env, session_id, [
+        {"product_id": first["id"], "counted_quantity": "10"},
+    ]).status_code == 200
+    closed = _close(env, session_id)
+    assert closed.status_code == 422, closed.text
+    # The session is still open and no adjustment was posted.
+    stock, movements = _stock(env, first["id"])
+    assert stock == Decimal(10)
+    assert [m for m in movements if m.movement_type == "adjustment"] == []
+
+
+def test_count_session_requires_owner(inventory_environment):
+    env = inventory_environment
+    _make_product(env)
+    _as(env, STAFF)
+    assert _open_session(env).status_code == 403
+    _as(env, OWNER)
+    session_id = _open_session(env).json()["id"]
+    _as(env, STAFF)
+    assert env["client"].get(f"{_base(env)}/count-sessions").status_code == 200
+    assert env["client"].get(f"{_base(env)}/count-sessions/{session_id}").status_code == 200
+    assert _count(env, session_id, [
+        {"product_id": str(uuid4()), "counted_quantity": "1"},
+    ]).status_code == 403
+    assert _close(env, session_id).status_code == 403
+
+
+def test_count_unknown_product_is_rejected(inventory_environment):
+    env = inventory_environment
+    _make_product(env)
+    session_id = _open_session(env).json()["id"]
+    response = _count(env, session_id, [
+        {"product_id": str(uuid4()), "counted_quantity": "1"},
+    ])
+    assert response.status_code == 422, response.text
+
+
+def test_reorder_point_and_low_stock_list(inventory_environment):
+    env = inventory_environment
+    low = _make_product(env, name="Sand", opening="8")
+    ok = _make_product(env, name="Cement", opening="50")
+    # Staff cannot set a threshold (inventory control, owner-only).
+    _as(env, STAFF)
+    denied = env["client"].patch(
+        f"{_base(env)}/products/{low['id']}", json={"reorder_point": "10"})
+    assert denied.status_code == 403, denied.text
+    _as(env, OWNER)
+    updated = env["client"].patch(
+        f"{_base(env)}/products/{low['id']}", json={"reorder_point": "10"})
+    assert updated.status_code == 200, updated.text
+    assert Decimal(updated.json()["reorder_point"]) == Decimal(10)
+    assert len(_audits(env, "product.reorder_point_set")) == 1
+    # A threshold above current stock does not flag a well-stocked product.
+    env["client"].patch(f"{_base(env)}/products/{ok['id']}", json={"reorder_point": "10"})
+    listed = env["client"].get(f"{_base(env)}/low-stock")
+    assert listed.status_code == 200, listed.text
+    rows = listed.json()
+    assert [row["name"] for row in rows] == ["Sand"]
+    assert Decimal(rows[0]["stock_quantity"]) == Decimal(8)
+    assert Decimal(rows[0]["reorder_point"]) == Decimal(10)
+    assert rows[0]["state"] == "running_low"
+    # Clearing the threshold removes the product from the signal.
+    env["client"].patch(f"{_base(env)}/products/{low['id']}", json={"reorder_point": None})
+    assert env["client"].get(f"{_base(env)}/low-stock").json() == []
+
+
+def test_brief_uses_per_product_threshold(inventory_environment):
+    env = inventory_environment
+    # Stock 40, global threshold 10: without its own threshold this
+    # product would NOT appear; with reorder_point 50 it must.
+    high_threshold = _make_product(env, name="Sand", opening="40")
+    env["client"].patch(
+        f"{_base(env)}/products/{high_threshold['id']}", json={"reorder_point": "50"})
+    # Stock 8, no threshold: appears on the global threshold (10).
+    # (The product is only needed in the DB, not bound to a name.)
+    _make_product(env, name="Cement", opening="8")
+    # Stock 60 with threshold 50: above its own threshold, absent.
+    above = _make_product(env, name="Gravel", opening="60")
+    env["client"].patch(
+        f"{_base(env)}/products/{above['id']}", json={"reorder_point": "50"})
+    response = env["client"].get(f"{_base(env)}/assistant/brief")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["enabled"] is True
+    names = [row["name"] for row in body["low_stock"]]
+    assert "Sand" in names, body["low_stock"]
+    assert "Cement" in names
+    assert "Gravel" not in names
+    sand = next(row for row in body["low_stock"] if row["name"] == "Sand")
+    assert sand["reorder_point"] == "50.000"
+    cement = next(row for row in body["low_stock"] if row["name"] == "Cement")
+    assert cement["reorder_point"] is None
