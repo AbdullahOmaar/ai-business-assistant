@@ -26,6 +26,7 @@ jobs:
       backend_full: ${{ steps.plan.outputs.backend_full }}
       backend_container: ${{ steps.plan.outputs.backend_container }}
       backend_audit: ${{ steps.plan.outputs.backend_audit }}
+      answer_eval: ${{ steps.plan.outputs.answer_eval }}
       migrations: ${{ steps.plan.outputs.migrations }}
       frontend_tests: ${{ steps.plan.outputs.frontend_tests }}
       frontend_full: ${{ steps.plan.outputs.frontend_full }}
@@ -61,6 +62,7 @@ jobs:
           keys = {
               "backend_tests": "false", "backend_full": "false",
               "backend_container": "false", "backend_audit": "false",
+              "answer_eval": "false",
               "migrations": "false", "frontend_tests": "false",
               "frontend_full": "false", "frontend_specs": "",
               "frontend_build": "false", "frontend_audit": "false",
@@ -77,7 +79,7 @@ jobs:
 
           def force_full():
               for key in ("backend_tests", "backend_full", "backend_container",
-                          "backend_audit", "migrations", "frontend_tests",
+                          "backend_audit", "answer_eval", "migrations", "frontend_tests",
                           "frontend_full", "frontend_build", "frontend_audit"):
                   keys[key] = "true"
 
@@ -204,6 +206,21 @@ jobs:
                           keys["backend_container"] = "true"
                       if "backend/requirements.txt" in backend_paths:
                           keys["backend_audit"] = "true"
+                      # The answer-quality golden set guards the assistant's
+                      # deterministic answer surface: it must re-run whenever
+                      # the eval package, its test/CLI, or any assistant
+                      # answer-path module changes.
+                      if any(
+                          p.startswith("backend/answer_eval/")
+                          or p in (
+                              "backend/tests/test_answer_eval.py",
+                              "backend/scripts/run_answer_eval.py",
+                          )
+                          or p.startswith("backend/app/assistant_")
+                          or p.startswith("backend/app/assistant/")
+                          for p in backend_paths
+                      ):
+                          keys["answer_eval"] = "true"
 
                   frontend_paths = [p for p in paths if p.startswith("frontend/")]
                   if frontend_paths:
@@ -409,6 +426,35 @@ jobs:
           name: backend-pytest-results
           path: backend/test-results/pytest.xml
           if-no-files-found: ignore
+
+  answer-eval:
+    name: answer-eval
+    needs: [detect-changes]
+    if: needs.detect-changes.outputs.answer_eval == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+      - name: Verify exact source SHA
+        run: test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r backend/requirements.txt
+      - name: Run the answer-quality golden set
+        working-directory: backend
+        run: python scripts/run_answer_eval.py --threshold 100
 
   frontend-unit-tests:
     name: frontend-unit-tests
@@ -623,6 +669,7 @@ jobs:
     needs:
       - detect-changes
       - backend-accounting
+      - answer-eval
       - frontend-unit-tests
       - frontend-production-build
       - frontend-dependency-audit
@@ -643,6 +690,8 @@ jobs:
           BACKEND_CONTAINER_REQUIRED: ${{ needs.detect-changes.outputs.backend_container }}
           BACKEND_AUDIT: ${{ needs.backend-dependency-audit.result }}
           BACKEND_AUDIT_REQUIRED: ${{ needs.detect-changes.outputs.backend_audit }}
+          EVAL: ${{ needs.answer-eval.result }}
+          EVAL_REQUIRED: ${{ needs.detect-changes.outputs.answer_eval }}
           FRONTEND_TESTS: ${{ needs.frontend-unit-tests.result }}
           FRONTEND_TESTS_REQUIRED: ${{ needs.detect-changes.outputs.frontend_tests }}
           FRONTEND_BUILD: ${{ needs.frontend-production-build.result }}
@@ -668,6 +717,7 @@ jobs:
             fi
           }
           check_job backend-accounting "$BACKEND" "$BACKEND_REQUIRED"
+          check_job answer-eval "$EVAL" "$EVAL_REQUIRED"
           check_job backend-container "$BACKEND_CONTAINER" "$BACKEND_CONTAINER_REQUIRED"
           check_job backend-dependency-audit "$BACKEND_AUDIT" "$BACKEND_AUDIT_REQUIRED"
           check_job frontend-unit-tests "$FRONTEND_TESTS" "$FRONTEND_TESTS_REQUIRED"
