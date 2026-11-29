@@ -55,7 +55,35 @@ const AUDIT_ACTION_KEYS: TranslationKeyMap = {
   "platform.business.activated": "audit.actions.m_1yeuyii",
   "platform.business.deactivated": "audit.actions.m_19x7oma",
   "platform.user_role.granted": "audit.actions.m_1g5x0l2",
-  "platform.user_role.revoked": "audit.actions.m_1a0g454"
+  "platform.user_role.revoked": "audit.actions.m_1a0g454",
+  // 3A-958 D1: actions the trail actually writes (C4 orders, C5 count
+  // sessions and transfers, C6 summaries, payroll payments, transport
+  // entitlements, membership invitations, assistant executions) that
+  // had no label, so the log showed the raw English action name.
+  "order.created": "audit.actions.m_d1a01",
+  "order.updated": "audit.actions.m_d1a02",
+  "order.confirmed": "audit.actions.m_d1a03",
+  "order.cancelled": "audit.actions.m_d1a04",
+  "order.converted": "audit.actions.m_d1a05",
+  "stock.count_opened": "audit.actions.m_d1a06",
+  "stock.counted": "audit.actions.m_d1a07",
+  "stock.count_closed": "audit.actions.m_d1a08",
+  "stock.transfer_recorded": "audit.actions.m_d1a09",
+  "purchase_order.cancelled": "audit.actions.m_d1a10",
+  "purchase_order.updated": "audit.actions.m_d1a11",
+  "credit_note.issued": "audit.actions.m_d1a12",
+  "membership.invitation_created": "audit.actions.m_d1a13",
+  "membership.invitation_accepted": "audit.actions.m_d1a14",
+  "membership.invitation_revoked": "audit.actions.m_d1a15",
+  "product.reorder_point_set": "audit.actions.m_d1a16",
+  "payroll.payment_recorded": "audit.actions.m_d1a17",
+  "transport.entitlement_confirmed": "audit.actions.m_d1a18",
+  "transport.entitlement_dismissed": "audit.actions.m_d1a19",
+  "summary.generated": "audit.actions.m_d1a20",
+  "summary.read": "audit.actions.m_d1a21",
+  "assistant.action_executed": "audit.actions.m_d1a22",
+  "assistant.opt_out_created": "audit.actions.m_d1a23",
+  "assistant.opt_out_deleted": "audit.actions.m_d1a24"
 };
 
 const AUDIT_TARGET_KEYS: TranslationKeyMap = {
@@ -81,7 +109,14 @@ const AUDIT_TARGET_KEYS: TranslationKeyMap = {
   "business_membership": "audit.targets.m_1ygj3zy",
   "membership": "audit.targets.m_5zgvw5",
   "employee": "audit.targets.m_13tf6tx",
-  "payroll": "audit.targets.m_xby7uc"
+  "payroll": "audit.targets.m_xby7uc",
+  // 3A-958 D1: targets the trail actually writes that had no label.
+  "business_invitation": "audit.targets.m_d1t01",
+  "stock_transfer": "audit.targets.m_d1t02",
+  "stock_count_session": "audit.targets.m_d1t03",
+  "customer_order": "audit.targets.m_d1t04",
+  "credit_note": "audit.targets.m_d1t05",
+  "assistant_confirmation_opt_out": "audit.targets.m_d1t06"
 };
 
 export function auditActionLabel(action: string): string {
@@ -90,4 +125,15 @@ export function auditActionLabel(action: string): string {
 
 export function auditTargetLabel(target: string): string {
   return AUDIT_TARGET_KEYS[target] || target;
+}
+
+/** 3A-958 D1: the actor identity the log displays. `actor_subject` is
+ * an opaque provider subject — often an email — and must never render
+ * raw: the display name is the part before "@" (or the subject itself
+ * when it has none), and the role comes from the business's own
+ * memberships, resolved by the shell. */
+export function auditActorShortName(subject: string | null | undefined): string {
+  if (!subject) return '—';
+  const localPart = subject.split('@')[0];
+  return localPart || '—';
 }

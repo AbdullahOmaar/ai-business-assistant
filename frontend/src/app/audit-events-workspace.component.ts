@@ -4,13 +4,13 @@ import { FormsModule } from '@angular/forms';
 import { LocalizationService } from './localization.service';
 import type { AuditEvent } from './api.service';
 import { AbaRecordTableComponent } from './shared/ui/aba-record-table.component';
-import type { AbaRecordTableColumn, AbaRecordTableRow } from './shared/ui/aba-record-table.component';
+import type { AbaRecordTableActionEvent, AbaRecordTableColumn, AbaRecordTableRow } from './shared/ui/aba-record-table.component';
 import { AbaCardComponent } from './shared/ui/aba-card.component';
 import { AbaSectionHeaderComponent } from './shared/ui/aba-section-header.component';
 import { AbaStateMessageComponent } from './shared/ui/aba-state-message.component';
 import { AbaIconComponent } from './shared/ui/aba-icon.component';
 import { AbaFilterBarComponent } from './shared/ui/aba-filter-bar.component';
-import { auditActionLabel, auditTargetLabel } from './audit-labels';
+import { auditActionLabel, auditActorShortName, auditTargetLabel } from './audit-labels';
 
 @Component({
   selector: 'aba-audit-events-workspace',
@@ -31,7 +31,7 @@ import { auditActionLabel, auditTargetLabel } from './audit-labels';
         <span class="count">{{ total }} {{ t('ui.m_187o97') }}</span>
       </aba-section-header>
       <form class="audit-filter-form" (ngSubmit)="loadPage.emit(0)">
-        <aba-filter-bar variant="selects" [foldExtras]="true" [filterLabel]="t('ui.m_11q6v6c')" [clearLabel]="t('ui.m_1np7zc4')" [hasActiveFilter]="!!(action || targetType)" [filterSummary]="filterSummaryText" (clear)="resetFilters()">
+        <aba-filter-bar variant="selects" [foldExtras]="true" [filterLabel]="t('ui.m_11q6v6c')" [clearLabel]="t('ui.m_1np7zc4')" [hasActiveFilter]="!!(action || targetType || startDate || endDate || actor)" [filterSummary]="filterSummaryText" (clear)="resetFilters()">
           <div filterExtras class="audit-filters">
         <label>{{ t('ui.m_16u0xte') }}
           <select name="auditAction" [ngModel]="action" (ngModelChange)="actionChange.emit($event)">
@@ -91,6 +91,30 @@ import { auditActionLabel, auditTargetLabel } from './audit-labels';
             <option value="platform.business.deactivated">{{ t('audit.actions.m_19x7oma') }}</option>
             <option value="platform.user_role.granted">{{ t('audit.actions.m_1g5x0l2') }}</option>
             <option value="platform.user_role.revoked">{{ t('audit.actions.m_1a0g454') }}</option>
+            <option value="order.created">{{ t('audit.actions.m_d1a01') }}</option>
+            <option value="order.updated">{{ t('audit.actions.m_d1a02') }}</option>
+            <option value="order.confirmed">{{ t('audit.actions.m_d1a03') }}</option>
+            <option value="order.cancelled">{{ t('audit.actions.m_d1a04') }}</option>
+            <option value="order.converted">{{ t('audit.actions.m_d1a05') }}</option>
+            <option value="stock.count_opened">{{ t('audit.actions.m_d1a06') }}</option>
+            <option value="stock.counted">{{ t('audit.actions.m_d1a07') }}</option>
+            <option value="stock.count_closed">{{ t('audit.actions.m_d1a08') }}</option>
+            <option value="stock.transfer_recorded">{{ t('audit.actions.m_d1a09') }}</option>
+            <option value="purchase_order.cancelled">{{ t('audit.actions.m_d1a10') }}</option>
+            <option value="purchase_order.updated">{{ t('audit.actions.m_d1a11') }}</option>
+            <option value="credit_note.issued">{{ t('audit.actions.m_d1a12') }}</option>
+            <option value="membership.invitation_created">{{ t('audit.actions.m_d1a13') }}</option>
+            <option value="membership.invitation_accepted">{{ t('audit.actions.m_d1a14') }}</option>
+            <option value="membership.invitation_revoked">{{ t('audit.actions.m_d1a15') }}</option>
+            <option value="product.reorder_point_set">{{ t('audit.actions.m_d1a16') }}</option>
+            <option value="payroll.payment_recorded">{{ t('audit.actions.m_d1a17') }}</option>
+            <option value="transport.entitlement_confirmed">{{ t('audit.actions.m_d1a18') }}</option>
+            <option value="transport.entitlement_dismissed">{{ t('audit.actions.m_d1a19') }}</option>
+            <option value="summary.generated">{{ t('audit.actions.m_d1a20') }}</option>
+            <option value="summary.read">{{ t('audit.actions.m_d1a21') }}</option>
+            <option value="assistant.action_executed">{{ t('audit.actions.m_d1a22') }}</option>
+            <option value="assistant.opt_out_created">{{ t('audit.actions.m_d1a23') }}</option>
+            <option value="assistant.opt_out_deleted">{{ t('audit.actions.m_d1a24') }}</option>
           </select>
         </label>
         <label>{{ t('ui.m_1bu5iqp') }}
@@ -115,12 +139,36 @@ import { auditActionLabel, auditTargetLabel } from './audit-labels';
             <option value="membership">{{ t('audit.targets.m_5zgvw5') }}</option>
             <option value="notification">{{ t('audit.targets.m_1cj9t7u') }}</option>
             <option value="business_setting">{{ t('audit.targets.m_aqfwqav') }}</option>
+            <option value="business_invitation">{{ t('audit.targets.m_d1t01') }}</option>
+            <option value="stock_transfer">{{ t('audit.targets.m_d1t02') }}</option>
+            <option value="stock_count_session">{{ t('audit.targets.m_d1t03') }}</option>
+            <option value="customer_order">{{ t('audit.targets.m_d1t04') }}</option>
+            <option value="credit_note">{{ t('audit.targets.m_d1t05') }}</option>
+            <option value="assistant_confirmation_opt_out">{{ t('audit.targets.m_d1t06') }}</option>
           </select>
         </label>
-        <button class="primary audit-filter-submit" type="submit" [disabled]="loading" [attr.aria-label]="t('ui.m_agqz0i')"><aba-icon name="check" /></button>
+        <label>{{ t('ui.auditLog.from') }}
+          <input type="date" name="auditStartDate" [ngModel]="startDate" (ngModelChange)="startDateChange.emit($event)">
+        </label>
+        <label>{{ t('ui.auditLog.to') }}
+          <input type="date" name="auditEndDate" [ngModel]="endDate" (ngModelChange)="endDateChange.emit($event)">
+        </label>
+        <label>{{ t('ui.auditLog.actor') }}
+          <select name="auditActor" [ngModel]="actor" (ngModelChange)="actorChange.emit($event)">
+            <option value="">{{ t('ui.auditLog.actorAll') }}</option>
+            @for (member of actors; track member.subject) {
+              <option [value]="member.subject">{{ member.label }}</option>
+            }
+          </select>
+        </label>
           </div>
         </aba-filter-bar>
+        <div class="audit-filter-actions">
+          <button class="primary audit-filter-submit" type="submit" [disabled]="loading" [attr.aria-label]="t('ui.m_agqz0i')"><aba-icon name="check" /></button>
+          <button class="secondary" type="button" (click)="exportRequested.emit()" [disabled]="loading || exporting">{{ exporting ? t('ui.auditLog.exporting') : t('ui.auditLog.export') }}</button>
+        </div>
       </form>
+      @if (exportNotice) { <aba-state-message kind="info" [description]="exportNotice" /> }
       @if (error) { <aba-state-message kind="error" [description]="error" /> }
       <aba-record-table
         [ariaLabel]="t('ui.m_j3pe5o')"
@@ -129,7 +177,8 @@ import { auditActionLabel, auditTargetLabel } from './audit-labels';
         [loading]="loading && !events.length"
         [loadingDescription]="t('ui.m_19p9gnl')"
         [emptyTitle]="t('ui.m_1en86jm')"
-        [emptyDescription]="t('ui.m_1f0oymq')" />
+        [emptyDescription]="t('ui.m_1f0oymq')"
+        (rowAction)="openTarget.emit($event)" />
       <div class="audit-pagination">
         <span>{{ offset + 1 }}–{{ offset + events.length }} / {{ total }}</span>
         <div class="pagination-actions">
@@ -144,10 +193,12 @@ import { auditActionLabel, auditTargetLabel } from './audit-labels';
   styles: [`
     :host{display:block;min-width:0}
     .audit-panel{display:grid;gap:16px}
-    .audit-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) auto;gap:9px;align-items:end;padding:14px;background:var(--aba-color-surface-subtle,#f8fafc);border:1px solid var(--aba-color-border,#edf0f5);border-radius:11px}
+    .audit-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;padding:14px;background:var(--aba-color-surface-subtle,#f8fafc);border:1px solid var(--aba-color-border,#edf0f5);border-radius:11px}
     .audit-filters label{display:grid;gap:7px;min-width:0;font-size:12px;font-weight:700;color:var(--aba-color-text-secondary,#374151)}
     .audit-filters select{width:100%;min-width:0;padding:11px 12px;border:1px solid var(--aba-color-border,#d1d5db);border-radius:11px;background:var(--aba-color-surface,#fff);color:var(--aba-color-text-primary,#111827);font:inherit}
-    .audit-filter-submit{display:inline-grid;place-items:center;min-width:44px;min-height:44px;padding:0}
+    .audit-filters input{width:100%;min-width:0;padding:11px 12px;border:1px solid var(--aba-color-border,#d1d5db);border-radius:11px;background:var(--aba-color-surface,#fff);color:var(--aba-color-text-primary,#111827);font:inherit}
+    .audit-filter-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+    .audit-filter-actions button{min-height:44px}
     .count{font-size:10px;font-weight:700;color:var(--aba-color-primary,#0f766e);background:var(--aba-color-primary-soft,#ecfdf5);padding:7px 9px;border-radius:999px;white-space:nowrap}
     .audit-pagination{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;color:var(--aba-color-text-tertiary,#6b7280);font-size:12px}
     .pagination-actions{display:flex;gap:8px;flex-wrap:wrap}
@@ -163,11 +214,22 @@ export class AuditEventsWorkspaceComponent {
   @Input() error = '';
   @Input() action = '';
   @Input() targetType = '';
+  @Input() startDate = '';
+  @Input() endDate = '';
+  @Input() actor = '';
+  @Input() actors: readonly { subject: string; label: string }[] = [];
+  @Input() exporting = false;
+  @Input() exportNotice = '';
   @Input() columns: readonly AbaRecordTableColumn[] = [];
   @Input() rows: readonly AbaRecordTableRow[] = [];
 
   @Output() actionChange = new EventEmitter<string>();
   @Output() targetTypeChange = new EventEmitter<string>();
+  @Output() startDateChange = new EventEmitter<string>();
+  @Output() endDateChange = new EventEmitter<string>();
+  @Output() actorChange = new EventEmitter<string>();
+  @Output() exportRequested = new EventEmitter<void>();
+  @Output() openTarget = new EventEmitter<AbaRecordTableActionEvent>();
   @Output() loadPage = new EventEmitter<number>();
 
   constructor(private readonly localization: LocalizationService) {}
@@ -182,12 +244,20 @@ export class AuditEventsWorkspaceComponent {
     const parts: string[] = [];
     if (this.action) parts.push(this.t(auditActionLabel(this.action)));
     if (this.targetType) parts.push(this.t(auditTargetLabel(this.targetType)));
+    if (this.actor) {
+      const member = this.actors.find(item => item.subject === this.actor);
+      parts.push(member ? member.label : auditActorShortName(this.actor));
+    }
+    if (this.startDate || this.endDate) parts.push(`${this.startDate || '…'} – ${this.endDate || '…'}`);
     return parts.join(' · ');
   }
 
   resetFilters(): void {
     this.actionChange.emit('');
     this.targetTypeChange.emit('');
+    this.startDateChange.emit('');
+    this.endDateChange.emit('');
+    this.actorChange.emit('');
     this.loadPage.emit(0);
   }
 }

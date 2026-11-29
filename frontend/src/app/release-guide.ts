@@ -273,6 +273,19 @@ export const FEATURE_CATALOG = [
     ],
   },
   {
+    id: 'audit',
+    titleKey: "release.catalog.m_d1g01",
+    noteKey: "release.catalog.m_d1g02",
+    features: [
+      {
+        // 3A-958 D1: the interactive activity log — date/actor filters,
+        // business CSV export, and read-only drill-down to the target.
+        titleKey: "release.catalog.m_d1g03",
+        detailKey: "release.catalog.m_d1g04",
+      },
+    ],
+  },
+  {
     id: 'health',
     titleKey: "catalog.m_18z2l5z",
     noteKey: "release.catalog.m_2qe24q",
