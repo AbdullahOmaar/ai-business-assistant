@@ -1037,12 +1037,26 @@ export class ApiService {
   lowStock(businessId: string): Promise<LowStockItem[]> {
     return this.request<LowStockItem[]>(`/api/v1/businesses/${encodeURIComponent(businessId)}/low-stock`);
   }
-  auditEvents(businessId: string, filters: { limit?: number; offset?: number; action?: string; target_type?: string }): Promise<AuditEventPage> {
+  auditEvents(businessId: string, filters: { limit?: number; offset?: number; action?: string; target_type?: string; actor_subject?: string; start_at?: string; end_at?: string }): Promise<AuditEventPage> {
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(filters)) {
       if (value !== undefined && value !== '') params.set(key, String(value));
     }
     return this.request<AuditEventPage>(`/api/v1/businesses/${encodeURIComponent(businessId)}/audit-events?${params.toString()}`);
+  }
+
+  // 3A-958 D1: the business-level audit export mirrors the list
+  // endpoint's filters; the server caps rows and reports truncation.
+  auditEventsCsv(businessId: string, filters: { action?: string; target_type?: string; actor_subject?: string; start_at?: string; end_at?: string; limit?: number } = {}): Promise<{ blob: Blob; truncated: boolean; rowCount: number }> {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(filters)) {
+      if (value !== undefined && value !== '') params.set(key, String(value));
+    }
+    return this.requestBlob(`/api/v1/businesses/${encodeURIComponent(businessId)}/audit-events/export.csv?${params.toString()}`).then(({ blob, response }) => ({
+      blob,
+      truncated: response.headers.get('X-Export-Truncated') === 'true',
+      rowCount: Number(response.headers.get('X-Export-Row-Count') || 0)
+    }));
   }
 
   customerStatement(

@@ -172,6 +172,9 @@ MATRIX = [
     ("DELETE", "/api/v1/businesses/{business_id}/assistant/whatsapp/links/{link_id}", "deny"),
     ("GET", "/api/v1/businesses/{business_id}/customers/{customer_id}/statement", "allow"),
     ("GET", "/api/v1/businesses/{business_id}/audit-events", "deny"),
+    # 3A-958 D1: the business-level audit export mirrors the list
+    # endpoint — owner-only, same filters, a pure read.
+    ("GET", "/api/v1/businesses/{business_id}/audit-events/export.csv", "deny"),
     ("GET", "/api/v1/businesses/{business_id}/operations/health", "deny"),
     ("GET", "/api/v1/businesses/{business_id}/employees", "deny"),
     ("POST", "/api/v1/businesses/{business_id}/employees", "deny"),

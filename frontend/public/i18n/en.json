@@ -1527,6 +1527,18 @@
       "empty": "No scheduled summaries yet — the first one is generated on schedule.",
       "loading": "Loading summaries…",
       "bellWithCount": "Unread summaries: {count}"
+    },
+    "auditLog": {
+      "from": "From date",
+      "to": "To date",
+      "actor": "Actor",
+      "actorAll": "All actors",
+      "export": "Export CSV",
+      "exporting": "Exporting…",
+      "exported": "CSV file downloaded.",
+      "exportedTruncated": "Downloaded the first {count} rows only — narrow the filters to see the rest.",
+      "open": "Open record",
+      "dateRangeError": "The start date must be before the end date."
     }
   },
   "common": {
@@ -1813,7 +1825,11 @@
       "m_cqt8jk": "Customer orders",
       "m_szprfk": "A pre-invoice order inside the invoices tab: the customer orders by product lines (a second unit when enabled), and the order itself never moves stock or money — the owner confirms it, and conversion creates an ordinary draft invoice with the same lines and delivery details; stock is deducted only when the invoice is issued. Delivery details appear only when the business enables “Transport & delivery”.",
       "m_s6d2k9": "Scheduled summaries",
-      "m_s6d2ka": "A management summary generated automatically daily or weekly at a time the owner chooses (default: daily 08:00) — from the same morning-brief indicators: overdue invoices, low stock, recurring items due tomorrow, and sales growth; it arrives as an in-app notification with a bell badge that clears when the notification center opens, and downloads as CSV from a stored snapshot. A missed period is skipped without backfilling, no salary or payroll data appears in any summary, and there is no external channel — WhatsApp, email and push stay owner-reserved."
+      "m_s6d2ka": "A management summary generated automatically daily or weekly at a time the owner chooses (default: daily 08:00) — from the same morning-brief indicators: overdue invoices, low stock, recurring items due tomorrow, and sales growth; it arrives as an in-app notification with a bell badge that clears when the notification center opens, and downloads as CSV from a stored snapshot. A missed period is skipped without backfilling, no salary or payroll data appears in any summary, and there is no external channel — WhatsApp, email and push stay owner-reserved.",
+      "m_d1g01": "Activity log",
+      "m_d1g02": "The interactive business activity log — owners only.",
+      "m_d1g03": "Filters, export, and drill-down",
+      "m_d1g04": "Filter by date and actor, export the filtered trail as CSV, and open the target record (invoice or customer) from its row."
     }
   },
   "catalog": {
@@ -1921,7 +1937,31 @@
       "m_c8b204": "Products bulk-deactivated",
       "m_j0lw40": "Business deleted",
       "m_jlt81r": "Business data exported",
-      "m_8lnrmq": "Account deleted"
+      "m_8lnrmq": "Account deleted",
+      "m_d1a01": "Customer order created",
+      "m_d1a02": "Customer order updated",
+      "m_d1a03": "Customer order confirmed",
+      "m_d1a04": "Customer order cancelled",
+      "m_d1a05": "Customer order converted to invoice",
+      "m_d1a06": "Stock count session opened",
+      "m_d1a07": "Stock counted",
+      "m_d1a08": "Stock count session closed",
+      "m_d1a09": "Stock transfer recorded",
+      "m_d1a10": "Purchase order cancelled",
+      "m_d1a11": "Purchase order updated",
+      "m_d1a12": "Credit note issued",
+      "m_d1a13": "Membership invitation created",
+      "m_d1a14": "Membership invitation accepted",
+      "m_d1a15": "Membership invitation revoked",
+      "m_d1a16": "Reorder point set",
+      "m_d1a17": "Payroll payment recorded",
+      "m_d1a18": "Transport entitlement confirmed",
+      "m_d1a19": "Transport entitlement dismissed",
+      "m_d1a20": "Scheduled summary generated",
+      "m_d1a21": "Summaries marked read",
+      "m_d1a22": "Assistant action executed",
+      "m_d1a23": "Confirmation opt-out created",
+      "m_d1a24": "Confirmation opt-out deleted"
     },
     "targets": {
       "m_1nfhuv2": "Invoice",
@@ -1946,7 +1986,13 @@
       "m_c3b1a05": "Cashbox entry",
       "m_c3b1a06": "Cashbox closing",
       "m_c8d107": "Department",
-      "m_c8d108": "Team"
+      "m_c8d108": "Team",
+      "m_d1t01": "Membership invitation",
+      "m_d1t02": "Stock transfer",
+      "m_d1t03": "Stock count session",
+      "m_d1t04": "Customer order",
+      "m_d1t05": "Credit note",
+      "m_d1t06": "Confirmation opt-out"
     }
   },
   "invoiceDraft": {

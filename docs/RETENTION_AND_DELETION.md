@@ -53,6 +53,32 @@ from the app or CI):
 After the purge, the business's data is gone, including its audit
 trail — the purge evidence line is the surviving record.
 
+## Audit trail retention (3A-958 D1)
+
+Audit events (`audit_events`) are the business's own records of what
+happened, and they live exactly as long as the business does:
+
+- **Retained for the life of the business.** There is no separate
+  retention window and no scheduled purge job for the audit trail in
+  v1 — an automated delete of audit history is a destructive act
+  that needs its own design (E10 covers retention/archiving
+  programs). The app never edits or deletes individual events; the
+  only writes are new rows.
+- **Deleted with the business.** A soft-deleted business keeps its
+  trail through the 30-day retention window (restorable with the
+  business); the purge deletes the trail with every other
+  business-scoped row.
+- **Included in the full export.** The business export carries the
+  audit events, so the owner always has a portable copy.
+- **A departing member's events stay.** Removing a membership (or
+  deleting an account) never rewrites history: the past events stay,
+  with the actor subject preserved — the display resolves the name
+  and role from the business's memberships at read time, and a
+  subject with no current membership shows its short name alone.
+- **Read access stays owner-only.** The trail is readable only by
+  workspace owners, at the API and in the UI; the business-level
+  CSV export is owner-only too.
+
 ## The full export — verifiable
 
 `GET /api/v1/businesses/{business_id}/export` (owner only) returns

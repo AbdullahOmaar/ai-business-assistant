@@ -162,11 +162,11 @@ test('feature catalogue covers every current user-facing destination group', () 
   for (const id of [
     'workspace', 'customers', 'products', 'invoices', 'payments', 'finance',
     'employees-payroll', 'assistant', 'admin', 'suppliers', 'purchasing',
-    'notifications', 'recurring', 'taxes', 'integrity', 'health',
+    'notifications', 'recurring', 'taxes', 'integrity', 'health', 'audit',
   ]) {
     assert.ok(ids.has(id), `Current destination is missing from the feature guide: ${id}`);
   }
-  assert.equal(ids.size, 16);
+  assert.equal(ids.size, 17);
 });
 
 test('feature guide preserves operational and financial limitations', () => {

@@ -4,11 +4,13 @@ Extracted verbatim from extended_api.py; the endpoints register
 on the one shared router from extended_common, and extended_api.py
 imports this module in the original registration order.
 """
+import csv
+import io
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import UUID
 
-from fastapi import Depends, HTTPException, Query
+from fastapi import Depends, HTTPException, Query, Response
 from sqlalchemy import (
     Numeric,
     String,
@@ -545,6 +547,7 @@ def list_audit_events(
     offset: int = Query(default=0, ge=0),
     action: str | None = Query(default=None, min_length=1, max_length=80),
     target_type: str | None = Query(default=None, min_length=1, max_length=80),
+    actor_subject: str | None = Query(default=None, min_length=1, max_length=128),
     start_at: datetime | None = None,
     end_at: datetime | None = None,
     session: Session = Depends(get_session),
@@ -565,6 +568,8 @@ def list_audit_events(
             statement = statement.where(AuditEvent.action == action)
         if target_type is not None:
             statement = statement.where(AuditEvent.target_type == target_type)
+        if actor_subject is not None:
+            statement = statement.where(AuditEvent.actor_subject == actor_subject)
         if start_at is not None:
             statement = statement.where(AuditEvent.created_at >= start_at)
         if end_at is not None:
@@ -592,6 +597,92 @@ def list_audit_events(
             "limit": limit,
             "offset": offset,
         }
+    except AuthorizationError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+
+def _audit_export_iso(value: datetime | None) -> str | None:
+    return value.isoformat() if value else None
+
+
+def _audit_export_csv_safe_cell(value: object | None) -> str:
+    """Neutralize spreadsheet formulas in untrusted CSV text cells (mirror of the platform export)."""
+    text_value = "" if value is None else str(value)
+    significant = text_value.lstrip(" \t\r\n")
+    if text_value.startswith(("\t", "\r", "\n")) or significant.startswith(("=", "+", "-", "@")):
+        return "'" + text_value
+    return text_value
+
+
+@router.get("/audit-events/export.csv")
+def export_business_audit_events(
+    business_id: UUID,
+    limit: int = Query(default=1000, ge=1, le=5000),
+    action: str | None = Query(default=None, min_length=1, max_length=80),
+    target_type: str | None = Query(default=None, min_length=1, max_length=80),
+    actor_subject: str | None = Query(default=None, min_length=1, max_length=128),
+    start_at: datetime | None = None,
+    end_at: datetime | None = None,
+    session: Session = Depends(get_session),
+    principal: AuthenticatedPrincipal = Depends(get_principal),
+) -> Response:
+    """Export the filtered business audit trail as CSV; only workspace owners may export it.
+
+    Same columns and response headers as the platform-admin export
+    (GET /platform-admin/audit-events/export.csv); the business
+    columns are constant here but kept so the two exports stay
+    interchangeable. A pure read — exporting writes no audit row.
+    """
+    try:
+        authorize_membership(
+            session,
+            principal=principal,
+            business_id=business_id,
+            allowed_roles={MembershipRole.OWNER},
+        )
+        if start_at is not None and end_at is not None and start_at > end_at:
+            raise HTTPException(status_code=422, detail="start_at must be earlier than or equal to end_at")
+        statement = select(AuditEvent, Business.name).join(
+            Business, Business.id == AuditEvent.business_id
+        ).where(AuditEvent.business_id == business_id)
+        if action is not None:
+            statement = statement.where(AuditEvent.action == action)
+        if target_type is not None:
+            statement = statement.where(AuditEvent.target_type == target_type)
+        if actor_subject is not None:
+            statement = statement.where(AuditEvent.actor_subject == actor_subject)
+        if start_at is not None:
+            statement = statement.where(AuditEvent.created_at >= start_at)
+        if end_at is not None:
+            statement = statement.where(AuditEvent.created_at <= end_at)
+        rows = session.execute(
+            statement.order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc()).limit(limit + 1)
+        ).all()
+        truncated = len(rows) > limit
+        rows = rows[:limit]
+        output = io.StringIO(newline="")
+        writer = csv.writer(output, lineterminator="\r\n")
+        writer.writerow(("created_at", "action", "actor_subject", "business_id", "business_name", "target_type", "target_id"))
+        for event, business_name in rows:
+            writer.writerow((
+                _audit_export_csv_safe_cell(_audit_export_iso(event.created_at)),
+                _audit_export_csv_safe_cell(event.action),
+                _audit_export_csv_safe_cell(event.actor_subject),
+                _audit_export_csv_safe_cell(str(event.business_id)),
+                _audit_export_csv_safe_cell(business_name),
+                _audit_export_csv_safe_cell(event.target_type),
+                _audit_export_csv_safe_cell(event.target_id),
+            ))
+        return Response(
+            content="\ufeff" + output.getvalue(),
+            media_type="text/csv; charset=utf-8",
+            headers={
+                "Content-Disposition": 'attachment; filename="audit-events.csv"',
+                "Cache-Control": "no-store",
+                "X-Export-Row-Count": str(len(rows)),
+                "X-Export-Truncated": "true" if truncated else "false",
+            },
+        )
     except AuthorizationError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 

@@ -2,13 +2,13 @@ import { CommonModule } from '@angular/common';
 import { LocalizationService } from './localization.service';
 import { Component, ElementRef, HostListener, OnDestroy, OnInit, ViewChild, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ApiService, ApiRequestError, AuditEvent, Business, Customer, CustomerStatement, Dashboard, DataIntegrityReport, Expense, Invoice, InvoiceDetail, Payment, Product, NotificationRecord, OperationalHealth, PurchaseOrder, RecurringInvoiceSchedule, Supplier } from './api.service';
+import { ApiService, ApiRequestError, AuditEvent, Business, Customer, CustomerStatement, Dashboard, DataIntegrityReport, Expense, Invoice, InvoiceDetail, Payment, Product, NotificationRecord, OperationalHealth, PurchaseOrder, RecurringInvoiceSchedule, Supplier, WorkspaceMembership } from './api.service';
 import { AuthService, type AuthUserSnapshot } from './auth.service';
 import { createServiceWorkerUpdateHandler } from './service-worker-update';
 import { WorkspaceLoadGuard, isCurrentTenantRequest, type TenantRequestContext, runTenantScopedRequest } from './workspace-load-guard';
 import { APP_BUILD_INFO } from './build-info';
 import { buildCsv } from './csv-export';
-import { auditActionLabel as formatAuditActionLabel, auditTargetLabel as formatAuditTargetLabel } from './audit-labels';
+import { auditActionLabel as formatAuditActionLabel, auditActorShortName, auditTargetLabel as formatAuditTargetLabel } from './audit-labels';
 import { filterCustomers, filterExpenses, filterInvoices, filterNotifications, filterProducts, filterPurchaseOrders, filterRecurringSchedules, firstRecordPage, mergeRecordPage } from './record-filters';
 import { countInvoiceStatuses, paginateInvoiceRecords, sortInvoiceRecords, type InvoiceSortDirection, type InvoiceSortKey, type InvoiceStatusCounts } from './invoice-list';
 import { PlatformAdminComponent } from './platform-admin.component';
@@ -858,10 +858,21 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
                   [error]="auditError"
                   [action]="auditAction"
                   [targetType]="auditTargetType"
+                  [startDate]="auditStartDate"
+                  [endDate]="auditEndDate"
+                  [actor]="auditActor"
+                  [actors]="auditActorOptions"
+                  [exporting]="auditExporting"
+                  [exportNotice]="auditExportNotice"
                   [columns]="auditTableColumns"
                   [rows]="auditTableRows"
                   (actionChange)="auditAction=$event"
                   (targetTypeChange)="auditTargetType=$event"
+                  (startDateChange)="auditStartDate=$event"
+                  (endDateChange)="auditEndDate=$event"
+                  (actorChange)="auditActor=$event"
+                  (exportRequested)="exportAuditEvents()"
+                  (openTarget)="openAuditTarget($event)"
                   (loadPage)="loadAuditEvents($event)" />
               } @placeholder {
                 <aba-defer-placeholder [description]="t('ui.m_1oo6dkn')" />
@@ -1076,6 +1087,15 @@ export class AppComponent implements OnInit, OnDestroy {
   auditError = '';
   auditAction = '';
   auditTargetType = '';
+  // 3A-958 D1: date-range + actor filters, the business's own
+  // memberships for actor identity, and the CSV export state.
+  auditStartDate = '';
+  auditEndDate = '';
+  auditActor = '';
+  auditActors: WorkspaceMembership[] = [];
+  auditExporting = false;
+  auditExportNotice = '';
+  private auditActorsBusinessId = '';
   businesses: Business[] = [];
   business: Business | null = null;
   selectedBusinessId = '';
@@ -1092,6 +1112,7 @@ export class AppComponent implements OnInit, OnDestroy {
   statementFromDate = '';
   statementToDate = '';
   private readonly auditLoadGuard = new WorkspaceLoadGuard();
+  private readonly auditActorsLoadGuard = new WorkspaceLoadGuard();
   private readonly statementLoadGuard = new WorkspaceLoadGuard();
   customersHasMore = false;
   productsHasMore = false;
@@ -1597,8 +1618,36 @@ export class AppComponent implements OnInit, OnDestroy {
   ]; }
   get auditTableRows(): readonly AbaRecordTableRow[] { return this.auditEvents.map(item=>({id:item.id,cells:{
     date:this.formatRecordDate(item.created_at,'short'),action:this.auditActionLabel(item.action),target:this.auditTargetLabel(item.target_type),
-    recordId:item.target_id||'—',actor:item.actor_subject||'—',
-  }})); }
+    recordId:item.target_id||'—',actor:this.auditActorLabel(item.actor_subject),
+  },
+  // 3A-958 D1: drill-down is read-only and only where a viewer exists
+  // (invoice detail drawer, customer statement); every other target
+  // renders with no action — never a broken link.
+  actions: item.target_id && (item.target_type === 'invoice' || item.target_type === 'customer')
+    ? [{id:'open',label:this.t('ui.auditLog.open')}] : undefined,
+  })); }
+
+  /** 3A-958 D1: the actor filter options — one per membership of this
+   * business, labelled with the same short name + role the rows use. */
+  get auditActorOptions(): readonly { subject: string; label: string }[] {
+    return this.auditActors.map(member => ({
+      subject: member.user_subject,
+      label: this.auditActorLabel(member.user_subject),
+    }));
+  }
+
+  /** 3A-958 D1: the actor renders as a short name + role from this
+   * business's own memberships — never the raw subject, and never an
+   * identity from another business. A subject with no membership here
+   * (departed member, system actor) shows its short name alone. */
+  auditActorLabel(subject: string | null): string {
+    if (!subject) return '—';
+    const name = auditActorShortName(subject);
+    const membership = this.auditActors.find(item => item.user_subject === subject);
+    if (!membership) return name;
+    const roleLabel = this.t(membership.role === 'owner' ? 'team.owner' : 'team.staff');
+    return `${name} · ${roleLabel}`;
+  }
 
 
   exportCurrentList(): void {
@@ -1944,6 +1993,7 @@ export class AppComponent implements OnInit, OnDestroy {
     // block can still mutate loading state while a new identity is being resolved.
     this.workspaceLoadGuard.invalidate();
     this.auditLoadGuard.invalidate();
+    this.auditActorsLoadGuard.invalidate();
     this.statementLoadGuard.invalidate();
     this.auditEvents = [];
     this.auditTotal = 0;
@@ -1952,6 +2002,13 @@ export class AppComponent implements OnInit, OnDestroy {
     this.auditError = '';
     this.auditAction = '';
     this.auditTargetType = '';
+    this.auditStartDate = '';
+    this.auditEndDate = '';
+    this.auditActor = '';
+    this.auditActors = [];
+    this.auditActorsBusinessId = '';
+    this.auditExporting = false;
+    this.auditExportNotice = '';
     this.customerStatement = null;
     this.statementLoading = false;
     this.statementError = '';
@@ -2842,6 +2899,12 @@ export class AppComponent implements OnInit, OnDestroy {
 
   async loadAuditEvents(offset = 0): Promise<void> {
     if (!this.business || this.business.role !== 'owner' || !this.signedIn || !this.currentAuthUid) return;
+    // 3A-958 D1: a reversed range is a handled message, never a
+    // request the server would reject.
+    if (this.auditStartDate && this.auditEndDate && this.auditStartDate > this.auditEndDate) {
+      this.auditError = this.t('ui.auditLog.dateRangeError');
+      return;
+    }
     const requestVersion = this.auditLoadGuard.begin();
     const businessId = this.business.id;
     const requestContext = {
@@ -2864,11 +2927,15 @@ export class AppComponent implements OnInit, OnDestroy {
 
     this.auditLoading = true;
     this.auditError = '';
+    this.auditExportNotice = '';
     try {
       const result = await this.api.auditEvents(businessId, {
         limit: 50, offset,
         action: this.auditAction.trim() || undefined,
-        target_type: this.auditTargetType.trim() || undefined
+        target_type: this.auditTargetType.trim() || undefined,
+        actor_subject: this.auditActor.trim() || undefined,
+        start_at: this.auditStartDate ? `${this.auditStartDate}T00:00:00Z` : undefined,
+        end_at: this.auditEndDate ? `${this.auditEndDate}T23:59:59Z` : undefined
       });
       if (!isCurrentRequest()) return;
       this.auditEvents = result.items;
@@ -2881,6 +2948,108 @@ export class AppComponent implements OnInit, OnDestroy {
       this.auditError = this.message(error);
     } finally {
       if (this.auditLoadGuard.isLatest(requestVersion)) this.auditLoading = false;
+    }
+  }
+
+  /** 3A-958 D1: the actor filter and the actor identity both resolve
+   * from this business's own memberships — loaded once per business,
+   * owner-only, and never shared across businesses. */
+  async loadAuditActors(): Promise<void> {
+    if (!this.business || this.business.role !== 'owner' || !this.signedIn || !this.currentAuthUid) return;
+    const businessId = this.business.id;
+    if (this.auditActorsBusinessId === businessId && this.auditActors.length) return;
+    const requestVersion = this.auditActorsLoadGuard.begin();
+    const requestContext = {
+      workspaceId: businessId,
+      userId: this.currentAuthUid,
+      role: this.business.role ?? null,
+      signedIn: this.signedIn,
+    };
+    const isCurrentRequest = (): boolean => isCurrentTenantRequest(
+      this.auditActorsLoadGuard,
+      requestVersion,
+      requestContext,
+      {
+        workspaceId: this.business?.id ?? '',
+        userId: this.currentAuthUid,
+        role: this.business?.role ?? null,
+        signedIn: this.signedIn,
+      },
+    );
+    try {
+      const memberships = await this.api.businessMemberships(businessId);
+      if (!isCurrentRequest()) return;
+      this.auditActors = memberships;
+      this.auditActorsBusinessId = businessId;
+    } catch {
+      // Identity resolution is a progressive enhancement: a failed
+      // membership load leaves the short names standing and never
+      // blocks the log itself.
+      if (!isCurrentRequest()) return;
+      this.auditActors = [];
+      this.auditActorsBusinessId = '';
+    }
+  }
+
+  /** 3A-958 D1: download the filtered trail as CSV with the same
+   * filters the list shows. A truncated export says so in the notice;
+   * a failed export is a handled error, never a raw failure. */
+  async exportAuditEvents(): Promise<void> {
+    if (!this.business || this.business.role !== 'owner' || !this.signedIn || this.auditExporting) return;
+    if (this.auditStartDate && this.auditEndDate && this.auditStartDate > this.auditEndDate) {
+      this.auditError = this.t('ui.auditLog.dateRangeError');
+      return;
+    }
+    const businessId = this.business.id;
+    this.auditExporting = true;
+    this.auditError = '';
+    this.auditExportNotice = '';
+    try {
+      const result = await this.api.auditEventsCsv(businessId, {
+        action: this.auditAction.trim() || undefined,
+        target_type: this.auditTargetType.trim() || undefined,
+        actor_subject: this.auditActor.trim() || undefined,
+        start_at: this.auditStartDate ? `${this.auditStartDate}T00:00:00Z` : undefined,
+        end_at: this.auditEndDate ? `${this.auditEndDate}T23:59:59Z` : undefined
+      });
+      const url = URL.createObjectURL(result.blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = 'audit-events.csv';
+      anchor.click();
+      URL.revokeObjectURL(url);
+      this.auditExportNotice = result.truncated
+        ? this.t('ui.auditLog.exportedTruncated', { count: result.rowCount })
+        : this.t('ui.auditLog.exported');
+    } catch (error) {
+      this.auditError = this.message(error);
+    } finally {
+      this.auditExporting = false;
+    }
+  }
+
+  /** 3A-958 D1: drill-down from a log row to its target record,
+   * read-only. Only invoice and customer targets have a viewer; the
+   * table offers no action for any other target. */
+  async openAuditTarget(event: AbaRecordTableActionEvent): Promise<void> {
+    if (event.actionId !== 'open') return;
+    const item = this.auditEvents.find(entry => entry.id === event.rowId);
+    if (!item || !item.target_id) return;
+    if (!this.business || !this.signedIn) return;
+    const businessId = this.business.id;
+    if (item.target_type === 'invoice') {
+      try {
+        const detail = await this.api.invoiceDetail(businessId, item.target_id);
+        this.setTab('invoices');
+        await this.openInvoiceDetails(detail);
+      } catch (error) {
+        this.auditError = this.message(error);
+      }
+      return;
+    }
+    if (item.target_type === 'customer') {
+      this.setTab('customers');
+      await this.openCustomerStatementById(item.target_id);
     }
   }
 
@@ -2964,7 +3133,7 @@ export class AppComponent implements OnInit, OnDestroy {
     this.syncWorkspaceUrl(tab);
     this.error = tab === 'overview' && this.homeDashboardError ? this.homeDashboardError : '';
     this.mobileMoreOpen = false;
-    if (tab === 'audit') void this.loadAuditEvents(0);
+    if (tab === 'audit') { void this.loadAuditEvents(0); void this.loadAuditActors(); }
     if (tab === 'purchases') { void this.loadSuppliers(); void this.loadPurchaseOrders(); }
     if (tab === 'health' && this.business?.role === 'owner') void this.loadOperationalHealth();
   }
