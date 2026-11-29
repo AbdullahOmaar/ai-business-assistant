@@ -1,4 +1,5 @@
 """FastAPI application entry point and production runtime configuration."""
+import asyncio
 import os
 from uuid import uuid4
 
@@ -13,6 +14,8 @@ from app.bulk_api import router as bulk_router
 from app.core_features_api import router as core_features_router
 from app.database import create_database_engine
 from app.demo_auth_api import router as demo_auth_router
+from app.durable_engine import serve_local_queue_forever
+from app.durable_runs_api import router as durable_runs_router
 from app.employee_payroll_api import router as employee_payroll_router
 from app.extended_api import router as extended_business_router
 from app.firebase_auth import configure_firebase_auth
@@ -43,6 +46,7 @@ def _interactive_docs_enabled() -> bool:
 
 
 _DOCS_ENABLED = _interactive_docs_enabled()
+
 
 app = FastAPI(
     title="AI Business Assistant API",
@@ -91,6 +95,7 @@ app.include_router(employee_payroll_router)
 app.include_router(orders_router)
 app.include_router(inventory_router)
 app.include_router(summaries_router)
+app.include_router(durable_runs_router)
 app.include_router(org_router)
 app.include_router(demo_auth_router)
 app.include_router(bulk_router)
@@ -99,8 +104,15 @@ app.include_router(whatsapp_webhook_router)
 
 
 @app.on_event("startup")
-def configure_runtime() -> None:
-    """Initialize production dependencies only when explicitly configured."""
+async def configure_runtime() -> None:
+    """Initialize production dependencies only when explicitly configured.
+
+    Async (not sync) on purpose: it also starts the durable engine's
+    local queue consumer, which must be entered in a task that
+    outlives every request (see ``serve_local_queue_forever``) — a
+    sync handler runs in a threadpool with no event loop to create
+    that task on. On Vercel the consumer is a no-op.
+    """
     if os.getenv("DATABASE_URL", "").strip():
         engine = create_database_engine()
         app.state.database_engine = engine
@@ -108,10 +120,29 @@ def configure_runtime() -> None:
             bind=engine, autoflush=False, expire_on_commit=False
         )
     configure_firebase_auth(app)
+    stop = asyncio.Event()
+    queue_task = asyncio.create_task(serve_local_queue_forever(stop))
+    app.state.durable_queue_stop = stop
+    app.state.durable_queue_task = queue_task
+    # Fail fast if the local queue consumer cannot start (a broken
+    # SDK upgrade must not silently park every run): give the task a
+    # moment to enter the service, then surface its exception. A task
+    # that already finished cleanly is the non-local world.
+    for _ in range(40):
+        if queue_task.done():
+            break
+        await asyncio.sleep(0.05)
+    if queue_task.done() and queue_task.exception() is not None:
+        raise queue_task.exception()
 
 
 @app.on_event("shutdown")
-def close_runtime() -> None:
+async def close_runtime() -> None:
+    stop = getattr(app.state, "durable_queue_stop", None)
+    queue_task = getattr(app.state, "durable_queue_task", None)
+    if stop is not None and queue_task is not None and not queue_task.done():
+        stop.set()
+        await queue_task
     engine = getattr(app.state, "database_engine", None)
     if engine is not None:
         engine.dispose()

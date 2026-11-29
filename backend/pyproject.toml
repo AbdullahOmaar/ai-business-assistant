@@ -13,7 +13,13 @@ dependencies = [
     "python-dotenv>=1.0,<2.0",
     "firebase-admin>=6.5,<8.0",
     "sentry-sdk[fastapi]>=2.0,<3.0",
+    # D2 (3A-960): Vercel Workflow SDK 5.x (Python) — the durable
+    # assistant engine. Pinned <0.14 while the SDK is beta.
+    "vercel-workflow>=0.13.2,<0.14",
 ]
+
+[[tool.vercel.workflows]]
+entrypoint = "app.durable_engine:wf"
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

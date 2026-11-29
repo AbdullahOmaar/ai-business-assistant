@@ -34,6 +34,7 @@ from app import (
     bulk_api,
     core_features_api,
     demo_auth_api,
+    durable_runs_api,
     employee_payroll_api,
     extended_api,
     inventory_api,
@@ -45,7 +46,13 @@ from app import (
     whatsapp_api,
 )
 from app.main import app
-from app.models import Base, BusinessMembership, MembershipRole, WhatsAppLink
+from app.models import (
+    Base,
+    BusinessMembership,
+    DurableRun,
+    MembershipRole,
+    WhatsAppLink,
+)
 from app.security import AuthenticatedPrincipal
 
 # staff: "allow" = membership suffices (expect 200/201); "deny" = owner-only
@@ -227,6 +234,19 @@ MATRIX = [
     ("GET", "/api/v1/businesses/{business_id}/summaries/{summary_id}", "allow"),
     ("POST", "/api/v1/businesses/{business_id}/summaries/read-all", "allow"),
     ("GET", "/api/v1/businesses/{business_id}/summaries/{summary_id}.csv", "allow"),
+    # 3A-960 D2: durable runs — starting a run, listing runs, reading
+    # a run, and the routing + lifecycle reads are member-level;
+    # changing the routing and approving a run are owner-only, and
+    # cancelling is the requester or an owner (the seeded run's
+    # requester is owner-a, so STAFF is denied on both).
+    ("POST", "/api/v1/businesses/{business_id}/durable-runs/month-end", "allow"),
+    ("GET", "/api/v1/businesses/{business_id}/durable-runs", "allow"),
+    ("GET", "/api/v1/businesses/{business_id}/durable-runs/model-routing", "allow"),
+    ("PUT", "/api/v1/businesses/{business_id}/durable-runs/model-routing", "deny"),
+    ("GET", "/api/v1/businesses/{business_id}/durable-runs/model-lifecycle", "allow"),
+    ("GET", "/api/v1/businesses/{business_id}/durable-runs/{run_id}", "allow"),
+    ("POST", "/api/v1/businesses/{business_id}/durable-runs/{run_id}/approve", "deny"),
+    ("POST", "/api/v1/businesses/{business_id}/durable-runs/{run_id}/cancel", "deny"),
     ("GET", "/api/v1/platform-admin/access", "deny"),
     ("GET", "/api/v1/platform-admin/system-status", "deny"),
     ("GET", "/api/v1/platform-admin/overview", "deny"),
@@ -293,6 +313,7 @@ def _live_route_table() -> set[tuple[str, str]]:
         orders_api.router,
         inventory_api.router,
         summaries_api.router,
+        durable_runs_api.router,
         whatsapp_api.router,
     ):
         for route in router.routes:
@@ -313,16 +334,40 @@ def test_route_table_matches_matrix_registry():
 
 
 def test_full_route_role_tenant_denial_matrix():
-    engine = create_engine(
-        "sqlite+pysqlite://",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
+    import os
+    import tempfile
+    import time
+
+    # 3A-960 D2: the durable steps open their own session from
+    # DATABASE_URL (they may run in a different process from the
+    # API), so this pass uses a FILE db the steps can see — an
+    # in-memory db would be invisible to them. Same shape as the
+    # positive pass below: on CI DATABASE_URL already points at the
+    # disposable PostgreSQL and startup wires the app to it, so the
+    # file db stands only locally. Both vars are saved + restored.
+    tmp = tempfile.mkdtemp(prefix="aiba-matrix-denial-test-")
+    db_path = os.path.join(tmp, "matrix.db")
+    previous_database_url = os.environ.get("DATABASE_URL")
+    previous_workflow_data_dir = os.environ.get("WORKFLOW_LOCAL_DATA_DIR")
+    os.environ["WORKFLOW_LOCAL_DATA_DIR"] = os.path.join(tmp, "workflow-data")
+    existing_url = (previous_database_url or "").strip()
+    use_env_db = bool(existing_url)
+    if use_env_db:
+        engine = create_engine(existing_url)
+    else:
+        engine = create_engine(
+            f"sqlite+pysqlite:///{db_path}",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
     Base.metadata.create_all(engine)
     previous_factory = getattr(app.state, "session_factory", None)
     previous_resolver = getattr(app.state, "principal_resolver", None)
     app.state.session_factory = sessionmaker(bind=engine, expire_on_commit=False)
-    subject = {"value": "matrix-owner-a"}
+    # Distinct owner subject for this test: CI shares one PostgreSQL
+    # database across tests, so the positive pass (same subject) would
+    # otherwise see this test's business in its workspace list.
+    subject = {"value": "matrix-owner-a-denial"}
     authenticated = {"value": True}
 
     def resolver(request):
@@ -332,449 +377,536 @@ def test_full_route_role_tenant_denial_matrix():
 
     app.state.principal_resolver = resolver
     try:
-        client = TestClient(app, raise_server_exceptions=False)
+        with TestClient(app, raise_server_exceptions=False) as client:
+            # DATABASE_URL is set only AFTER entry: startup runs the
+            # app's production handlers, and a sqlite DATABASE_URL
+            # would fail their PostgreSQL-only check. (The workflow
+            # steps read DATABASE_URL from the live env. With an env
+            # database the URL already points at it — leave it alone.)
+            if not use_env_db:
+                os.environ["DATABASE_URL"] = f"sqlite:///{db_path}"
 
-        def as_user(value: str) -> None:
-            subject["value"] = value
-            authenticated["value"] = True
+            def as_user(value: str) -> None:
+                subject["value"] = value
+                authenticated["value"] = True
 
-        # --- Seed business A (owner-a) with real records -------------------
-        as_user("matrix-owner-a")
-        business_a = client.post(
-            "/api/v1/businesses", json={"name": "Matrix A", "currency_code": "EGP"}
-        )
-        assert business_a.status_code == 201, business_a.text
-        a_id = business_a.json()["id"]
-        customer_id = client.post(
-            f"/api/v1/businesses/{a_id}/customers", json={"name": "Customer A"}
-        ).json()["id"]
-        supplier_id = client.post(
-            f"/api/v1/businesses/{a_id}/suppliers", json={"name": "Supplier A"}
-        ).json()["id"]
-        product_id = client.post(
-            f"/api/v1/businesses/{a_id}/products",
-            json={
-                "name": "Product A", "unit_price": "10.00",
-                "is_stock_tracked": True, "opening_quantity": "10",
-            },
-        ).json()["id"]
-        draft_invoice = client.post(
-            f"/api/v1/businesses/{a_id}/invoices",
-            json={
-                "invoice_number": "INV-DRAFT",
-                "currency_code": "EGP",
-                "customer_id": customer_id,
-                "lines": [{"product_id": product_id, "quantity": "1", "unit_price": "10.00"}],
-            },
-        )
-        assert draft_invoice.status_code == 201, draft_invoice.text
-        draft_invoice_id = draft_invoice.json()["id"]
-        issued_invoice = client.post(
-            f"/api/v1/businesses/{a_id}/invoices",
-            json={
-                "invoice_number": "INV-ISSUED",
-                "currency_code": "EGP",
-                "customer_id": customer_id,
-                "lines": [{"product_id": product_id, "quantity": "1", "unit_price": "10.00"}],
-            },
-        ).json()
-        issued_invoice_id = issued_invoice["id"]
-        issue = client.post(
-            f"/api/v1/businesses/{a_id}/invoices/{issued_invoice_id}/issue", json={}
-        )
-        assert issue.status_code == 200, issue.text
-        issued_detail = client.get(f"/api/v1/businesses/{a_id}/invoices/{issued_invoice_id}")
-        issued_line_id = issued_detail.json()["lines"][0]["id"]
-        purchase_order = client.post(
-            f"/api/v1/businesses/{a_id}/purchase-orders",
-            json={
-                "supplier_id": supplier_id,
-                "order_number": "PO-A",
-                "currency_code": "EGP",
-                "lines": [{"product_id": product_id, "quantity": "1", "unit_cost": "5.00"}],
-            },
-        )
-        assert purchase_order.status_code == 201, purchase_order.text
-        purchase_order_id = purchase_order.json()["id"]
-        customer_order = client.post(
-            f"/api/v1/businesses/{a_id}/orders",
-            json={
-                "order_number": "ORD-MATRIX",
-                "currency_code": "EGP",
-                "customer_id": customer_id,
-                "lines": [{"product_id": product_id, "quantity": "1", "unit_price": "10.00"}],
-            },
-        )
-        assert customer_order.status_code == 201, customer_order.text
-        customer_order_id = customer_order.json()["id"]
-        # 3A-255 C5: one open count session and one transfer, so the
-        # count-session-id and transfer-id rows fire on real rows.
-        count_session = client.post(
-            f"/api/v1/businesses/{a_id}/count-sessions", json={"note": "Matrix count"},
-        )
-        assert count_session.status_code == 201, count_session.text
-        count_session_id = count_session.json()["id"]
-        transfer = client.post(
-            f"/api/v1/businesses/{a_id}/transfers",
-            json={"product_id": product_id, "quantity": "1",
-                  "from_name": "Warehouse", "to_name": "Store"},
-        )
-        assert transfer.status_code == 201, transfer.text
-        transfer_id = transfer.json()["id"]
-        # 3A-256 C6: one delivered summary, so the summary-id rows fire
-        # on a real row.
-        summary = client.post(
-            f"/api/v1/businesses/{a_id}/summaries/generate", json={},
-        )
-        assert summary.status_code == 200, summary.text
-        assert summary.json()["generated"] is True, summary.text
-        summary_id = summary.json()["summary"]["id"]
-        employee = client.post(
-            f"/api/v1/businesses/{a_id}/employees",
-            json={"name": "Employee A", "monthly_salary": "1000"},
-        )
-        assert employee.status_code == 201, employee.text
-        employee_id = employee.json()["id"]
-        payroll = client.post(
-            f"/api/v1/businesses/{a_id}/employees/{employee_id}/payroll",
-            json={"period": "2026-01"},
-        )
-        assert payroll.status_code == 201, payroll.text
-        payroll_id = payroll.json()["id"]
-        with app.state.session_factory() as session:
-            session.add(
-                BusinessMembership(
-                    business_id=UUID(a_id),
-                    user_subject="matrix-staff-a",
-                    role=MembershipRole.STAFF,
-                )
+            # --- Seed business A (owner-a) with real records -------------------
+            as_user("matrix-owner-a-denial")
+            business_a = client.post(
+                "/api/v1/businesses", json={"name": "Matrix A", "currency_code": "EGP"}
             )
-            session.commit()
-            staff_membership_id = str(
-                session.query(BusinessMembership)
-                .filter_by(user_subject="matrix-staff-a")
-                .first()
-                .id
+            assert business_a.status_code == 201, business_a.text
+            a_id = business_a.json()["id"]
+            # 3A-960 D2: the durable engine switch is ON for business A —
+            # the month-end row fires as STAFF and must reach the engine
+            # (a 409 here would fail the allow expectation).
+            switch = client.put(
+                f"/api/v1/businesses/{a_id}/settings/durable_engine.enabled",
+                json={"setting_value": "true"},
             )
-
-        # --- Assistant execution proposals (Slice 1) ------------------------
-        # P1 needs a second approval (expense.create, requested by
-        # owner-a); P2 is a plain cancellable proposal. The opt-out lets
-        # the DELETE opt-out row exercise a real row in the positive pass.
-        p1_response = client.post(
-            f"/api/v1/businesses/{a_id}/assistant/proposals",
-            json={"action": "expense.create", "payload": {
-                "category": "ops", "description": "matrix expense",
-                "amount": "1.00", "currency_code": "EGP",
-                "incurred_at": "2026-01-01T00:00:00Z",
-            }},
-        )
-        assert p1_response.status_code == 201, p1_response.text
-        p1 = p1_response.json()
-        p2_response = client.post(
-            f"/api/v1/businesses/{a_id}/assistant/proposals",
-            json={"action": "customer.create",
-                  "payload": {"name": "Matrix Proposal Customer 2"}},
-        )
-        assert p2_response.status_code == 201, p2_response.text
-        p2 = p2_response.json()
-        opt_out_response = client.post(
-            f"/api/v1/businesses/{a_id}/assistant/confirmation-opt-outs",
-            json={"action": "payment.record"},
-        )
-        assert opt_out_response.status_code == 201, opt_out_response.text
-
-        # Slice 4: one persisted conversation, so the conversation-id
-        # routes have a real row in the denial/positive passes.
-        conversation_response = client.post(
-            f"/api/v1/businesses/{a_id}/assistant/conversations",
-            json={"title": "Matrix conversation"},
-        )
-        assert conversation_response.status_code == 201, conversation_response.text
-        conversation_id = conversation_response.json()["id"]
-
-        # W-foundation: one WhatsApp link owned by owner-a, so the
-        # DELETE links row fires on a real row (staff must not revoke
-        # another member's link; the owner positive pass revokes it).
-        with app.state.session_factory() as session:
-            wa_link = WhatsAppLink(
-                business_id=UUID(a_id),
-                user_subject="matrix-owner-a",
-                phone_e164="+201000000001",
-                wa_id="201000000001",
-                status="linked",
-                linked_at=datetime.now(UTC),
+            assert switch.status_code == 200, switch.text
+            customer_id = client.post(
+                f"/api/v1/businesses/{a_id}/customers", json={"name": "Customer A"}
+            ).json()["id"]
+            supplier_id = client.post(
+                f"/api/v1/businesses/{a_id}/suppliers", json={"name": "Supplier A"}
+            ).json()["id"]
+            product_id = client.post(
+                f"/api/v1/businesses/{a_id}/products",
+                json={
+                    "name": "Product A", "unit_price": "10.00",
+                    "is_stock_tracked": True, "opening_quantity": "10",
+                },
+            ).json()["id"]
+            draft_invoice = client.post(
+                f"/api/v1/businesses/{a_id}/invoices",
+                json={
+                    "invoice_number": "INV-DRAFT",
+                    "currency_code": "EGP",
+                    "customer_id": customer_id,
+                    "lines": [{"product_id": product_id, "quantity": "1", "unit_price": "10.00"}],
+                },
             )
-            session.add(wa_link)
-            session.commit()
-            wa_link_id = str(wa_link.id)
-
-        # --- Business B: the cross-tenant actor's own workspace ------------
-        as_user("matrix-owner-b")
-        business_b = client.post(
-            "/api/v1/businesses", json={"name": "Matrix B", "currency_code": "EGP"}
-        )
-        assert business_b.status_code == 201, business_b.text
-        b_id = business_b.json()["id"]
-
-        random_id = str(uuid4())
-        ids = {
-            "business_id": a_id,
-            "customer_id": customer_id,
-            "supplier_id": supplier_id,
-            "product_id": product_id,
-            "invoice_id": draft_invoice_id,
-            "order_id": purchase_order_id,
-            "customer_order_id": customer_order_id,
-            "count_session_id": count_session_id,
-            "transfer_id": transfer_id,
-            "summary_id": summary_id,
-            "return_id": random_id,
-            "employee_id": employee_id,
-            "payroll_id": payroll_id,
-            "membership_id": staff_membership_id,
-            "invitation_id": random_id,
-            "department_id": random_id,
-            "team_id": random_id,
-            "entity_type": "customers",
-            "setting_key": "matrix_key",
-            "user_uid": "some-uid",
-            "proposal_id": p1["id"],
-            "conversation_id": conversation_id,
-            "link_id": wa_link_id,
-            "action": "payment.record",
-        }
-        bodies = {
-            ("POST", "/api/v1/businesses/{business_id}/invitations"): {"email": "inv@example.com"},
-            ("POST", "/api/v1/businesses/{business_id}/assistant/proposals"): {
-                "action": "customer.create",
-                "payload": {"name": "Matrix Proposal Customer"},
-            },
-            ("POST", "/api/v1/businesses/{business_id}/assistant/proposals/{proposal_id}/approve"): {
-                "payload_hash": p1["payload_hash"],
-            },
-            ("POST", "/api/v1/businesses/{business_id}/assistant/confirmation-opt-outs"): {
-                "action": "payment.record",
-            },
-            ("DELETE", "/api/v1/businesses/{business_id}"): {"confirm_name": "Matrix A"},
-            ("PATCH", "/api/v1/businesses/{business_id}"): {"name": "Renamed"},
-            ("PATCH", "/api/v1/businesses/{business_id}/memberships/{membership_id}"): {"role": "staff"},
-            ("POST", "/api/v1/businesses/{business_id}/customers"): {"name": "Probe"},
-            ("POST", "/api/v1/businesses/{business_id}/suppliers"): {"name": "Probe"},
-            ("POST", "/api/v1/businesses/{business_id}/products"): {"name": "Probe", "unit_price": "1.00"},
-            ("POST", "/api/v1/businesses/{business_id}/invoices"): {
-                "invoice_number": "INV-PROBE", "currency_code": "EGP", "customer_id": customer_id,
-                "lines": [{"product_id": product_id, "quantity": "1", "unit_price": "1.00"}],
-            },
-            ("POST", "/api/v1/businesses/{business_id}/orders"): {
-                "order_number": "ORD-PROBE", "currency_code": "EGP", "customer_id": customer_id,
-                "lines": [{"product_id": product_id, "quantity": "1", "unit_price": "1.00"}],
-            },
-            ("PATCH", "/api/v1/businesses/{business_id}/orders/{customer_order_id}"): {
-                "order_number": "ORD-PROBE-EDIT", "currency_code": "EGP", "customer_id": customer_id,
-                "lines": [{"product_id": product_id, "quantity": "1", "unit_price": "1.00"}],
-            },
-            # 3A-255 C5: the count and transfer bodies must be VALID —
-            # the denial rows expect 403 (owner-only), not a 422 from
-            # body validation, for every denied actor.
-            ("POST", "/api/v1/businesses/{business_id}/count-sessions/{count_session_id}/count"): {
-                "counts": [{"product_id": product_id, "counted_quantity": "10"}],
-            },
-            ("POST", "/api/v1/businesses/{business_id}/transfers"): {
-                "product_id": product_id, "quantity": "1",
-                "from_name": "Warehouse", "to_name": "Store",
-            },
-            ("POST", "/api/v1/businesses/{business_id}/invoices/issue"): {
-                "invoice_number": "INV-PROBE-ISSUE", "currency_code": "EGP", "customer_id": customer_id,
-                "lines": [{"product_id": product_id, "quantity": "1", "unit_price": "1.00"}],
-            },
-            ("POST", "/api/v1/businesses/{business_id}/invoices/{invoice_id}/issue"): {},
-            ("POST", "/api/v1/businesses/{business_id}/invoices/{invoice_id}/duplicate"): {},
-            ("PATCH", "/api/v1/businesses/{business_id}/invoices/{invoice_id}"): {
-                "invoice_number": "INV-PROBE-EDIT", "currency_code": "EGP", "customer_id": customer_id,
-                "lines": [{"product_id": product_id, "quantity": "1", "unit_price": "1.00"}],
-            },
-            ("POST", "/api/v1/businesses/{business_id}/invoices/{invoice_id}/void"): {},
-            ("POST", "/api/v1/businesses/{business_id}/stock-movements"): {
-                "product_id": product_id, "movement_type": "adjustment", "quantity_delta": "1",
-            },
-            ("POST", "/api/v1/businesses/{business_id}/payments"): {
-                "amount": "1.00", "currency_code": "EGP", "idempotency_key": "matrix-probe",
-                "customer_id": customer_id, "allocations": [],
-            },
-            ("POST", "/api/v1/businesses/{business_id}/expenses"): {
-                "category": "ops", "description": "probe", "amount": "1.00",
-                "currency_code": "EGP", "incurred_at": "2026-01-01T00:00:00Z",
-            },
-            ("POST", "/api/v1/businesses/{business_id}/departments"): {"name": "Probe"},
-            ("PATCH", "/api/v1/businesses/{business_id}/departments/{department_id}"): {"name": "Renamed"},
-            ("POST", "/api/v1/businesses/{business_id}/teams"): {"name": "Probe", "department_id": random_id},
-            ("PATCH", "/api/v1/businesses/{business_id}/teams/{team_id}"): {"name": "Renamed"},
-            ("POST", "/api/v1/businesses/{business_id}/employees/{employee_id}/assign"): {"department_id": random_id},
-            ("POST", "/api/v1/businesses/{business_id}/memberships/{membership_id}/assign"): {"department_id": random_id},
-            ("POST", "/api/v1/businesses/{business_id}/cashbox/entries"): {
-                "kind": "deposit", "amount": "10.00", "currency_code": "EGP",
-                "reason": "probe",
-            },
-            ("POST", "/api/v1/businesses/{business_id}/cashbox/close"): {
-                "currency_code": "EGP", "counted_amount": "10.00",
-                "handed_by": "probe", "received_by": "probe",
-            },
-            ("POST", "/api/v1/businesses/{business_id}/invoices/bulk-void"): {
-                "ids": [random_id],
-            },
-            ("POST", "/api/v1/businesses/{business_id}/purchase-orders/bulk-cancel"): {
-                "ids": [random_id],
-            },
-            ("POST", "/api/v1/businesses/{business_id}/customers/bulk-deactivate"): {
-                "ids": [random_id],
-            },
-            ("POST", "/api/v1/businesses/{business_id}/products/bulk-deactivate"): {
-                "ids": [random_id],
-            },
-            ("POST", "/api/v1/businesses/{business_id}/purchase-orders"): {
-                "supplier_id": supplier_id, "order_number": "PO-PROBE", "currency_code": "EGP",
-                "lines": [{"product_id": product_id, "quantity": "1", "unit_cost": "1.00"}],
-            },
-            ("POST", "/api/v1/businesses/{business_id}/purchase-orders/{order_id}/receive"): {
-                "lines": [{"line_id": random_id, "quantity": "1"}],
-            },
-            ("POST", "/api/v1/businesses/{business_id}/purchase-orders/{order_id}/duplicate"): {},
-            ("PUT", "/api/v1/businesses/{business_id}/purchase-orders/{order_id}"): {
-                "supplier_id": supplier_id, "order_number": "PO-PROBE-EDIT", "currency_code": "EGP",
-                "lines": [{"product_id": product_id, "quantity": "1", "unit_cost": "1.00"}],
-            },
-            ("POST", "/api/v1/businesses/{business_id}/sales-returns"): {
-                "invoice_id": issued_invoice_id,
-                "lines": [{"invoice_line_id": issued_line_id, "quantity": "1"}],
-            },
-            ("POST", "/api/v1/businesses/{business_id}/recurring-invoices"): {
-                "interval_days": 30, "next_run_at": "2026-02-01T00:00:00Z",
-            },
-            ("POST", "/api/v1/businesses/{business_id}/pricing-rules"): {
-                "name": "probe", "rule_type": "tax", "rate": "5",
-            },
-            ("POST", "/api/v1/businesses/{business_id}/notifications"): {
-                "kind": "business", "title": "t", "body": "b", "deduplication_key": "matrix-probe",
-            },
-            ("PUT", "/api/v1/businesses/{business_id}/settings/{setting_key}"): {"setting_value": "x"},
-            ("PATCH", "/api/v1/businesses/{business_id}/customers/{customer_id}"): {"name": "Probe 2"},
-            ("PATCH", "/api/v1/businesses/{business_id}/products/{product_id}"): {"unit_price": "2.00"},
-            ("POST", "/api/v1/businesses/{business_id}/assistant/chat"): {"message": "hi"},
-            ("POST", "/api/v1/businesses/{business_id}/assistant/conversations"): {"title": "Matrix probe"},
-            ("POST", "/api/v1/businesses/{business_id}/assistant/conversations/{conversation_id}/messages"): {"role": "user", "content": "matrix hello"},
-            ("POST", "/api/v1/businesses/{business_id}/employees"): {"name": "Probe", "monthly_salary": "1000"},
-            ("PATCH", "/api/v1/businesses/{business_id}/employees/{employee_id}"): {"name": "Probe 2"},
-            ("POST", "/api/v1/businesses/{business_id}/employees/{employee_id}/payroll"): {"period": "2026-02"},
-            ("PATCH", "/api/v1/businesses/{business_id}/payroll/{payroll_id}"): {"allowances": "1.00"},
-            ("POST", "/api/v1/businesses/{business_id}/payroll/{payroll_id}/payments"): {"amount": "1.00"},
-            ("PATCH", "/api/v1/platform-admin/businesses/{business_id}/status"): {
-                "is_active": False, "reason": "matrix probe",
-            },
-            ("POST", "/api/v1/platform-admin/users/{user_uid}/roles"): {
-                "role": "platform_viewer", "active": True, "reason": "matrix probe",
-            },
-        }
-
-        def snapshot() -> tuple:
+            assert draft_invoice.status_code == 201, draft_invoice.text
+            draft_invoice_id = draft_invoice.json()["id"]
+            issued_invoice = client.post(
+                f"/api/v1/businesses/{a_id}/invoices",
+                json={
+                    "invoice_number": "INV-ISSUED",
+                    "currency_code": "EGP",
+                    "customer_id": customer_id,
+                    "lines": [{"product_id": product_id, "quantity": "1", "unit_price": "10.00"}],
+                },
+            ).json()
+            issued_invoice_id = issued_invoice["id"]
+            issue = client.post(
+                f"/api/v1/businesses/{a_id}/invoices/{issued_invoice_id}/issue", json={}
+            )
+            assert issue.status_code == 200, issue.text
+            issued_detail = client.get(f"/api/v1/businesses/{a_id}/invoices/{issued_invoice_id}")
+            issued_line_id = issued_detail.json()["lines"][0]["id"]
+            purchase_order = client.post(
+                f"/api/v1/businesses/{a_id}/purchase-orders",
+                json={
+                    "supplier_id": supplier_id,
+                    "order_number": "PO-A",
+                    "currency_code": "EGP",
+                    "lines": [{"product_id": product_id, "quantity": "1", "unit_cost": "5.00"}],
+                },
+            )
+            assert purchase_order.status_code == 201, purchase_order.text
+            purchase_order_id = purchase_order.json()["id"]
+            customer_order = client.post(
+                f"/api/v1/businesses/{a_id}/orders",
+                json={
+                    "order_number": "ORD-MATRIX",
+                    "currency_code": "EGP",
+                    "customer_id": customer_id,
+                    "lines": [{"product_id": product_id, "quantity": "1", "unit_price": "10.00"}],
+                },
+            )
+            assert customer_order.status_code == 201, customer_order.text
+            customer_order_id = customer_order.json()["id"]
+            # 3A-255 C5: one open count session and one transfer, so the
+            # count-session-id and transfer-id rows fire on real rows.
+            count_session = client.post(
+                f"/api/v1/businesses/{a_id}/count-sessions", json={"note": "Matrix count"},
+            )
+            assert count_session.status_code == 201, count_session.text
+            count_session_id = count_session.json()["id"]
+            transfer = client.post(
+                f"/api/v1/businesses/{a_id}/transfers",
+                json={"product_id": product_id, "quantity": "1",
+                      "from_name": "Warehouse", "to_name": "Store"},
+            )
+            assert transfer.status_code == 201, transfer.text
+            transfer_id = transfer.json()["id"]
+            # 3A-256 C6: one delivered summary, so the summary-id rows fire
+            # on a real row.
+            summary = client.post(
+                f"/api/v1/businesses/{a_id}/summaries/generate", json={},
+            )
+            assert summary.status_code == 200, summary.text
+            assert summary.json()["generated"] is True, summary.text
+            summary_id = summary.json()["summary"]["id"]
+            employee = client.post(
+                f"/api/v1/businesses/{a_id}/employees",
+                json={"name": "Employee A", "monthly_salary": "1000"},
+            )
+            assert employee.status_code == 201, employee.text
+            employee_id = employee.json()["id"]
+            payroll = client.post(
+                f"/api/v1/businesses/{a_id}/employees/{employee_id}/payroll",
+                json={"period": "2026-01"},
+            )
+            assert payroll.status_code == 201, payroll.text
+            payroll_id = payroll.json()["id"]
             with app.state.session_factory() as session:
-                rows = []
-                for table in Base.metadata.sorted_tables:
-                    if "business_id" in table.c:
-                        statement = table.select().where(
-                            table.c.business_id.in_([UUID(a_id), UUID(b_id)])
-                        )
-                    elif table.name == "businesses":
-                        statement = table.select().where(
-                            table.c.id.in_([UUID(a_id), UUID(b_id)])
-                        )
-                    else:
-                        continue
-                    primary_key = list(table.primary_key.columns)
-                    if primary_key:
-                        statement = statement.order_by(*primary_key)
-                    rows.append(
-                        (table.name, tuple(tuple(row) for row in session.execute(statement).all()))
+                session.add(
+                    BusinessMembership(
+                        business_id=UUID(a_id),
+                        user_subject="matrix-staff-a",
+                        role=MembershipRole.STAFF,
                     )
-                return tuple(rows)
-
-        def fire(method: str, template: str):
-            url = template
-            for key, value in ids.items():
-                url = url.replace("{" + key + "}", str(value))
-            kwargs = {}
-            if template.endswith(
-                ("/imports/{entity_type}.csv", "/imports/{entity_type}.csv/preview")
-            ):
-                kwargs = {
-                    "content": "name\nProbe\n",
-                    "headers": {"content-type": "text/csv"},
-                }
-            elif method in ("POST", "PATCH", "PUT"):
-                kwargs = {"json": bodies.get((method, template), {})}
-            if method == "DELETE" and (method, template) in bodies:
-                # httpx delete() takes no json kwarg; request() does.
-                return client.request(method, url, json=bodies[(method, template)])
-            return getattr(client, method.lower())(url, **kwargs)
-
-        def assert_denied(actor_label: str, method: str, template: str, expected: int) -> None:
-            before = snapshot()
-            response = fire(method, template)
-            assert response.status_code == expected, (
-                f"{actor_label} {method} {template}: expected {expected}, "
-                f"got {response.status_code}: {response.text}"
-            )
-            assert snapshot() == before, (
-                f"{actor_label} {method} {template} changed business rows or AuditEvent"
-            )
-
-        for method, template, staff_expectation in MATRIX:
-            # Unauthenticated: 401, no side effects.
-            authenticated["value"] = False
-            assert_denied("unauthenticated", method, template, 401)
-            if (method, template) == ("GET", "/api/v1/businesses"):
-                # The workspace list is scoped to the CALLER's memberships:
-                # there is no tenant to deny — the security property is that
-                # each actor sees exactly their own workspaces, never A's.
-                for actor, expected_ids in (
-                    ("matrix-outsider", []),
-                    ("matrix-owner-b", [b_id]),
-                    ("matrix-staff-a", [a_id]),
-                ):
-                    as_user(actor)
-                    before = snapshot()
-                    response = fire(method, template)
-                    assert response.status_code == 200, response.text
-                    assert [row["id"] for row in response.json()] == expected_ids, (
-                        f"{actor} workspace list leaked or lost a workspace: {response.text}"
+                )
+                session.commit()
+                # Scoped by business: CI shares one database across
+                # tests, so an unscoped lookup returns the other
+                # test's (older) membership and the PATCH 404s.
+                staff_membership_id = str(
+                    session.query(BusinessMembership)
+                    .filter_by(
+                        user_subject="matrix-staff-a",
+                        business_id=UUID(a_id),
                     )
-                    assert snapshot() == before
-                continue
-            # Non-member: 403, no side effects.
-            as_user("matrix-outsider")
-            assert_denied("non-member", method, template, 403)
-            # Cross-tenant: the owner of business B against business A: 403.
+                    .first()
+                    .id
+                )
+
+            # --- Assistant execution proposals (Slice 1) ------------------------
+            # P1 needs a second approval (expense.create, requested by
+            # owner-a); P2 is a plain cancellable proposal. The opt-out lets
+            # the DELETE opt-out row exercise a real row in the positive pass.
+            p1_response = client.post(
+                f"/api/v1/businesses/{a_id}/assistant/proposals",
+                json={"action": "expense.create", "payload": {
+                    "category": "ops", "description": "matrix expense",
+                    "amount": "1.00", "currency_code": "EGP",
+                    "incurred_at": "2026-01-01T00:00:00Z",
+                }},
+            )
+            assert p1_response.status_code == 201, p1_response.text
+            p1 = p1_response.json()
+            p2_response = client.post(
+                f"/api/v1/businesses/{a_id}/assistant/proposals",
+                json={"action": "customer.create",
+                      "payload": {"name": "Matrix Proposal Customer 2"}},
+            )
+            assert p2_response.status_code == 201, p2_response.text
+            # P2 exists (a plain cancellable proposal) but the denial
+            # pass never references it — only P1's id/hash are used.
+            opt_out_response = client.post(
+                f"/api/v1/businesses/{a_id}/assistant/confirmation-opt-outs",
+                json={"action": "payment.record"},
+            )
+            assert opt_out_response.status_code == 201, opt_out_response.text
+
+            # Slice 4: one persisted conversation, so the conversation-id
+            # routes have a real row in the denial/positive passes.
+            conversation_response = client.post(
+                f"/api/v1/businesses/{a_id}/assistant/conversations",
+                json={"title": "Matrix conversation"},
+            )
+            assert conversation_response.status_code == 201, conversation_response.text
+            conversation_id = conversation_response.json()["id"]
+
+            # W-foundation: one WhatsApp link owned by owner-a, so the
+            # DELETE links row fires on a real row (staff must not revoke
+            # another member's link; the owner positive pass revokes it).
+            with app.state.session_factory() as session:
+                wa_link = WhatsAppLink(
+                    business_id=UUID(a_id),
+                    user_subject="matrix-owner-a-denial",
+                    phone_e164="+201000000001",
+                    wa_id="201000000001",
+                    status="linked",
+                    linked_at=datetime.now(UTC),
+                )
+                session.add(wa_link)
+                session.commit()
+                wa_link_id = str(wa_link.id)
+
+            # --- Business B: the cross-tenant actor's own workspace ------------
             as_user("matrix-owner-b")
-            assert_denied("cross-tenant", method, template, 403)
-            # STAFF of business A: pinned per the documented access model.
-            as_user("matrix-staff-a")
-            if staff_expectation == "deny":
-                assert_denied("staff", method, template, 403)
-            else:
+            business_b = client.post(
+                "/api/v1/businesses", json={"name": "Matrix B", "currency_code": "EGP"}
+            )
+            assert business_b.status_code == 201, business_b.text
+            b_id = business_b.json()["id"]
+
+            # 3A-960 D2: one durable run row, so the run-id rows fire on a
+            # real row. It is parked before the workflow starts (no Vercel
+            # run id): the GET sync is a no-op and the approve/cancel rows
+            # meet a running run. Its requester is owner-a, so STAFF may
+            # neither approve nor cancel it.
+            with app.state.session_factory() as session:
+                durable_run = DurableRun(
+                    business_id=UUID(a_id), period="2026-01",
+                    requester_subject="matrix-owner-a-denial", requester_role="owner",
+                )
+                session.add(durable_run)
+                session.commit()
+                durable_run_id = str(durable_run.id)
+
+            random_id = str(uuid4())
+            ids = {
+                "business_id": a_id,
+                "customer_id": customer_id,
+                "supplier_id": supplier_id,
+                "product_id": product_id,
+                "invoice_id": draft_invoice_id,
+                "order_id": purchase_order_id,
+                "customer_order_id": customer_order_id,
+                "count_session_id": count_session_id,
+                "transfer_id": transfer_id,
+                "summary_id": summary_id,
+                "run_id": durable_run_id,
+                "return_id": random_id,
+                "employee_id": employee_id,
+                "payroll_id": payroll_id,
+                "membership_id": staff_membership_id,
+                "invitation_id": random_id,
+                "department_id": random_id,
+                "team_id": random_id,
+                "entity_type": "customers",
+                "setting_key": "matrix_key",
+                "user_uid": "some-uid",
+                "proposal_id": p1["id"],
+                "conversation_id": conversation_id,
+                "link_id": wa_link_id,
+                "action": "payment.record",
+            }
+            bodies = {
+                ("POST", "/api/v1/businesses/{business_id}/invitations"): {"email": "inv@example.com"},
+                ("POST", "/api/v1/businesses/{business_id}/assistant/proposals"): {
+                    "action": "customer.create",
+                    "payload": {"name": "Matrix Proposal Customer"},
+                },
+                ("POST", "/api/v1/businesses/{business_id}/assistant/proposals/{proposal_id}/approve"): {
+                    "payload_hash": p1["payload_hash"],
+                },
+                ("POST", "/api/v1/businesses/{business_id}/assistant/confirmation-opt-outs"): {
+                    "action": "payment.record",
+                },
+                ("DELETE", "/api/v1/businesses/{business_id}"): {"confirm_name": "Matrix A"},
+                ("PATCH", "/api/v1/businesses/{business_id}"): {"name": "Renamed"},
+                ("PATCH", "/api/v1/businesses/{business_id}/memberships/{membership_id}"): {"role": "staff"},
+                ("POST", "/api/v1/businesses/{business_id}/customers"): {"name": "Probe"},
+                ("POST", "/api/v1/businesses/{business_id}/suppliers"): {"name": "Probe"},
+                ("POST", "/api/v1/businesses/{business_id}/products"): {"name": "Probe", "unit_price": "1.00"},
+                ("POST", "/api/v1/businesses/{business_id}/invoices"): {
+                    "invoice_number": "INV-PROBE", "currency_code": "EGP", "customer_id": customer_id,
+                    "lines": [{"product_id": product_id, "quantity": "1", "unit_price": "1.00"}],
+                },
+                ("POST", "/api/v1/businesses/{business_id}/orders"): {
+                    "order_number": "ORD-PROBE", "currency_code": "EGP", "customer_id": customer_id,
+                    "lines": [{"product_id": product_id, "quantity": "1", "unit_price": "1.00"}],
+                },
+                ("PATCH", "/api/v1/businesses/{business_id}/orders/{customer_order_id}"): {
+                    "order_number": "ORD-PROBE-EDIT", "currency_code": "EGP", "customer_id": customer_id,
+                    "lines": [{"product_id": product_id, "quantity": "1", "unit_price": "1.00"}],
+                },
+                # 3A-255 C5: the count and transfer bodies must be VALID —
+                # the denial rows expect 403 (owner-only), not a 422 from
+                # body validation, for every denied actor.
+                ("POST", "/api/v1/businesses/{business_id}/count-sessions/{count_session_id}/count"): {
+                    "counts": [{"product_id": product_id, "counted_quantity": "10"}],
+                },
+                ("POST", "/api/v1/businesses/{business_id}/transfers"): {
+                    "product_id": product_id, "quantity": "1",
+                    "from_name": "Warehouse", "to_name": "Store",
+                },
+                ("POST", "/api/v1/businesses/{business_id}/invoices/issue"): {
+                    "invoice_number": "INV-PROBE-ISSUE", "currency_code": "EGP", "customer_id": customer_id,
+                    "lines": [{"product_id": product_id, "quantity": "1", "unit_price": "1.00"}],
+                },
+                ("POST", "/api/v1/businesses/{business_id}/invoices/{invoice_id}/issue"): {},
+                ("POST", "/api/v1/businesses/{business_id}/invoices/{invoice_id}/duplicate"): {},
+                ("PATCH", "/api/v1/businesses/{business_id}/invoices/{invoice_id}"): {
+                    "invoice_number": "INV-PROBE-EDIT", "currency_code": "EGP", "customer_id": customer_id,
+                    "lines": [{"product_id": product_id, "quantity": "1", "unit_price": "1.00"}],
+                },
+                ("POST", "/api/v1/businesses/{business_id}/invoices/{invoice_id}/void"): {},
+                ("POST", "/api/v1/businesses/{business_id}/stock-movements"): {
+                    "product_id": product_id, "movement_type": "adjustment", "quantity_delta": "1",
+                },
+                ("POST", "/api/v1/businesses/{business_id}/payments"): {
+                    "amount": "1.00", "currency_code": "EGP", "idempotency_key": "matrix-probe",
+                    "customer_id": customer_id, "allocations": [],
+                },
+                ("POST", "/api/v1/businesses/{business_id}/expenses"): {
+                    "category": "ops", "description": "probe", "amount": "1.00",
+                    "currency_code": "EGP", "incurred_at": "2026-01-01T00:00:00Z",
+                },
+                ("POST", "/api/v1/businesses/{business_id}/departments"): {"name": "Probe"},
+                ("PATCH", "/api/v1/businesses/{business_id}/departments/{department_id}"): {"name": "Renamed"},
+                ("POST", "/api/v1/businesses/{business_id}/teams"): {"name": "Probe", "department_id": random_id},
+                ("PATCH", "/api/v1/businesses/{business_id}/teams/{team_id}"): {"name": "Renamed"},
+                ("POST", "/api/v1/businesses/{business_id}/employees/{employee_id}/assign"): {"department_id": random_id},
+                ("POST", "/api/v1/businesses/{business_id}/memberships/{membership_id}/assign"): {"department_id": random_id},
+                ("POST", "/api/v1/businesses/{business_id}/cashbox/entries"): {
+                    "kind": "deposit", "amount": "10.00", "currency_code": "EGP",
+                    "reason": "probe",
+                },
+                ("POST", "/api/v1/businesses/{business_id}/cashbox/close"): {
+                    "currency_code": "EGP", "counted_amount": "10.00",
+                    "handed_by": "probe", "received_by": "probe",
+                },
+                ("POST", "/api/v1/businesses/{business_id}/invoices/bulk-void"): {
+                    "ids": [random_id],
+                },
+                ("POST", "/api/v1/businesses/{business_id}/purchase-orders/bulk-cancel"): {
+                    "ids": [random_id],
+                },
+                ("POST", "/api/v1/businesses/{business_id}/customers/bulk-deactivate"): {
+                    "ids": [random_id],
+                },
+                ("POST", "/api/v1/businesses/{business_id}/products/bulk-deactivate"): {
+                    "ids": [random_id],
+                },
+                ("POST", "/api/v1/businesses/{business_id}/purchase-orders"): {
+                    "supplier_id": supplier_id, "order_number": "PO-PROBE", "currency_code": "EGP",
+                    "lines": [{"product_id": product_id, "quantity": "1", "unit_cost": "1.00"}],
+                },
+                ("POST", "/api/v1/businesses/{business_id}/purchase-orders/{order_id}/receive"): {
+                    "lines": [{"line_id": random_id, "quantity": "1"}],
+                },
+                ("POST", "/api/v1/businesses/{business_id}/purchase-orders/{order_id}/duplicate"): {},
+                ("PUT", "/api/v1/businesses/{business_id}/purchase-orders/{order_id}"): {
+                    "supplier_id": supplier_id, "order_number": "PO-PROBE-EDIT", "currency_code": "EGP",
+                    "lines": [{"product_id": product_id, "quantity": "1", "unit_cost": "1.00"}],
+                },
+                ("POST", "/api/v1/businesses/{business_id}/sales-returns"): {
+                    "invoice_id": issued_invoice_id,
+                    "lines": [{"invoice_line_id": issued_line_id, "quantity": "1"}],
+                },
+                ("POST", "/api/v1/businesses/{business_id}/recurring-invoices"): {
+                    "interval_days": 30, "next_run_at": "2026-02-01T00:00:00Z",
+                },
+                ("POST", "/api/v1/businesses/{business_id}/pricing-rules"): {
+                    "name": "probe", "rule_type": "tax", "rate": "5",
+                },
+                ("POST", "/api/v1/businesses/{business_id}/notifications"): {
+                    "kind": "business", "title": "t", "body": "b", "deduplication_key": "matrix-probe",
+                },
+                ("PUT", "/api/v1/businesses/{business_id}/settings/{setting_key}"): {"setting_value": "x"},
+                # 3A-960 D2: the denied rows need VALID bodies — the denial
+                # rows expect 403 (owner-only), not a 422 from body
+                # validation, for every denied actor.
+                ("POST", "/api/v1/businesses/{business_id}/durable-runs/month-end"): {"period": "2026-01"},
+                ("PUT", "/api/v1/businesses/{business_id}/durable-runs/model-routing"): {
+                    "model_tier": "standard", "monthly_budget_cents": 10000,
+                },
+                ("POST", "/api/v1/businesses/{business_id}/durable-runs/{run_id}/approve"): {
+                    "decision": "approved",
+                },
+                ("PATCH", "/api/v1/businesses/{business_id}/customers/{customer_id}"): {"name": "Probe 2"},
+                ("PATCH", "/api/v1/businesses/{business_id}/products/{product_id}"): {"unit_price": "2.00"},
+                ("POST", "/api/v1/businesses/{business_id}/assistant/chat"): {"message": "hi"},
+                ("POST", "/api/v1/businesses/{business_id}/assistant/conversations"): {"title": "Matrix probe"},
+                ("POST", "/api/v1/businesses/{business_id}/assistant/conversations/{conversation_id}/messages"): {"role": "user", "content": "matrix hello"},
+                ("POST", "/api/v1/businesses/{business_id}/employees"): {"name": "Probe", "monthly_salary": "1000"},
+                ("PATCH", "/api/v1/businesses/{business_id}/employees/{employee_id}"): {"name": "Probe 2"},
+                ("POST", "/api/v1/businesses/{business_id}/employees/{employee_id}/payroll"): {"period": "2026-02"},
+                ("PATCH", "/api/v1/businesses/{business_id}/payroll/{payroll_id}"): {"allowances": "1.00"},
+                ("POST", "/api/v1/businesses/{business_id}/payroll/{payroll_id}/payments"): {"amount": "1.00"},
+                ("PATCH", "/api/v1/platform-admin/businesses/{business_id}/status"): {
+                    "is_active": False, "reason": "matrix probe",
+                },
+                ("POST", "/api/v1/platform-admin/users/{user_uid}/roles"): {
+                    "role": "platform_viewer", "active": True, "reason": "matrix probe",
+                },
+            }
+
+            def snapshot() -> tuple:
+                with app.state.session_factory() as session:
+                    rows = []
+                    for table in Base.metadata.sorted_tables:
+                        if "business_id" in table.c:
+                            statement = table.select().where(
+                                table.c.business_id.in_([UUID(a_id), UUID(b_id)])
+                            )
+                        elif table.name == "businesses":
+                            statement = table.select().where(
+                                table.c.id.in_([UUID(a_id), UUID(b_id)])
+                            )
+                        else:
+                            continue
+                        primary_key = list(table.primary_key.columns)
+                        if primary_key:
+                            statement = statement.order_by(*primary_key)
+                        rows.append(
+                            (table.name, tuple(tuple(row) for row in session.execute(statement).all()))
+                        )
+                    return tuple(rows)
+
+            def fire(method: str, template: str):
+                url = template
+                for key, value in ids.items():
+                    url = url.replace("{" + key + "}", str(value))
+                kwargs = {}
+                if template.endswith(
+                    ("/imports/{entity_type}.csv", "/imports/{entity_type}.csv/preview")
+                ):
+                    kwargs = {
+                        "content": "name\nProbe\n",
+                        "headers": {"content-type": "text/csv"},
+                    }
+                elif method in ("POST", "PATCH", "PUT"):
+                    kwargs = {"json": bodies.get((method, template), {})}
+                if method == "DELETE" and (method, template) in bodies:
+                    # httpx delete() takes no json kwarg; request() does.
+                    return client.request(method, url, json=bodies[(method, template)])
+                return getattr(client, method.lower())(url, **kwargs)
+
+            def assert_denied(actor_label: str, method: str, template: str, expected: int) -> None:
+                before = snapshot()
                 response = fire(method, template)
-                assert response.status_code in (200, 201), (
-                    f"staff {method} {template}: expected success, "
+                assert response.status_code == expected, (
+                    f"{actor_label} {method} {template}: expected {expected}, "
                     f"got {response.status_code}: {response.text}"
                 )
+                assert snapshot() == before, (
+                    f"{actor_label} {method} {template} changed business rows or AuditEvent"
+                )
+
+            for method, template, staff_expectation in MATRIX:
+                # Unauthenticated: 401, no side effects.
+                authenticated["value"] = False
+                assert_denied("unauthenticated", method, template, 401)
+                if (method, template) == ("GET", "/api/v1/businesses"):
+                    # The workspace list is scoped to the CALLER's memberships:
+                    # there is no tenant to deny — the security property is that
+                    # each actor sees exactly their own workspaces, never A's.
+                    for actor, expected_ids in (
+                        ("matrix-outsider", []),
+                        ("matrix-owner-b", [b_id]),
+                        ("matrix-staff-a", [a_id]),
+                    ):
+                        as_user(actor)
+                        before = snapshot()
+                        response = fire(method, template)
+                        assert response.status_code == 200, response.text
+                        assert [row["id"] for row in response.json()] == expected_ids, (
+                            f"{actor} workspace list leaked or lost a workspace: {response.text}"
+                        )
+                        assert snapshot() == before
+                    continue
+                # Non-member: 403, no side effects.
+                as_user("matrix-outsider")
+                assert_denied("non-member", method, template, 403)
+                # Cross-tenant: the owner of business B against business A: 403.
+                as_user("matrix-owner-b")
+                assert_denied("cross-tenant", method, template, 403)
+                # STAFF of business A: pinned per the documented access model.
+                as_user("matrix-staff-a")
+                if staff_expectation == "deny":
+                    assert_denied("staff", method, template, 403)
+                else:
+                    response = fire(method, template)
+                    assert response.status_code in (200, 201), (
+                        f"staff {method} {template}: expected success, "
+                        f"got {response.status_code}: {response.text}"
+                    )
+                    if (method, template) == (
+                        "POST", "/api/v1/businesses/{business_id}/durable-runs/month-end"
+                    ):
+                        # The run's steps keep writing after the 201; wait
+                        # for the park (collect + build done) before the
+                        # next row's snapshots, or its writes straddle
+                        # them on a shared database (CI) and look like a
+                        # leak. Staff may read a run (GET row is "allow").
+                        deadline = time.time() + 30
+                        while time.time() < deadline:
+                            parked = client.get(
+                                f"/api/v1/businesses/{a_id}/durable-runs/{response.json()['id']}"
+                            )
+                            assert parked.status_code == 200, parked.text
+                            body = parked.json()
+                            assert body["status"] not in ("failed", "cancelled")
+                            if (
+                                body["status"] == "waiting_for_approval"
+                                and body["steps_completed"] == 2
+                            ):
+                                break
+                            time.sleep(0.2)
+                        else:
+                            raise AssertionError(
+                                "durable run did not reach the approval park "
+                                f"in 30s: {body!r}"
+                            )
     finally:
+        # Shutdown (close_runtime) already deletes the session factory
+        # when a database engine exists (CI) — a bare `del` here would
+        # raise KeyError on the second delete. Guard both deletes.
         if previous_factory is None:
-            del app.state.session_factory
+            if hasattr(app.state, "session_factory"):
+                del app.state.session_factory
         else:
             app.state.session_factory = previous_factory
         if previous_resolver is None:
-            del app.state.principal_resolver
+            if hasattr(app.state, "principal_resolver"):
+                del app.state.principal_resolver
         else:
             app.state.principal_resolver = previous_resolver
+        if previous_database_url is None:
+            os.environ.pop("DATABASE_URL", None)
+        else:
+            os.environ["DATABASE_URL"] = previous_database_url
+        if previous_workflow_data_dir is None:
+            os.environ.pop("WORKFLOW_LOCAL_DATA_DIR", None)
+        else:
+            os.environ["WORKFLOW_LOCAL_DATA_DIR"] = previous_workflow_data_dir
 
 
 def test_owner_positive_matrix():
@@ -790,6 +922,8 @@ def test_owner_positive_matrix():
     it is received) and DELETE rows fire last.
     """
     import os
+    import tempfile
+    import time
     from types import SimpleNamespace
 
     import firebase_admin.auth
@@ -797,11 +931,34 @@ def test_owner_positive_matrix():
     from app import platform_admin_api
     from app.models import PurchaseOrderLine
 
-    engine = create_engine(
-        "sqlite+pysqlite://",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
+    # 3A-960 D2: the durable steps open their own session from
+    # DATABASE_URL (they may run in a different process from the
+    # API), so the positive pass uses a FILE db the steps can see —
+    # an in-memory db would be invisible to them. Both vars are
+    # saved + restored: other tests rely on DATABASE_URL being
+    # unset, and the workflow world is process-global (its data dir
+    # is fixed at first creation).
+    # CI exception (2026-11-29): when DATABASE_URL is already set
+    # (the disposable PostgreSQL), startup wires the app to it — so
+    # this pass uses that database instead of a sqlite file, or the
+    # API writes and the steps' reads split across two databases
+    # (the D2 fixture failed exactly that way on 160bc13). Locally
+    # DATABASE_URL is unset and the file db stands.
+    tmp = tempfile.mkdtemp(prefix="aiba-matrix-test-")
+    db_path = os.path.join(tmp, "matrix.db")
+    previous_database_url = os.environ.get("DATABASE_URL")
+    previous_workflow_data_dir = os.environ.get("WORKFLOW_LOCAL_DATA_DIR")
+    os.environ["WORKFLOW_LOCAL_DATA_DIR"] = os.path.join(tmp, "workflow-data")
+    existing_url = (previous_database_url or "").strip()
+    use_env_db = bool(existing_url)
+    if use_env_db:
+        engine = create_engine(existing_url)
+    else:
+        engine = create_engine(
+            f"sqlite+pysqlite:///{db_path}",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
     Base.metadata.create_all(engine)
     previous_factory = getattr(app.state, "session_factory", None)
     previous_resolver = getattr(app.state, "principal_resolver", None)
@@ -814,7 +971,6 @@ def test_owner_positive_matrix():
     subject = {"value": "matrix-owner-a"}
     app.state.principal_resolver = lambda request: AuthenticatedPrincipal(subject["value"])
     os.environ["PLATFORM_SUPER_ADMIN_UIDS"] = "matrix-super-admin"
-    os.environ["FIREBASE_PROJECT_ID"] = "test-project"
     platform_admin_api.get_firebase_admin_app = lambda: object()
     firebase_admin.auth.list_users = lambda **kwargs: SimpleNamespace(users=[], next_page_token=None)
     firebase_admin.auth.get_user = lambda uid, app=None: SimpleNamespace(
@@ -823,503 +979,590 @@ def test_owner_positive_matrix():
         user_metadata=SimpleNamespace(creation_timestamp=None, last_sign_in_timestamp=None),
     )
     try:
-        client = TestClient(app, raise_server_exceptions=False)
+        with TestClient(app, raise_server_exceptions=False) as client:
+            # Both vars are set only AFTER entry: startup runs the
+            # app's production handlers, and a sqlite DATABASE_URL
+            # would fail their PostgreSQL-only check, while a set
+            # FIREBASE_PROJECT_ID would let startup overwrite the
+            # fixture's principal resolver. (The workflow steps read
+            # DATABASE_URL from the live env; the platform rows read
+            # the project id at request time. With an env database
+            # the URL already points at it — leave it alone.)
+            if not use_env_db:
+                os.environ["DATABASE_URL"] = f"sqlite:///{db_path}"
+            os.environ["FIREBASE_PROJECT_ID"] = "test-project"
 
-        def as_user(value: str) -> None:
-            subject["value"] = value
+            def as_user(value: str) -> None:
+                subject["value"] = value
 
-        # --- Seed business A (owner-a) with real records -------------------
-        as_user("matrix-owner-a")
-        business_a = client.post(
-            "/api/v1/businesses", json={"name": "Matrix A", "currency_code": "EGP"}
-        )
-        assert business_a.status_code == 201, business_a.text
-        a_id = business_a.json()["id"]
-        base = f"/api/v1/businesses/{a_id}"
-        customer_id = client.post(f"{base}/customers", json={"name": "Customer A"}).json()["id"]
-        supplier_id = client.post(f"{base}/suppliers", json={"name": "Supplier A"}).json()["id"]
-        product_id = client.post(
-            f"{base}/products",
-            json={"name": "Product A", "unit_price": "10.00",
-                  "is_stock_tracked": True, "opening_quantity": "10"},
-        ).json()["id"]
-
-        def make_invoice(number: str) -> str:
-            response = client.post(
-                f"{base}/invoices",
-                json={"invoice_number": number, "currency_code": "EGP",
-                      "customer_id": customer_id,
-                      "lines": [{"product_id": product_id, "quantity": "1", "unit_price": "10.00"}]},
+            # --- Seed business A (owner-a) with real records -------------------
+            as_user("matrix-owner-a")
+            business_a = client.post(
+                "/api/v1/businesses", json={"name": "Matrix A", "currency_code": "EGP"}
             )
-            assert response.status_code == 201, response.text
-            return response.json()["id"]
-
-        draft_a_id = make_invoice("INV-DRAFT-A")
-        draft_b_id = make_invoice("INV-DRAFT-B")
-        issued_id = make_invoice("INV-ISSUED")
-        issue = client.post(f"{base}/invoices/{issued_id}/issue", json={})
-        assert issue.status_code == 200, issue.text
-        # A second issued invoice stays issued for the sales-return rows:
-        # the first one is voided by its own matrix row before they fire.
-        return_invoice_id = make_invoice("INV-ISSUED-RETURN")
-        issue = client.post(f"{base}/invoices/{return_invoice_id}/issue", json={})
-        assert issue.status_code == 200, issue.text
-        return_line_id = client.get(f"{base}/invoices/{return_invoice_id}").json()["lines"][0]["id"]
-
-        def make_purchase_order(number: str) -> str:
-            response = client.post(
-                f"{base}/purchase-orders",
-                json={"supplier_id": supplier_id, "order_number": number,
-                      "currency_code": "EGP",
-                      "lines": [{"product_id": product_id, "quantity": "1", "unit_cost": "5.00"}]},
+            assert business_a.status_code == 201, business_a.text
+            a_id = business_a.json()["id"]
+            base = f"/api/v1/businesses/{a_id}"
+            # 3A-960 D2: the durable engine switch is ON for business A —
+            # the month-end row must reach the engine (a 409 here would
+            # fail the positive expectation).
+            switch = client.put(
+                f"{base}/settings/durable_engine.enabled",
+                json={"setting_value": "true"},
             )
-            assert response.status_code == 201, response.text
-            return response.json()["id"]
+            assert switch.status_code == 200, switch.text
+            customer_id = client.post(f"{base}/customers", json={"name": "Customer A"}).json()["id"]
+            supplier_id = client.post(f"{base}/suppliers", json={"name": "Supplier A"}).json()["id"]
+            product_id = client.post(
+                f"{base}/products",
+                json={"name": "Product A", "unit_price": "10.00",
+                      "is_stock_tracked": True, "opening_quantity": "10"},
+            ).json()["id"]
 
-        po_a_id = make_purchase_order("PO-A")
-        po_b_id = make_purchase_order("PO-B")
-
-        def make_order(number: str) -> str:
-            response = client.post(
-                f"{base}/orders",
-                json={"order_number": number, "currency_code": "EGP",
-                      "customer_id": customer_id,
-                      "lines": [{"product_id": product_id, "quantity": "1", "unit_price": "10.00"}]},
-            )
-            assert response.status_code == 201, response.text
-            return response.json()["id"]
-
-        # 3A-923 C4: two draft customer orders — one feeds the
-        # confirm/cancel rows, one the convert row (each consumes its
-        # own order, and the loop's order is not guaranteed).
-        order_a_id = make_order("ORD-A")
-        order_b_id = make_order("ORD-B")
-        # C8 Part 2: dedicated seeds for the bulk rows -- a draft invoice
-        # and a draft purchase order nothing else touches, plus a second
-        # customer and product: the bulk rows are POSTs, so they fire
-        # BEFORE the single DELETE rows, and deactivating the shared
-        # customer/product would 404 those rows.
-        bulk_invoice_id = make_invoice("INV-BULK")
-        bulk_po_id = make_purchase_order("PO-BULK")
-        bulk_customer_id = client.post(
-            f"{base}/customers", json={"name": "Customer Bulk"}
-        ).json()["id"]
-        bulk_product_id = client.post(
-            f"{base}/products",
-            json={"name": "Product Bulk", "unit_price": "10.00",
-                  "is_stock_tracked": True, "opening_quantity": "10"},
-        ).json()["id"]
-        with app.state.session_factory() as session:
-            from sqlalchemy import select as _select
-
-            po_a_line_id = str(
-                session.scalars(
-                    _select(PurchaseOrderLine).where(
-                        PurchaseOrderLine.purchase_order_id == UUID(po_a_id)
-                    )
-                ).first().id
-            )
-            session.add(
-                BusinessMembership(
-                    business_id=UUID(a_id),
-                    user_subject="matrix-staff-a",
-                    role=MembershipRole.STAFF,
+            def make_invoice(number: str) -> str:
+                response = client.post(
+                    f"{base}/invoices",
+                    json={"invoice_number": number, "currency_code": "EGP",
+                          "customer_id": customer_id,
+                          "lines": [{"product_id": product_id, "quantity": "1", "unit_price": "10.00"}]},
                 )
-            )
-            # A second owner: payroll approval enforces separation of
-            # duties — the creator of a payroll cannot approve it.
-            session.add(
-                BusinessMembership(
-                    business_id=UUID(a_id),
-                    user_subject="matrix-owner-a2",
-                    role=MembershipRole.OWNER,
-                )
-            )
-            session.commit()
-            staff_membership_id = str(
-                session.query(BusinessMembership)
-                .filter_by(user_subject="matrix-staff-a")
-                .first()
-                .id
-            )
-        employee_id = client.post(
-            f"{base}/employees", json={"name": "Employee A", "monthly_salary": "1000"}
-        ).json()["id"]
-        department_id = client.post(
-            f"{base}/departments", json={"name": "Matrix Dept"}
-        ).json()["id"]
-        team_id = client.post(
-            f"{base}/teams",
-            json={"name": "Matrix Team", "department_id": department_id},
-        ).json()["id"]
-        payroll_id = client.post(
-            f"{base}/employees/{employee_id}/payroll", json={"period": "2026-01"}
-        ).json()["id"]
-        # 3A-920 step 4: two issued invoices carrying a transport block
-        # raise two PROPOSED driver entitlements — one feeds the
-        # confirm row, one the dismiss row (each consumes its own
-        # proposal, and the loop's order is not guaranteed).
-        client.put(f"{base}/settings/transport.enabled", json={"setting_value": "true"})
-        driver_id = client.post(
-            f"{base}/employees",
-            json={"name": "Driver A", "monthly_salary": "1000",
-                  "is_driver": True, "wage_basis": "per_trip", "trip_wage": "10.00"},
-        ).json()["id"]
+                assert response.status_code == 201, response.text
+                return response.json()["id"]
 
-        def make_proposed_invoice(number: str) -> str:
-            response = client.post(
-                f"{base}/invoices",
-                json={"invoice_number": number, "currency_code": "EGP",
-                      "customer_id": customer_id,
-                      "lines": [{"product_id": product_id, "quantity": "1", "unit_price": "10.00"}],
-                      "driver_employee_id": driver_id, "transport_trips": 1},
-            )
-            assert response.status_code == 201, response.text
-            invoice_id = response.json()["id"]
-            issue = client.post(f"{base}/invoices/{invoice_id}/issue", json={})
+            draft_a_id = make_invoice("INV-DRAFT-A")
+            draft_b_id = make_invoice("INV-DRAFT-B")
+            issued_id = make_invoice("INV-ISSUED")
+            issue = client.post(f"{base}/invoices/{issued_id}/issue", json={})
             assert issue.status_code == 200, issue.text
-            return invoice_id
+            # A second issued invoice stays issued for the sales-return rows:
+            # the first one is voided by its own matrix row before they fire.
+            return_invoice_id = make_invoice("INV-ISSUED-RETURN")
+            issue = client.post(f"{base}/invoices/{return_invoice_id}/issue", json={})
+            assert issue.status_code == 200, issue.text
+            return_line_id = client.get(f"{base}/invoices/{return_invoice_id}").json()["lines"][0]["id"]
 
-        proposed_confirm_id = make_proposed_invoice("INV-TRANSPORT-CONFIRM")
-        proposed_dismiss_id = make_proposed_invoice("INV-TRANSPORT-DISMISS")
+            def make_purchase_order(number: str) -> str:
+                response = client.post(
+                    f"{base}/purchase-orders",
+                    json={"supplier_id": supplier_id, "order_number": number,
+                          "currency_code": "EGP",
+                          "lines": [{"product_id": product_id, "quantity": "1", "unit_cost": "5.00"}]},
+                )
+                assert response.status_code == 201, response.text
+                return response.json()["id"]
 
-        # Assistant execution proposals (Slice 1): P1 needs a second
-        # approval (expense.create, requested by owner-a); P2 is a plain
-        # cancellable proposal. The opt-out lets the DELETE opt-out row
-        # exercise a real row.
-        p1_response = client.post(
-            f"{base}/assistant/proposals",
-            json={"action": "expense.create", "payload": {
-                "category": "ops", "description": "matrix expense",
-                "amount": "1.00", "currency_code": "EGP",
-                "incurred_at": "2026-01-01T00:00:00Z",
-            }},
-        )
-        assert p1_response.status_code == 201, p1_response.text
-        p1 = p1_response.json()
-        p2_response = client.post(
-            f"{base}/assistant/proposals",
-            json={"action": "customer.create",
-                  "payload": {"name": "Matrix Proposal Customer 2"}},
-        )
-        assert p2_response.status_code == 201, p2_response.text
-        p2 = p2_response.json()
-        opt_out_response = client.post(
-            f"{base}/assistant/confirmation-opt-outs",
-            json={"action": "payment.record"},
-        )
-        assert opt_out_response.status_code == 201, opt_out_response.text
+            po_a_id = make_purchase_order("PO-A")
+            po_b_id = make_purchase_order("PO-B")
 
-        # Slice 4: one persisted conversation, so the conversation-id
-        # routes have a real row in the positive pass.
-        conversation_response = client.post(
-            f"{base}/assistant/conversations",
-            json={"title": "Matrix conversation"},
-        )
-        assert conversation_response.status_code == 201, conversation_response.text
-        conversation_id = conversation_response.json()["id"]
+            def make_order(number: str) -> str:
+                response = client.post(
+                    f"{base}/orders",
+                    json={"order_number": number, "currency_code": "EGP",
+                          "customer_id": customer_id,
+                          "lines": [{"product_id": product_id, "quantity": "1", "unit_price": "10.00"}]},
+                )
+                assert response.status_code == 201, response.text
+                return response.json()["id"]
 
-        # W-foundation: one WhatsApp link owned by owner-a; the
-        # positive pass revokes it as its owner (DELETE rows fire last).
-        with app.state.session_factory() as session:
-            wa_link = WhatsAppLink(
-                business_id=UUID(a_id),
-                user_subject="matrix-owner-a",
-                phone_e164="+201000000001",
-                wa_id="201000000001",
-                status="linked",
-                linked_at=datetime.now(UTC),
+            # 3A-923 C4: two draft customer orders — one feeds the
+            # confirm/cancel rows, one the convert row (each consumes its
+            # own order, and the loop's order is not guaranteed).
+            order_a_id = make_order("ORD-A")
+            order_b_id = make_order("ORD-B")
+            # C8 Part 2: dedicated seeds for the bulk rows -- a draft invoice
+            # and a draft purchase order nothing else touches, plus a second
+            # customer and product: the bulk rows are POSTs, so they fire
+            # BEFORE the single DELETE rows, and deactivating the shared
+            # customer/product would 404 those rows.
+            bulk_invoice_id = make_invoice("INV-BULK")
+            bulk_po_id = make_purchase_order("PO-BULK")
+            bulk_customer_id = client.post(
+                f"{base}/customers", json={"name": "Customer Bulk"}
+            ).json()["id"]
+            bulk_product_id = client.post(
+                f"{base}/products",
+                json={"name": "Product Bulk", "unit_price": "10.00",
+                      "is_stock_tracked": True, "opening_quantity": "10"},
+            ).json()["id"]
+            with app.state.session_factory() as session:
+                from sqlalchemy import select as _select
+
+                po_a_line_id = str(
+                    session.scalars(
+                        _select(PurchaseOrderLine).where(
+                            PurchaseOrderLine.purchase_order_id == UUID(po_a_id)
+                        )
+                    ).first().id
+                )
+                session.add(
+                    BusinessMembership(
+                        business_id=UUID(a_id),
+                        user_subject="matrix-staff-a",
+                        role=MembershipRole.STAFF,
+                    )
+                )
+                # A second owner: payroll approval enforces separation of
+                # duties — the creator of a payroll cannot approve it.
+                session.add(
+                    BusinessMembership(
+                        business_id=UUID(a_id),
+                        user_subject="matrix-owner-a2",
+                        role=MembershipRole.OWNER,
+                    )
+                )
+                session.commit()
+                # Scoped by business: CI shares one database across
+                # tests, so an unscoped lookup returns the other
+                # test's (older) membership and the PATCH 404s.
+                staff_membership_id = str(
+                    session.query(BusinessMembership)
+                    .filter_by(
+                        user_subject="matrix-staff-a",
+                        business_id=UUID(a_id),
+                    )
+                    .first()
+                    .id
+                )
+            employee_id = client.post(
+                f"{base}/employees", json={"name": "Employee A", "monthly_salary": "1000"}
+            ).json()["id"]
+            department_id = client.post(
+                f"{base}/departments", json={"name": "Matrix Dept"}
+            ).json()["id"]
+            team_id = client.post(
+                f"{base}/teams",
+                json={"name": "Matrix Team", "department_id": department_id},
+            ).json()["id"]
+            payroll_id = client.post(
+                f"{base}/employees/{employee_id}/payroll", json={"period": "2026-01"}
+            ).json()["id"]
+            # 3A-920 step 4: two issued invoices carrying a transport block
+            # raise two PROPOSED driver entitlements — one feeds the
+            # confirm row, one the dismiss row (each consumes its own
+            # proposal, and the loop's order is not guaranteed).
+            client.put(f"{base}/settings/transport.enabled", json={"setting_value": "true"})
+            driver_id = client.post(
+                f"{base}/employees",
+                json={"name": "Driver A", "monthly_salary": "1000",
+                      "is_driver": True, "wage_basis": "per_trip", "trip_wage": "10.00"},
+            ).json()["id"]
+
+            def make_proposed_invoice(number: str) -> str:
+                response = client.post(
+                    f"{base}/invoices",
+                    json={"invoice_number": number, "currency_code": "EGP",
+                          "customer_id": customer_id,
+                          "lines": [{"product_id": product_id, "quantity": "1", "unit_price": "10.00"}],
+                          "driver_employee_id": driver_id, "transport_trips": 1},
+                )
+                assert response.status_code == 201, response.text
+                invoice_id = response.json()["id"]
+                issue = client.post(f"{base}/invoices/{invoice_id}/issue", json={})
+                assert issue.status_code == 200, issue.text
+                return invoice_id
+
+            proposed_confirm_id = make_proposed_invoice("INV-TRANSPORT-CONFIRM")
+            proposed_dismiss_id = make_proposed_invoice("INV-TRANSPORT-DISMISS")
+
+            # Assistant execution proposals (Slice 1): P1 needs a second
+            # approval (expense.create, requested by owner-a); P2 is a plain
+            # cancellable proposal. The opt-out lets the DELETE opt-out row
+            # exercise a real row.
+            p1_response = client.post(
+                f"{base}/assistant/proposals",
+                json={"action": "expense.create", "payload": {
+                    "category": "ops", "description": "matrix expense",
+                    "amount": "1.00", "currency_code": "EGP",
+                    "incurred_at": "2026-01-01T00:00:00Z",
+                }},
             )
-            session.add(wa_link)
-            session.commit()
-            wa_link_id = str(wa_link.id)
+            assert p1_response.status_code == 201, p1_response.text
+            p1 = p1_response.json()
+            p2_response = client.post(
+                f"{base}/assistant/proposals",
+                json={"action": "customer.create",
+                      "payload": {"name": "Matrix Proposal Customer 2"}},
+            )
+            assert p2_response.status_code == 201, p2_response.text
+            p2 = p2_response.json()
+            opt_out_response = client.post(
+                f"{base}/assistant/confirmation-opt-outs",
+                json={"action": "payment.record"},
+            )
+            assert opt_out_response.status_code == 201, opt_out_response.text
 
-        ids = {
-            "business_id": a_id,
-            "customer_id": customer_id,
-            "supplier_id": supplier_id,
-            "product_id": product_id,
-            "invoice_id": draft_a_id,
-            "order_id": po_a_id,
-            "customer_order_id": order_a_id,
-            # 3A-255 C5: the positive fixture seeds nothing for
-            # inventory — these are filled from the loop responses
-            # (open, then transfer) before the id rows fire.
-            "count_session_id": str(uuid4()),
-            "transfer_id": str(uuid4()),
-            "summary_id": str(uuid4()),
-            "return_id": str(uuid4()),
-            "employee_id": employee_id,
-            "payroll_id": payroll_id,
-            "membership_id": staff_membership_id,
-            "invitation_id": str(uuid4()),
-            "department_id": department_id,
-            "team_id": team_id,
-            "entity_type": "customers",
-            "setting_key": "matrix_key",
-            "user_uid": "some-uid",
-            "proposal_id": p1["id"],
-            "conversation_id": conversation_id,
-            "link_id": wa_link_id,
-            "action": "payment.record",
-        }
-        bodies = {
-            ("POST", "/api/v1/businesses/{business_id}/invitations"): {"email": "inv@example.com"},
-            ("DELETE", "/api/v1/businesses/{business_id}"): {"confirm_name": "Matrix A"},
-            ("PATCH", "/api/v1/businesses/{business_id}"): {"name": "Renamed"},
-            ("PATCH", "/api/v1/businesses/{business_id}/memberships/{membership_id}"): {"role": "staff"},
-            ("POST", "/api/v1/businesses/{business_id}/customers"): {"name": "Probe"},
-            ("POST", "/api/v1/businesses/{business_id}/suppliers"): {"name": "Probe"},
-            ("POST", "/api/v1/businesses/{business_id}/products"): {"name": "Probe", "unit_price": "1.00"},
-            ("POST", "/api/v1/businesses/{business_id}/invoices"): {
-                "invoice_number": "INV-PROBE", "currency_code": "EGP", "customer_id": customer_id,
-                "lines": [{"product_id": product_id, "quantity": "1", "unit_price": "1.00"}],
-            },
-            ("POST", "/api/v1/businesses/{business_id}/orders"): {
-                "order_number": "ORD-PROBE", "currency_code": "EGP", "customer_id": customer_id,
-                "lines": [{"product_id": product_id, "quantity": "1", "unit_price": "1.00"}],
-            },
-            ("PATCH", "/api/v1/businesses/{business_id}/orders/{customer_order_id}"): {
-                "order_number": "ORD-PROBE-EDIT", "currency_code": "EGP", "customer_id": customer_id,
-                "lines": [{"product_id": product_id, "quantity": "1", "unit_price": "1.00"}],
-            },
-            # 3A-255 C5: the session opens on the two stock-tracked
-            # products (A + Bulk), so the count covers both; Bulk's
-            # system quantity is its untouched opening 10 (variance 0)
-            # and A's variance posts as one adjustment on close.
-            ("POST", "/api/v1/businesses/{business_id}/count-sessions/{count_session_id}/count"): {
-                "counts": [
-                    {"product_id": product_id, "counted_quantity": "10"},
-                    {"product_id": bulk_product_id, "counted_quantity": "10"},
-                ],
-            },
-            ("POST", "/api/v1/businesses/{business_id}/transfers"): {
-                "product_id": product_id, "quantity": "1",
-                "from_name": "Warehouse", "to_name": "Store",
-            },
-            ("POST", "/api/v1/businesses/{business_id}/invoices/issue"): {
-                "invoice_number": "INV-PROBE-ISSUE", "currency_code": "EGP", "customer_id": customer_id,
-                "lines": [{"product_id": product_id, "quantity": "1", "unit_price": "1.00"}],
-            },
-            ("POST", "/api/v1/businesses/{business_id}/invoices/{invoice_id}/issue"): {},
-            ("POST", "/api/v1/businesses/{business_id}/invoices/{invoice_id}/duplicate"): {},
-            ("PATCH", "/api/v1/businesses/{business_id}/invoices/{invoice_id}"): {
-                "invoice_number": "INV-PROBE-EDIT", "currency_code": "EGP", "customer_id": customer_id,
-                "lines": [{"product_id": product_id, "quantity": "1", "unit_price": "1.00"}],
-            },
-            ("POST", "/api/v1/businesses/{business_id}/invoices/{invoice_id}/void"): {},
-            ("POST", "/api/v1/businesses/{business_id}/stock-movements"): {
-                "product_id": product_id, "movement_type": "adjustment", "quantity_delta": "1",
-            },
-            ("POST", "/api/v1/businesses/{business_id}/payments"): {
-                "amount": "1.00", "currency_code": "EGP", "idempotency_key": "matrix-probe",
-                "customer_id": customer_id, "allocations": [],
-            },
-            ("POST", "/api/v1/businesses/{business_id}/expenses"): {
-                "category": "ops", "description": "probe", "amount": "1.00",
-                "currency_code": "EGP", "incurred_at": "2026-01-01T00:00:00Z",
-            },
-            ("POST", "/api/v1/businesses/{business_id}/departments"): {"name": "Probe"},
-            ("PATCH", "/api/v1/businesses/{business_id}/departments/{department_id}"): {"name": "Renamed"},
-            ("POST", "/api/v1/businesses/{business_id}/teams"): {"name": "Probe", "department_id": department_id},
-            ("PATCH", "/api/v1/businesses/{business_id}/teams/{team_id}"): {"name": "Renamed"},
-            ("POST", "/api/v1/businesses/{business_id}/employees/{employee_id}/assign"): {"department_id": department_id},
-            ("POST", "/api/v1/businesses/{business_id}/memberships/{membership_id}/assign"): {"department_id": department_id},
-            ("POST", "/api/v1/businesses/{business_id}/cashbox/entries"): {
-                "kind": "deposit", "amount": "10.00", "currency_code": "EGP",
-                "reason": "probe",
-            },
-            ("POST", "/api/v1/businesses/{business_id}/cashbox/close"): {
-                "currency_code": "EGP", "counted_amount": "10.00",
-                "handed_by": "probe", "received_by": "probe",
-            },
-            ("POST", "/api/v1/businesses/{business_id}/invoices/bulk-void"): {
-                "ids": [bulk_invoice_id],
-            },
-            ("POST", "/api/v1/businesses/{business_id}/purchase-orders/bulk-cancel"): {
-                "ids": [bulk_po_id],
-            },
-            ("POST", "/api/v1/businesses/{business_id}/customers/bulk-deactivate"): {
-                "ids": [bulk_customer_id],
-            },
-            ("POST", "/api/v1/businesses/{business_id}/products/bulk-deactivate"): {
-                "ids": [bulk_product_id],
-            },
-            ("POST", "/api/v1/businesses/{business_id}/purchase-orders"): {
-                "supplier_id": supplier_id, "order_number": "PO-PROBE", "currency_code": "EGP",
-                "lines": [{"product_id": product_id, "quantity": "1", "unit_cost": "1.00"}],
-            },
-            ("POST", "/api/v1/businesses/{business_id}/purchase-orders/{order_id}/receive"): {
-                "lines": [{"line_id": po_a_line_id, "quantity": "1"}],
-            },
-            ("POST", "/api/v1/businesses/{business_id}/purchase-orders/{order_id}/duplicate"): {},
-            ("PUT", "/api/v1/businesses/{business_id}/purchase-orders/{order_id}"): {
-                "supplier_id": supplier_id, "order_number": "PO-PROBE-EDIT", "currency_code": "EGP",
-                "lines": [{"product_id": product_id, "quantity": "1", "unit_cost": "1.00"}],
-            },
-            ("POST", "/api/v1/businesses/{business_id}/sales-returns"): {
-                "invoice_id": return_invoice_id, "reason": "matrix probe",
-                "lines": [{"invoice_line_id": return_line_id, "quantity": "1"}],
-            },
-            ("POST", "/api/v1/businesses/{business_id}/recurring-invoices"): {
-                "interval_days": 30, "timezone": "UTC", "next_run_at": "2026-02-01T00:00:00Z",
-            },
-            ("POST", "/api/v1/businesses/{business_id}/pricing-rules"): {
-                "name": "probe", "rule_type": "tax", "rate": "5",
-            },
-            ("POST", "/api/v1/businesses/{business_id}/notifications"): {
-                "kind": "business", "title": "t", "body": "b", "deduplication_key": "matrix-probe",
-            },
-            ("PUT", "/api/v1/businesses/{business_id}/settings/{setting_key}"): {"setting_value": "x"},
-            ("PATCH", "/api/v1/businesses/{business_id}/customers/{customer_id}"): {"name": "Probe 2"},
-            ("PATCH", "/api/v1/businesses/{business_id}/products/{product_id}"): {"unit_price": "2.00"},
-            ("POST", "/api/v1/businesses/{business_id}/assistant/chat"): {"message": "hi"},
-            ("POST", "/api/v1/businesses/{business_id}/assistant/conversations"): {"title": "Matrix probe"},
-            ("POST", "/api/v1/businesses/{business_id}/assistant/conversations/{conversation_id}/messages"): {"role": "user", "content": "matrix hello"},
-            ("POST", "/api/v1/businesses/{business_id}/assistant/proposals"): {
-                "action": "customer.create",
-                "payload": {"name": "Matrix Proposal Customer"},
-            },
-            ("POST", "/api/v1/businesses/{business_id}/assistant/proposals/{proposal_id}/approve"): {
-                "payload_hash": p1["payload_hash"],
-            },
-            ("POST", "/api/v1/businesses/{business_id}/assistant/confirmation-opt-outs"): {
+            # Slice 4: one persisted conversation, so the conversation-id
+            # routes have a real row in the positive pass.
+            conversation_response = client.post(
+                f"{base}/assistant/conversations",
+                json={"title": "Matrix conversation"},
+            )
+            assert conversation_response.status_code == 201, conversation_response.text
+            conversation_id = conversation_response.json()["id"]
+
+            # W-foundation: one WhatsApp link owned by owner-a; the
+            # positive pass revokes it as its owner (DELETE rows fire last).
+            with app.state.session_factory() as session:
+                wa_link = WhatsAppLink(
+                    business_id=UUID(a_id),
+                    user_subject="matrix-owner-a",
+                    phone_e164="+201000000001",
+                    wa_id="201000000001",
+                    status="linked",
+                    linked_at=datetime.now(UTC),
+                )
+                session.add(wa_link)
+                session.commit()
+                wa_link_id = str(wa_link.id)
+
+            # 3A-960 D2: one durable run row, so the run-id rows have a
+            # real row even before the month-end row overwrites the id
+            # with the run it starts (same shape as the denial pass).
+            with app.state.session_factory() as session:
+                durable_run = DurableRun(
+                    business_id=UUID(a_id), period="2026-01",
+                    requester_subject="matrix-owner-a", requester_role="owner",
+                )
+                session.add(durable_run)
+                session.commit()
+                durable_run_id = str(durable_run.id)
+
+            ids = {
+                "business_id": a_id,
+                "customer_id": customer_id,
+                "supplier_id": supplier_id,
+                "product_id": product_id,
+                "invoice_id": draft_a_id,
+                "order_id": po_a_id,
+                "customer_order_id": order_a_id,
+                # 3A-255 C5: the positive fixture seeds nothing for
+                # inventory — these are filled from the loop responses
+                # (open, then transfer) before the id rows fire.
+                "count_session_id": str(uuid4()),
+                "transfer_id": str(uuid4()),
+                "summary_id": str(uuid4()),
+                "run_id": durable_run_id,
+                "return_id": str(uuid4()),
+                "employee_id": employee_id,
+                "payroll_id": payroll_id,
+                "membership_id": staff_membership_id,
+                "invitation_id": str(uuid4()),
+                "department_id": department_id,
+                "team_id": team_id,
+                "entity_type": "customers",
+                "setting_key": "matrix_key",
+                "user_uid": "some-uid",
+                "proposal_id": p1["id"],
+                "conversation_id": conversation_id,
+                "link_id": wa_link_id,
                 "action": "payment.record",
-            },
-            ("POST", "/api/v1/businesses/{business_id}/employees"): {"name": "Probe", "monthly_salary": "1000"},
-            ("PATCH", "/api/v1/businesses/{business_id}/employees/{employee_id}"): {"name": "Probe 2"},
-            ("POST", "/api/v1/businesses/{business_id}/employees/{employee_id}/payroll"): {"period": "2026-02"},
-            ("PATCH", "/api/v1/businesses/{business_id}/payroll/{payroll_id}"): {"allowances": "1.00"},
-            ("POST", "/api/v1/businesses/{business_id}/payroll/{payroll_id}/payments"): {"amount": "1.00"},
-            ("PATCH", "/api/v1/platform-admin/businesses/{business_id}/status"): {
-                "is_active": False, "reason": "matrix probe",
-            },
-            ("POST", "/api/v1/platform-admin/users/{user_uid}/roles"): {
-                "role": "platform_viewer", "active": True, "reason": "matrix probe",
-            },
-        }
+            }
+            bodies = {
+                ("POST", "/api/v1/businesses/{business_id}/invitations"): {"email": "inv@example.com"},
+                ("DELETE", "/api/v1/businesses/{business_id}"): {"confirm_name": "Matrix A"},
+                ("PATCH", "/api/v1/businesses/{business_id}"): {"name": "Renamed"},
+                ("PATCH", "/api/v1/businesses/{business_id}/memberships/{membership_id}"): {"role": "staff"},
+                ("POST", "/api/v1/businesses/{business_id}/customers"): {"name": "Probe"},
+                ("POST", "/api/v1/businesses/{business_id}/suppliers"): {"name": "Probe"},
+                ("POST", "/api/v1/businesses/{business_id}/products"): {"name": "Probe", "unit_price": "1.00"},
+                ("POST", "/api/v1/businesses/{business_id}/invoices"): {
+                    "invoice_number": "INV-PROBE", "currency_code": "EGP", "customer_id": customer_id,
+                    "lines": [{"product_id": product_id, "quantity": "1", "unit_price": "1.00"}],
+                },
+                ("POST", "/api/v1/businesses/{business_id}/orders"): {
+                    "order_number": "ORD-PROBE", "currency_code": "EGP", "customer_id": customer_id,
+                    "lines": [{"product_id": product_id, "quantity": "1", "unit_price": "1.00"}],
+                },
+                ("PATCH", "/api/v1/businesses/{business_id}/orders/{customer_order_id}"): {
+                    "order_number": "ORD-PROBE-EDIT", "currency_code": "EGP", "customer_id": customer_id,
+                    "lines": [{"product_id": product_id, "quantity": "1", "unit_price": "1.00"}],
+                },
+                # 3A-255 C5: the session opens on the two stock-tracked
+                # products (A + Bulk), so the count covers both; Bulk's
+                # system quantity is its untouched opening 10 (variance 0)
+                # and A's variance posts as one adjustment on close.
+                ("POST", "/api/v1/businesses/{business_id}/count-sessions/{count_session_id}/count"): {
+                    "counts": [
+                        {"product_id": product_id, "counted_quantity": "10"},
+                        {"product_id": bulk_product_id, "counted_quantity": "10"},
+                    ],
+                },
+                ("POST", "/api/v1/businesses/{business_id}/transfers"): {
+                    "product_id": product_id, "quantity": "1",
+                    "from_name": "Warehouse", "to_name": "Store",
+                },
+                ("POST", "/api/v1/businesses/{business_id}/invoices/issue"): {
+                    "invoice_number": "INV-PROBE-ISSUE", "currency_code": "EGP", "customer_id": customer_id,
+                    "lines": [{"product_id": product_id, "quantity": "1", "unit_price": "1.00"}],
+                },
+                ("POST", "/api/v1/businesses/{business_id}/invoices/{invoice_id}/issue"): {},
+                ("POST", "/api/v1/businesses/{business_id}/invoices/{invoice_id}/duplicate"): {},
+                ("PATCH", "/api/v1/businesses/{business_id}/invoices/{invoice_id}"): {
+                    "invoice_number": "INV-PROBE-EDIT", "currency_code": "EGP", "customer_id": customer_id,
+                    "lines": [{"product_id": product_id, "quantity": "1", "unit_price": "1.00"}],
+                },
+                ("POST", "/api/v1/businesses/{business_id}/invoices/{invoice_id}/void"): {},
+                ("POST", "/api/v1/businesses/{business_id}/stock-movements"): {
+                    "product_id": product_id, "movement_type": "adjustment", "quantity_delta": "1",
+                },
+                ("POST", "/api/v1/businesses/{business_id}/payments"): {
+                    "amount": "1.00", "currency_code": "EGP", "idempotency_key": "matrix-probe",
+                    "customer_id": customer_id, "allocations": [],
+                },
+                ("POST", "/api/v1/businesses/{business_id}/expenses"): {
+                    "category": "ops", "description": "probe", "amount": "1.00",
+                    "currency_code": "EGP", "incurred_at": "2026-01-01T00:00:00Z",
+                },
+                ("POST", "/api/v1/businesses/{business_id}/departments"): {"name": "Probe"},
+                ("PATCH", "/api/v1/businesses/{business_id}/departments/{department_id}"): {"name": "Renamed"},
+                ("POST", "/api/v1/businesses/{business_id}/teams"): {"name": "Probe", "department_id": department_id},
+                ("PATCH", "/api/v1/businesses/{business_id}/teams/{team_id}"): {"name": "Renamed"},
+                ("POST", "/api/v1/businesses/{business_id}/employees/{employee_id}/assign"): {"department_id": department_id},
+                ("POST", "/api/v1/businesses/{business_id}/memberships/{membership_id}/assign"): {"department_id": department_id},
+                ("POST", "/api/v1/businesses/{business_id}/cashbox/entries"): {
+                    "kind": "deposit", "amount": "10.00", "currency_code": "EGP",
+                    "reason": "probe",
+                },
+                ("POST", "/api/v1/businesses/{business_id}/cashbox/close"): {
+                    "currency_code": "EGP", "counted_amount": "10.00",
+                    "handed_by": "probe", "received_by": "probe",
+                },
+                ("POST", "/api/v1/businesses/{business_id}/invoices/bulk-void"): {
+                    "ids": [bulk_invoice_id],
+                },
+                ("POST", "/api/v1/businesses/{business_id}/purchase-orders/bulk-cancel"): {
+                    "ids": [bulk_po_id],
+                },
+                ("POST", "/api/v1/businesses/{business_id}/customers/bulk-deactivate"): {
+                    "ids": [bulk_customer_id],
+                },
+                ("POST", "/api/v1/businesses/{business_id}/products/bulk-deactivate"): {
+                    "ids": [bulk_product_id],
+                },
+                ("POST", "/api/v1/businesses/{business_id}/purchase-orders"): {
+                    "supplier_id": supplier_id, "order_number": "PO-PROBE", "currency_code": "EGP",
+                    "lines": [{"product_id": product_id, "quantity": "1", "unit_cost": "1.00"}],
+                },
+                ("POST", "/api/v1/businesses/{business_id}/purchase-orders/{order_id}/receive"): {
+                    "lines": [{"line_id": po_a_line_id, "quantity": "1"}],
+                },
+                ("POST", "/api/v1/businesses/{business_id}/purchase-orders/{order_id}/duplicate"): {},
+                ("PUT", "/api/v1/businesses/{business_id}/purchase-orders/{order_id}"): {
+                    "supplier_id": supplier_id, "order_number": "PO-PROBE-EDIT", "currency_code": "EGP",
+                    "lines": [{"product_id": product_id, "quantity": "1", "unit_cost": "1.00"}],
+                },
+                ("POST", "/api/v1/businesses/{business_id}/sales-returns"): {
+                    "invoice_id": return_invoice_id, "reason": "matrix probe",
+                    "lines": [{"invoice_line_id": return_line_id, "quantity": "1"}],
+                },
+                ("POST", "/api/v1/businesses/{business_id}/recurring-invoices"): {
+                    "interval_days": 30, "timezone": "UTC", "next_run_at": "2026-02-01T00:00:00Z",
+                },
+                ("POST", "/api/v1/businesses/{business_id}/pricing-rules"): {
+                    "name": "probe", "rule_type": "tax", "rate": "5",
+                },
+                ("POST", "/api/v1/businesses/{business_id}/notifications"): {
+                    "kind": "business", "title": "t", "body": "b", "deduplication_key": "matrix-probe",
+                },
+                ("PUT", "/api/v1/businesses/{business_id}/settings/{setting_key}"): {"setting_value": "x"},
+                # 3A-960 D2: the durable bodies (same values as the denial
+                # pass — the positive rows must succeed on them).
+                ("POST", "/api/v1/businesses/{business_id}/durable-runs/month-end"): {"period": "2026-01"},
+                ("PUT", "/api/v1/businesses/{business_id}/durable-runs/model-routing"): {
+                    "model_tier": "standard", "monthly_budget_cents": 10000,
+                },
+                ("POST", "/api/v1/businesses/{business_id}/durable-runs/{run_id}/approve"): {
+                    "decision": "approved",
+                },
+                ("PATCH", "/api/v1/businesses/{business_id}/customers/{customer_id}"): {"name": "Probe 2"},
+                ("PATCH", "/api/v1/businesses/{business_id}/products/{product_id}"): {"unit_price": "2.00"},
+                ("POST", "/api/v1/businesses/{business_id}/assistant/chat"): {"message": "hi"},
+                ("POST", "/api/v1/businesses/{business_id}/assistant/conversations"): {"title": "Matrix probe"},
+                ("POST", "/api/v1/businesses/{business_id}/assistant/conversations/{conversation_id}/messages"): {"role": "user", "content": "matrix hello"},
+                ("POST", "/api/v1/businesses/{business_id}/assistant/proposals"): {
+                    "action": "customer.create",
+                    "payload": {"name": "Matrix Proposal Customer"},
+                },
+                ("POST", "/api/v1/businesses/{business_id}/assistant/proposals/{proposal_id}/approve"): {
+                    "payload_hash": p1["payload_hash"],
+                },
+                ("POST", "/api/v1/businesses/{business_id}/assistant/confirmation-opt-outs"): {
+                    "action": "payment.record",
+                },
+                ("POST", "/api/v1/businesses/{business_id}/employees"): {"name": "Probe", "monthly_salary": "1000"},
+                ("PATCH", "/api/v1/businesses/{business_id}/employees/{employee_id}"): {"name": "Probe 2"},
+                ("POST", "/api/v1/businesses/{business_id}/employees/{employee_id}/payroll"): {"period": "2026-02"},
+                ("PATCH", "/api/v1/businesses/{business_id}/payroll/{payroll_id}"): {"allowances": "1.00"},
+                ("POST", "/api/v1/businesses/{business_id}/payroll/{payroll_id}/payments"): {"amount": "1.00"},
+                ("PATCH", "/api/v1/platform-admin/businesses/{business_id}/status"): {
+                    "is_active": False, "reason": "matrix probe",
+                },
+                ("POST", "/api/v1/platform-admin/users/{user_uid}/roles"): {
+                    "role": "platform_viewer", "active": True, "reason": "matrix probe",
+                },
+            }
 
-        def fire(method: str, template: str):
-            url = template
-            for key, value in ids.items():
-                url = url.replace("{" + key + "}", str(value))
-            kwargs = {}
-            if template.endswith(
-                ("/imports/{entity_type}.csv", "/imports/{entity_type}.csv/preview")
-            ):
-                kwargs = {
-                    "content": "name\nProbe\n",
-                    "headers": {"content-type": "text/csv"},
-                }
-            elif method in ("POST", "PATCH", "PUT"):
-                kwargs = {"json": bodies.get((method, template), {})}
-            if template.endswith(("/stock-movements", "/receive")):
-                # These endpoints require a canonical UUID Idempotency-Key
-                # header (3A-342); denied actors never reach the check.
-                kwargs["headers"] = {"Idempotency-Key": str(uuid4())}
-            if method == "DELETE" and (method, template) in bodies:
-                # httpx delete() takes no json kwarg; request() does.
-                return client.request(method, url, json=bodies[(method, template)])
-            return getattr(client, method.lower())(url, **kwargs)
+            def fire(method: str, template: str):
+                url = template
+                for key, value in ids.items():
+                    url = url.replace("{" + key + "}", str(value))
+                kwargs = {}
+                if template.endswith(
+                    ("/imports/{entity_type}.csv", "/imports/{entity_type}.csv/preview")
+                ):
+                    kwargs = {
+                        "content": "name\nProbe\n",
+                        "headers": {"content-type": "text/csv"},
+                    }
+                elif method in ("POST", "PATCH", "PUT"):
+                    kwargs = {"json": bodies.get((method, template), {})}
+                if template.endswith(("/stock-movements", "/receive")):
+                    # These endpoints require a canonical UUID Idempotency-Key
+                    # header (3A-342); denied actors never reach the check.
+                    kwargs["headers"] = {"Idempotency-Key": str(uuid4())}
+                if method == "DELETE" and (method, template) in bodies:
+                    # httpx delete() takes no json kwarg; request() does.
+                    return client.request(method, url, json=bodies[(method, template)])
+                return getattr(client, method.lower())(url, **kwargs)
 
-        def assert_positive(actor_label: str, method: str, template: str):
-            response = fire(method, template)
-            assert 200 <= response.status_code < 300, (
-                f"{actor_label} {method} {template}: expected success, "
-                f"got {response.status_code}: {response.text}"
-            )
-            return response
+            def assert_positive(actor_label: str, method: str, template: str):
+                response = fire(method, template)
+                assert 200 <= response.status_code < 300, (
+                    f"{actor_label} {method} {template}: expected success, "
+                    f"got {response.status_code}: {response.text}"
+                )
+                return response
 
-        business_rows = [
-            (m, t) for m, t, _s in MATRIX if not t.startswith("/api/v1/platform-admin")
-        ]
-        platform_rows = [
-            (m, t) for m, t, _s in MATRIX if t.startswith("/api/v1/platform-admin")
-        ]
-        delete_rows = [(m, t) for m, t in business_rows if m == "DELETE"]
-        ordered_business = [(m, t) for m, t in business_rows if m != "DELETE"] + delete_rows
+            business_rows = [
+                (m, t) for m, t, _s in MATRIX if not t.startswith("/api/v1/platform-admin")
+            ]
+            platform_rows = [
+                (m, t) for m, t, _s in MATRIX if t.startswith("/api/v1/platform-admin")
+            ]
+            delete_rows = [(m, t) for m, t in business_rows if m == "DELETE"]
+            ordered_business = [(m, t) for m, t in business_rows if m != "DELETE"] + delete_rows
 
-        as_user("matrix-owner-a")
-        for method, template in ordered_business:
-            if (method, template) == ("GET", "/api/v1/businesses"):
+            as_user("matrix-owner-a")
+            for method, template in ordered_business:
+                if (method, template) == ("GET", "/api/v1/businesses"):
+                    response = assert_positive("owner", method, template)
+                    assert [row["id"] for row in response.json()] == [a_id], response.text
+                    continue
+                if (method, template) == ("DELETE", "/api/v1/businesses/{business_id}"):
+                    # The PATCH row above renamed the business ("Renamed");
+                    # the delete confirmation must use the CURRENT name.
+                    current = client.get(f"/api/v1/businesses/{a_id}")
+                    assert current.status_code == 200, current.text
+                    bodies[(method, template)] = {"confirm_name": current.json()["name"]}
+                if (method, template) == ("PATCH", "/api/v1/businesses/{business_id}/invoices/{invoice_id}"):
+                    ids["invoice_id"] = draft_b_id
+                if (method, template) == ("POST", "/api/v1/businesses/{business_id}/invoices/{invoice_id}/void"):
+                    ids["invoice_id"] = issued_id
+                if (method, template) == ("POST", "/api/v1/businesses/{business_id}/transport-entitlements/{invoice_id}/confirm"):
+                    ids["invoice_id"] = proposed_confirm_id
+                if (method, template) == ("POST", "/api/v1/businesses/{business_id}/transport-entitlements/{invoice_id}/dismiss"):
+                    ids["invoice_id"] = proposed_dismiss_id
+                if (method, template) == ("POST", "/api/v1/businesses/{business_id}/orders/{customer_order_id}/convert"):
+                    ids["customer_order_id"] = order_b_id
+                if (method, template) == ("PUT", "/api/v1/businesses/{business_id}/purchase-orders/{order_id}"):
+                    ids["order_id"] = po_b_id
+                if (method, template) == ("POST", "/api/v1/businesses/{business_id}/purchase-orders/{order_id}/cancel"):
+                    ids["order_id"] = po_b_id
+                if (method, template) in (
+                    ("POST", "/api/v1/businesses/{business_id}/payroll/{payroll_id}/approve"),
+                    ("POST", "/api/v1/businesses/{business_id}/payroll/{payroll_id}/pay"),
+                ):
+                    # Separation of duties: payroll is approved (and paid) by
+                    # a different owner than its creator.
+                    as_user("matrix-owner-a2")
+                if (method, template) == ("POST", "/api/v1/businesses/{business_id}/assistant/proposals/{proposal_id}/approve"):
+                    # Separation of duties: P1 was requested by owner-a, so
+                    # a different owner (a2) approves it.
+                    as_user("matrix-owner-a2")
+                if (method, template) == ("POST", "/api/v1/businesses/{business_id}/assistant/proposals/{proposal_id}/cancel"):
+                    # P1 is executed by now; cancel P2 instead, as its
+                    # requester (owner-a).
+                    as_user("matrix-owner-a")
+                    ids["proposal_id"] = p2["id"]
+                if (method, template) == ("POST", "/api/v1/businesses/{business_id}/durable-runs/{run_id}/cancel"):
+                    # Approve consumed the parked run; cancel a second one
+                    # (its steps are still in flight, so it is running).
+                    second = client.post(
+                        f"/api/v1/businesses/{a_id}/durable-runs/month-end",
+                        json={"period": "2026-02"},
+                    )
+                    assert second.status_code == 201, second.text
+                    ids["run_id"] = second.json()["id"]
                 response = assert_positive("owner", method, template)
-                assert [row["id"] for row in response.json()] == [a_id], response.text
-                continue
-            if (method, template) == ("DELETE", "/api/v1/businesses/{business_id}"):
-                # The PATCH row above renamed the business ("Renamed");
-                # the delete confirmation must use the CURRENT name.
-                current = client.get(f"/api/v1/businesses/{a_id}")
-                assert current.status_code == 200, current.text
-                bodies[(method, template)] = {"confirm_name": current.json()["name"]}
-            if (method, template) == ("PATCH", "/api/v1/businesses/{business_id}/invoices/{invoice_id}"):
-                ids["invoice_id"] = draft_b_id
-            if (method, template) == ("POST", "/api/v1/businesses/{business_id}/invoices/{invoice_id}/void"):
-                ids["invoice_id"] = issued_id
-            if (method, template) == ("POST", "/api/v1/businesses/{business_id}/transport-entitlements/{invoice_id}/confirm"):
-                ids["invoice_id"] = proposed_confirm_id
-            if (method, template) == ("POST", "/api/v1/businesses/{business_id}/transport-entitlements/{invoice_id}/dismiss"):
-                ids["invoice_id"] = proposed_dismiss_id
-            if (method, template) == ("POST", "/api/v1/businesses/{business_id}/orders/{customer_order_id}/convert"):
-                ids["customer_order_id"] = order_b_id
-            if (method, template) == ("PUT", "/api/v1/businesses/{business_id}/purchase-orders/{order_id}"):
-                ids["order_id"] = po_b_id
-            if (method, template) == ("POST", "/api/v1/businesses/{business_id}/purchase-orders/{order_id}/cancel"):
-                ids["order_id"] = po_b_id
-            if (method, template) in (
-                ("POST", "/api/v1/businesses/{business_id}/payroll/{payroll_id}/approve"),
-                ("POST", "/api/v1/businesses/{business_id}/payroll/{payroll_id}/pay"),
-            ):
-                # Separation of duties: payroll is approved (and paid) by
-                # a different owner than its creator.
-                as_user("matrix-owner-a2")
-            if (method, template) == ("POST", "/api/v1/businesses/{business_id}/assistant/proposals/{proposal_id}/approve"):
-                # Separation of duties: P1 was requested by owner-a, so
-                # a different owner (a2) approves it.
-                as_user("matrix-owner-a2")
-            if (method, template) == ("POST", "/api/v1/businesses/{business_id}/assistant/proposals/{proposal_id}/cancel"):
-                # P1 is executed by now; cancel P2 instead, as its
-                # requester (owner-a).
-                as_user("matrix-owner-a")
-                ids["proposal_id"] = p2["id"]
-            response = assert_positive("owner", method, template)
-            if (method, template) == ("POST", "/api/v1/businesses/{business_id}/payroll/{payroll_id}/pay"):
-                as_user("matrix-owner-a")
-            if (method, template) == ("POST", "/api/v1/businesses/{business_id}/invitations"):
-                invitation_id = response.json().get("id")
-                if invitation_id:
-                    ids["invitation_id"] = invitation_id
-            if (method, template) == ("GET", "/api/v1/businesses/{business_id}/invitations"):
-                rows = response.json()
-                items = rows.get("items", rows) if isinstance(rows, dict) else rows
-                if items:
-                    ids["invitation_id"] = items[0]["id"]
-            if (method, template) == ("POST", "/api/v1/businesses/{business_id}/sales-returns"):
-                ids["return_id"] = response.json()["id"]
-            # 3A-255 C5: the session and the transfer exist only after
-            # their POST rows fire — the id rows below use these.
-            if (method, template) == ("POST", "/api/v1/businesses/{business_id}/count-sessions"):
-                ids["count_session_id"] = response.json()["id"]
-            if (method, template) == ("POST", "/api/v1/businesses/{business_id}/transfers"):
-                ids["transfer_id"] = response.json()["id"]
-            # 3A-256 C6: the summary exists only after its generate row
-            # fires — the id rows below use this.
-            if (method, template) == ("POST", "/api/v1/businesses/{business_id}/summaries/generate"):
-                generated = response.json().get("summary")
-                if generated:
-                    ids["summary_id"] = generated["id"]
+                if (method, template) == ("POST", "/api/v1/businesses/{business_id}/payroll/{payroll_id}/pay"):
+                    as_user("matrix-owner-a")
+                if (method, template) == ("POST", "/api/v1/businesses/{business_id}/invitations"):
+                    invitation_id = response.json().get("id")
+                    if invitation_id:
+                        ids["invitation_id"] = invitation_id
+                if (method, template) == ("GET", "/api/v1/businesses/{business_id}/invitations"):
+                    rows = response.json()
+                    items = rows.get("items", rows) if isinstance(rows, dict) else rows
+                    if items:
+                        ids["invitation_id"] = items[0]["id"]
+                if (method, template) == ("POST", "/api/v1/businesses/{business_id}/sales-returns"):
+                    ids["return_id"] = response.json()["id"]
+                # 3A-255 C5: the session and the transfer exist only after
+                # their POST rows fire — the id rows below use these.
+                if (method, template) == ("POST", "/api/v1/businesses/{business_id}/count-sessions"):
+                    ids["count_session_id"] = response.json()["id"]
+                if (method, template) == ("POST", "/api/v1/businesses/{business_id}/transfers"):
+                    ids["transfer_id"] = response.json()["id"]
+                # 3A-256 C6: the summary exists only after its generate row
+                # fires — the id rows below use this.
+                if (method, template) == ("POST", "/api/v1/businesses/{business_id}/summaries/generate"):
+                    generated = response.json().get("summary")
+                    if generated:
+                        ids["summary_id"] = generated["id"]
+                # 3A-960 D2: the run exists only after the month-end row
+                # fires — the id rows below use it, and the approve row
+                # needs it parked at its approval hook first.
+                if (method, template) == ("POST", "/api/v1/businesses/{business_id}/durable-runs/month-end"):
+                    ids["run_id"] = response.json()["id"]
+                    deadline = time.monotonic() + 30
+                    while True:
+                        parked = client.get(
+                            f"/api/v1/businesses/{a_id}/durable-runs/{ids['run_id']}"
+                        )
+                        assert parked.status_code == 200, parked.text
+                        if parked.json()["status"] == "waiting_for_approval":
+                            break
+                        assert parked.json()["status"] not in ("failed", "cancelled"), parked.text
+                        assert time.monotonic() < deadline, (
+                            f"durable run never parked: {parked.text}"
+                        )
+                        time.sleep(0.2)
 
-        as_user("matrix-super-admin")
-        for method, template in platform_rows:
-            assert_positive("platform-super-admin", method, template)
+            as_user("matrix-super-admin")
+            for method, template in platform_rows:
+                assert_positive("platform-super-admin", method, template)
     finally:
+        # Shutdown (close_runtime) already deletes the session factory
+        # when a database engine exists (CI) — a bare `del` here would
+        # raise KeyError on the second delete. Guard both deletes.
         if previous_factory is None:
-            del app.state.session_factory
+            if hasattr(app.state, "session_factory"):
+                del app.state.session_factory
         else:
             app.state.session_factory = previous_factory
         if previous_resolver is None:
-            del app.state.principal_resolver
+            if hasattr(app.state, "principal_resolver"):
+                del app.state.principal_resolver
         else:
             app.state.principal_resolver = previous_resolver
+        if previous_database_url is None:
+            os.environ.pop("DATABASE_URL", None)
+        else:
+            os.environ["DATABASE_URL"] = previous_database_url
+        if previous_workflow_data_dir is None:
+            os.environ.pop("WORKFLOW_LOCAL_DATA_DIR", None)
+        else:
+            os.environ["WORKFLOW_LOCAL_DATA_DIR"] = previous_workflow_data_dir
         if previous_super_admins is None:
             os.environ.pop("PLATFORM_SUPER_ADMIN_UIDS", None)
         else:
