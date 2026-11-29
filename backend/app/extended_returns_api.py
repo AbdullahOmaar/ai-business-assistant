@@ -24,6 +24,7 @@ from app.extended_common import (
     _dict,
     router,
 )
+from app.ledger_hooks import post_credit_note_issued
 from app.models import (
     AuditEvent,
     CreditNote,
@@ -364,6 +365,12 @@ def issue_credit_note_for_return(
             change_summary=f"Credit note issued for approved sales return {ret.id}",
         ))
         session.flush()
+        # C1 phase 3 (3A-964): ledger event hook — only on this
+        # fresh-issuance path (the existing-note replay above
+        # returns earlier). Shares the _commit transaction, so a
+        # posting failure rolls the issuance back. No-op unless
+        # the business enabled the ledger.
+        post_credit_note_issued(session, note=note, actor_subject=principal.subject)
         return note
 
     try:
