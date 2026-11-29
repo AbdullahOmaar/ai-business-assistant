@@ -321,6 +321,12 @@ export interface AssistantOptOut { id: string; business_id: string; user_subject
 export interface AssistantWhatsappLink { id: string; business_id: string; user_subject: string; phone_masked: string; status: string; linked_at: string | null; revoked_at: string | null; created_at: string | null; }
 export interface AssistantWhatsappLinkCode { code: string; expires_at: string | null; }
 export interface AssistantWhatsappStatus { channel_enabled: boolean; }
+// 3A-961 D5 — customer BYOK keys: the key itself is never returned;
+// the UI shows fingerprint + last 4 chars + status + dates only.
+export interface ByokKeyView { id: string; business_id: string; provider: string; status: 'active' | 'rotated' | 'revoked'; key_fingerprint: string; key_last4: string; created_at: string; updated_at: string; }
+export interface ByokModelTier { tier: 'standard' | 'premium'; provider: string; model: string; }
+export interface ByokToggleResult { enabled: boolean; }
+export interface ByokKeyVerifyResult { ok: boolean; model_count: number; }
 
 export class ApiRequestError extends Error {
   constructor(message: string, readonly status: number) {
@@ -1321,6 +1327,47 @@ export class ApiService {
   deleteSetting(businessId: string, key: string): Promise<void> {
     return this.request<void>(
       `/api/v1/businesses/${encodeURIComponent(businessId)}/settings/${encodeURIComponent(key)}`, 'DELETE'
+    );
+  }
+
+  // 3A-961 D5 — customer BYOK keys (owner-only): add/rotate/revoke/
+  // verify a provider key, toggle the byok.enabled master switch,
+  // list the model behind each tier. The key is sent once on add or
+  // rotate and never comes back — list/detail carry fingerprint +
+  // last 4 chars only.
+  listByokKeys(businessId: string): Promise<ByokKeyView[]> {
+    return this.request<ByokKeyView[]>(
+      `/api/v1/businesses/${encodeURIComponent(businessId)}/byok-keys`
+    );
+  }
+  listByokModelTiers(businessId: string): Promise<ByokModelTier[]> {
+    return this.request<ByokModelTier[]>(
+      `/api/v1/businesses/${encodeURIComponent(businessId)}/byok-keys/model-tiers`
+    );
+  }
+  toggleByok(businessId: string, enabled: boolean): Promise<ByokToggleResult> {
+    return this.request<ByokToggleResult>(
+      `/api/v1/businesses/${encodeURIComponent(businessId)}/byok-keys/toggle`, 'POST', { enabled }
+    );
+  }
+  addByokKey(businessId: string, provider: string, apiKey: string): Promise<ByokKeyView> {
+    return this.request<ByokKeyView>(
+      `/api/v1/businesses/${encodeURIComponent(businessId)}/byok-keys`, 'POST', { provider, api_key: apiKey }
+    );
+  }
+  rotateByokKey(businessId: string, keyId: string, apiKey: string): Promise<ByokKeyView> {
+    return this.request<ByokKeyView>(
+      `/api/v1/businesses/${encodeURIComponent(businessId)}/byok-keys/${encodeURIComponent(keyId)}/rotate`, 'POST', { api_key: apiKey }
+    );
+  }
+  revokeByokKey(businessId: string, keyId: string): Promise<ByokKeyView> {
+    return this.request<ByokKeyView>(
+      `/api/v1/businesses/${encodeURIComponent(businessId)}/byok-keys/${encodeURIComponent(keyId)}/revoke`, 'POST', {}
+    );
+  }
+  verifyByokKey(businessId: string, keyId: string): Promise<ByokKeyVerifyResult> {
+    return this.request<ByokKeyVerifyResult>(
+      `/api/v1/businesses/${encodeURIComponent(businessId)}/byok-keys/${encodeURIComponent(keyId)}/verify`, 'POST', {}
     );
   }
 }
