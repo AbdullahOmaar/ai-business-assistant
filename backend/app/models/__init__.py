@@ -48,6 +48,7 @@ from app.models.identity import (
     PlatformRoleGrant,
     Team,
 )
+from app.models.ledger import JournalEntry, JournalLine, LedgerAccount
 from app.models.people import (
     Employee,
     PayrollPayment,
@@ -99,6 +100,9 @@ __all__ = [
     "ImportJob",
     "Invoice",
     "InvoiceLine",
+    "JournalEntry",
+    "JournalLine",
+    "LedgerAccount",
     "MembershipRole",
     "ModelLifecyclePolicy",
     "ModelRoutingPolicy",
