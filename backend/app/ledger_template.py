@@ -18,9 +18,17 @@ Accounts 2000 (suppliers) and 5000 (operating expenses) ARE in the
 template, but posting into them stays disabled as a behaviour:
 2000 activates only when an approved obligation event exists (none
 does in the current system), and 5000 stays disabled until the
-expense source path is expanded (separate decision). The schema
-carries no posting-disabled flag — the enforcement mechanism is a
-phase-2 (posting service) decision; phase 1 has no posting path.
+expense source path is expanded (separate decision).
+
+Phase-2 mechanism decision (posting service, 3A-964): the disabled
+set is a service-side rule — ``POSTING_DISABLED_CODES`` below —
+NOT a schema flag. The phase-1 schema implements design section 2
+field-for-field and stays untouched; the disabled state is a
+property of the fixed template's account meanings, not per-business
+data; and activating a code is an approved, reviewed change (the
+PR that adds the account's first approved source event removes the
+code from the set in the same change), never a runtime toggle a
+business could flip on itself.
 """
 from __future__ import annotations
 
@@ -32,6 +40,12 @@ from sqlalchemy.orm import Session
 from app.models import LedgerAccount
 
 TEMPLATE_VERSION = "v1.0"
+
+#: Template codes whose posting is disabled until an approved
+#: source event exists for the account's meaning (see the module
+#: docstring). Enforced by the posting service on every draft and
+#: every posting; the rows themselves are seeded normally.
+POSTING_DISABLED_CODES: frozenset[str] = frozenset({"2000", "5000"})
 
 #: (code, name, account_type, normal_balance) — verbatim from the
 #: adopted chart draft; every row is seeded with the single
