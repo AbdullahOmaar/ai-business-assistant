@@ -1,5 +1,5 @@
 {
-  "apiBaseUrl": "https://ai-business-assistant-api.vercel.app",
+  "apiBaseUrl": "https://ai-business-assistant-api-khaki.vercel.app",
   "firebase": {
     "apiKey": "AIzaSyBIa1UwKLtwzamVYa47IQEkroVbv3Efkj8",
     "authDomain": "ai-business-assistant-97f37.firebaseapp.com",
