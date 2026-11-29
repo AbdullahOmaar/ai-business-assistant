@@ -297,6 +297,30 @@ class ChangeAwareValidationScopeTests(unittest.TestCase):
         self.assertEqual(plan["backend_full"], "true")
         self.assertEqual(plan["frontend_full"], "true")
 
+    def test_answer_eval_scope(self) -> None:
+        # A golden-set change selects the eval gate. It is backend data, not
+        # a test module, so the selector also runs the full backend suite.
+        self.write("backend/answer_eval/golden_en.json", '{"version": 1}\n')
+        self.commit("golden change")
+        plan = self.run_selector()
+        self.assertEqual(plan["answer_eval"], "true")
+        self.assertEqual(plan["backend_tests"], "true")
+        self.assertEqual(plan["backend_full"], "true")
+
+    def test_assistant_answer_path_selects_eval(self) -> None:
+        self.write("backend/app/assistant_reads.py", "VALUE = 2\n")
+        self.commit("assistant change")
+        plan = self.run_selector()
+        self.assertEqual(plan["answer_eval"], "true")
+        self.assertEqual(plan["backend_tests"], "true")
+
+    def test_unrelated_backend_change_skips_eval(self) -> None:
+        self.write("backend/app/security.py", "VALUE = 2\n")
+        self.commit("unrelated backend change")
+        plan = self.run_selector()
+        self.assertEqual(plan["answer_eval"], "false")
+        self.assertEqual(plan["backend_tests"], "true")
+
     def test_unavailable_merge_base_falls_back_to_full_regression(self) -> None:
         self.write("frontend/src/app/customer-directory.component.ts", "export const value = 3;\n")
         self.commit("frontend change")
