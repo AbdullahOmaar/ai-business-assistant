@@ -13,7 +13,10 @@ test('product API exposes typed list, detail and safe descriptive PATCH fields',
   assert.match(api, /products\(businessId: string, offset = 0, limit = 100\)/);
   assert.match(api, /product\(businessId: string, productId: string\)/);
   assert.match(api, /createProduct\(businessId: string, body: \{[\s\S]*?sku\?: string; description\?: string; unit\?: string/);
-  assert.match(api, /updateProduct\([\s\S]*?Partial<Pick<Product, 'name' \| 'sku' \| 'description' \| 'unit' \| 'second_unit_name' \| 'conversion_factor'>>/);
+  // 3A-255 C5: 'reorder_point' joins the descriptive PATCH fields — an
+  // owner-only inventory control on the same endpoint (never a price:
+  // the server still rejects price/stock writes through this surface).
+  assert.match(api, /updateProduct\([\s\S]*?Partial<Pick<Product, 'name' \| 'sku' \| 'description' \| 'unit' \| 'second_unit_name' \| 'conversion_factor' \| 'reorder_point'>>/);
   assert.ok(api.includes('/products/${encodeURIComponent(productId)}'));
 });
 
