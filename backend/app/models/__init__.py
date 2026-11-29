@@ -23,6 +23,11 @@ from app.models.catalog import (
     StockTransfer,
     Supplier,
 )
+from app.models.durable import (
+    DurableRun,
+    ModelLifecyclePolicy,
+    ModelRoutingPolicy,
+)
 from app.models.finance import (
     CashboxClosing,
     CashboxEntry,
@@ -86,12 +91,15 @@ __all__ = [
     "CustomerOrderLine",
     "DemoRateLimitCounter",
     "Department",
+    "DurableRun",
     "Employee",
     "Expense",
     "ImportJob",
     "Invoice",
     "InvoiceLine",
     "MembershipRole",
+    "ModelLifecyclePolicy",
+    "ModelRoutingPolicy",
     "Notification",
     "Payment",
     "PaymentAllocation",
