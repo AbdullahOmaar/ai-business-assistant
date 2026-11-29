@@ -1,0 +1,7 @@
+# Cloudflare Pages headers - mirrors frontend/vercel.json (web moves to Cloudflare Pages; API stays on Vercel).
+/*
+  Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'sha256-yiuIgnoFM+mqZu7PEKrsBddIwDO/Z7P3H+CUVHHHcqg=' 'unsafe-hashes'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self' https://ai-business-assistant-api.vercel.app https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://ai-business-assistant-97f37.firebaseapp.com https://o4512476853764096.ingest.de.sentry.io; frame-src https://ai-business-assistant-97f37.firebaseapp.com; worker-src 'self' blob:; manifest-src 'self'
+  X-Frame-Options: DENY
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
