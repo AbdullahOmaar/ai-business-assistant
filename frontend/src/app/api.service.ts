@@ -21,8 +21,10 @@ export interface BusinessInvitationCreated extends BusinessInvitation { token: s
 export interface BusinessMembership { id: string; business_id: string; role: 'owner' | 'staff'; created_at: string | null; }
 export interface WorkspaceMembership { id: string; user_subject: string; role: 'owner' | 'staff'; created_at: string | null; }
 export interface Customer { id: string; name: string; email?: string | null; phone?: string | null; address?: string | null; notes?: string | null; created_at?: string | null; }
-export interface Product { id: string; name: string; sku?: string | null; description?: string | null; unit?: string | null; second_unit_name?: string | null; conversion_factor?: string | null; unit_price: string; currency_code?: string; is_stock_tracked: boolean; stock_quantity?: string | null; created_at?: string | null; }
-export type StockMovementType = 'opening' | 'receipt' | 'sale' | 'return' | 'adjustment';
+export interface Product { id: string; name: string; sku?: string | null; description?: string | null; unit?: string | null; second_unit_name?: string | null; conversion_factor?: string | null; unit_price: string; currency_code?: string; is_stock_tracked: boolean; stock_quantity?: string | null; reorder_point?: string | null; created_at?: string | null; }
+// 3A-255 C5: 'transfer' joins the movement types — a transfer posts
+// two movements (out -q, then in +q) with the same reference id.
+export type StockMovementType = 'opening' | 'receipt' | 'sale' | 'return' | 'adjustment' | 'transfer';
 export interface StockMovementRecord {
   id: string; product_id: string; movement_type: StockMovementType; quantity_delta: string;
   reason: string | null; reference_type: string | null; reference_id: string | null;
@@ -63,6 +65,37 @@ export interface CustomerOrder {
   invoice_id?: string; invoice_number?: string;
   created_at?: string | null;
   lines: CustomerOrderLine[];
+}
+/** A count session (3A-255 C5): the system quantity is frozen at
+    open, the counted quantity is entered per product, and the
+    variance is COMPUTED (counted - system), never typed. Closing
+    posts one adjustment movement per non-zero variance. */
+export interface StockCountLine {
+  id: string; product_id: string; product_name?: string | null;
+  system_quantity: string; counted_quantity?: string | null;
+  variance?: string | null; reason?: string | null; skipped?: boolean;
+}
+export interface StockCountSession {
+  id: string; business_id: string; status: 'open' | 'closed'; note?: string | null;
+  opened_by_subject?: string | null; opened_at?: string | null;
+  closed_at?: string | null; closed_by_subject?: string | null;
+  lines: StockCountLine[];
+  report?: { lines_counted: number; variances_posted: number; total_variance: string; skipped: number };
+}
+/** One stock transfer (3A-255 C5): two paired 'transfer' movements
+    (out -q, then in +q) sharing this header's id as reference, so
+    the business-wide total is preserved. Names are free text — no
+    locations table by design. */
+export interface StockTransfer {
+  id: string; business_id: string; product_id: string; product_name?: string | null;
+  quantity: string; from_name: string; to_name: string; reason?: string | null;
+  created_at?: string | null;
+}
+/** One row of the read-only low-stock signal (3A-255 C5): a product
+    whose current stock is at or under its own reorder point. */
+export interface LowStockItem {
+  product_id: string; name: string; stock_quantity: string;
+  reorder_point: string; state: 'out_of_stock' | 'running_low';
 }
 /** One row of the driver's trips table in the employee profile (3A-920 step 6). */
 export interface DriverTripRow {
@@ -714,7 +747,9 @@ export class ApiService {
   updateProduct(
     businessId: string,
     productId: string,
-    body: Partial<Pick<Product, 'name' | 'sku' | 'description' | 'unit' | 'second_unit_name' | 'conversion_factor'>>,
+    // 3A-255 C5: the reorder point is an owner-only inventory control
+    // on the same PATCH surface.
+    body: Partial<Pick<Product, 'name' | 'sku' | 'description' | 'unit' | 'second_unit_name' | 'conversion_factor' | 'reorder_point'>>,
   ): Promise<Product> {
     return this.request<Product>(
       `/api/v1/businesses/${encodeURIComponent(businessId)}/products/${encodeURIComponent(productId)}`,
@@ -958,6 +993,42 @@ export class ApiService {
     return this.request<CustomerOrder>(
       `/api/v1/businesses/${encodeURIComponent(businessId)}/orders/${encodeURIComponent(orderId)}/convert`, 'POST', {}
     );
+  }
+  // 3A-255 C5: inventory count sessions, transfers, low stock. The
+  // server computes every variance; the client only enters counted
+  // quantities. Opening / counting / closing and transfers are
+  // owner-only on the server; reads are member-level.
+  openCountSession(businessId: string, body: { note?: string | null }): Promise<StockCountSession> {
+    return this.request<StockCountSession>(`/api/v1/businesses/${encodeURIComponent(businessId)}/count-sessions`, 'POST', body);
+  }
+  countSessions(businessId: string, offset = 0, limit = 100): Promise<StockCountSession[]> {
+    const query = offset > 0 ? `?limit=${limit}&offset=${offset}` : `?limit=${limit}`;
+    return this.request<StockCountSession[]>(`/api/v1/businesses/${encodeURIComponent(businessId)}/count-sessions${query}`);
+  }
+  countSession(businessId: string, sessionId: string): Promise<StockCountSession> {
+    return this.request<StockCountSession>(`/api/v1/businesses/${encodeURIComponent(businessId)}/count-sessions/${encodeURIComponent(sessionId)}`);
+  }
+  recordCounts(businessId: string, sessionId: string, body: {
+    counts: Array<{ product_id: string; counted_quantity: string; reason?: string | null }>;
+  }): Promise<StockCountSession> {
+    return this.request<StockCountSession>(
+      `/api/v1/businesses/${encodeURIComponent(businessId)}/count-sessions/${encodeURIComponent(sessionId)}/count`, 'POST', body);
+  }
+  closeCountSession(businessId: string, sessionId: string): Promise<StockCountSession> {
+    return this.request<StockCountSession>(
+      `/api/v1/businesses/${encodeURIComponent(businessId)}/count-sessions/${encodeURIComponent(sessionId)}/close`, 'POST', {});
+  }
+  createTransfer(businessId: string, body: {
+    product_id: string; quantity: string; from_name: string; to_name: string; reason?: string | null;
+  }): Promise<StockTransfer> {
+    return this.request<StockTransfer>(`/api/v1/businesses/${encodeURIComponent(businessId)}/transfers`, 'POST', body);
+  }
+  transfers(businessId: string, offset = 0, limit = 100): Promise<StockTransfer[]> {
+    const query = offset > 0 ? `?limit=${limit}&offset=${offset}` : `?limit=${limit}`;
+    return this.request<StockTransfer[]>(`/api/v1/businesses/${encodeURIComponent(businessId)}/transfers${query}`);
+  }
+  lowStock(businessId: string): Promise<LowStockItem[]> {
+    return this.request<LowStockItem[]>(`/api/v1/businesses/${encodeURIComponent(businessId)}/low-stock`);
   }
   auditEvents(businessId: string, filters: { limit?: number; offset?: number; action?: string; target_type?: string }): Promise<AuditEventPage> {
     const params = new URLSearchParams();

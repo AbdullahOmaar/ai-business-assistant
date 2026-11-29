@@ -10,6 +10,15 @@ effect: delivery fields and second-unit lines are refused, while a
 plain order still works end to end. (d) A plain order without
 delivery works with the switch on: convert -> issue deducts stock
 and no entitlement is proposed.
+
+(e) 3A-255 C5 rider — post-launch queue 2.1 entry #1, the #504 QA
+note (catalog gap AB-T-ORD-019): the transport switch turned OFF
+after an order with delivery was created and before it is
+converted. Conversion refuses a clean 422 with no partial state
+(the order stays draft, no invoice, no stock movement, no
+entitlement); replacing the order to remove the delivery block is
+the fix path and then converts cleanly; turning the switch back on
+restores conversion with the delivery block intact.
 """
 from decimal import Decimal
 from uuid import UUID
@@ -298,3 +307,107 @@ def test_plain_order_without_delivery(orders_acceptance_environment):
     assert issued.status_code == 200, issued.text
     assert _stock(env, product["id"]) == Decimal(98)
     assert _entitlements(env) == []
+
+
+def _delivery_order(env, customer_id, product, driver, *, number="ORD-SW-001"):
+    created = _create_order(env, {
+        "order_number": number, "currency_code": "EGP", "customer_id": customer_id,
+        "lines": [{"product_id": product["id"], "quantity": "2"}],
+        "driver_employee_id": driver["id"], "transport_trips": 2,
+        "transport_from": "Warehouse", "transport_to": "Store",
+    })
+    assert created.status_code == 201, created.text
+    return created.json()
+
+
+def _convert(env, order_id):
+    return env["client"].post(
+        f"/api/v1/businesses/{env['business_id']}/orders/{order_id}/convert", json={})
+
+
+def test_convert_after_switch_off_is_clean_422(orders_acceptance_environment):
+    """(e1) #504 QA note: switch OFF after creating an order with
+    delivery, before converting -> a clean 422 and NO partial state."""
+    env = orders_acceptance_environment
+    _set_transport(env, True)
+    customer_id = _make_customer(env)
+    product = _make_product(env)
+    driver = _make_driver(env)
+    order = _delivery_order(env, customer_id, product, driver)
+    _set_transport(env, False)
+
+    converted = _convert(env, order["id"])
+    assert converted.status_code == 422, converted.text
+    # No partial state: the order is still a draft with no invoice,
+    # no stock moved, no entitlement proposed.
+    detail = env["client"].get(f"/api/v1/businesses/{env['business_id']}/orders/{order['id']}")
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["status"] == "draft"
+    assert detail.json()["converted_invoice_id"] is None
+    invoices = env["client"].get(f"/api/v1/businesses/{env['business_id']}/invoices")
+    assert invoices.json() == []
+    assert _stock(env, product["id"]) == Decimal(100)
+    assert _entitlements(env) == []
+
+
+def test_replace_order_to_remove_delivery_then_convert(orders_acceptance_environment):
+    """(e2) #504 QA note fix path: replace the order to remove the
+    delivery block (switch still OFF) -> the order converts cleanly
+    as a plain order and issues with no entitlement."""
+    env = orders_acceptance_environment
+    _set_transport(env, True)
+    customer_id = _make_customer(env)
+    product = _make_product(env)
+    driver = _make_driver(env)
+    order = _delivery_order(env, customer_id, product, driver)
+    _set_transport(env, False)
+    assert _convert(env, order["id"]).status_code == 422
+
+    replaced = env["client"].patch(
+        f"/api/v1/businesses/{env['business_id']}/orders/{order['id']}",
+        json={"order_number": "ORD-SW-001", "currency_code": "EGP",
+              "customer_id": customer_id,
+              "lines": [{"product_id": product["id"], "quantity": "2"}]},
+    )
+    assert replaced.status_code == 200, replaced.text
+    assert replaced.json()["driver_employee_id"] is None
+    converted = _convert(env, order["id"])
+    assert converted.status_code == 200, converted.text
+    issued = env["client"].post(
+        f"/api/v1/businesses/{env['business_id']}/invoices/{converted.json()['invoice_id']}/issue",
+        json={},
+    )
+    assert issued.status_code == 200, issued.text
+    assert _stock(env, product["id"]) == Decimal(98)
+    assert _entitlements(env) == []
+
+
+def test_convert_with_delivery_after_switch_back_on(orders_acceptance_environment):
+    """(e3) #504 QA note: the refusal is the switch state, not
+    corruption — turning the switch back on restores conversion with
+    the delivery block intact."""
+    env = orders_acceptance_environment
+    _set_transport(env, True)
+    customer_id = _make_customer(env)
+    product = _make_product(env)
+    driver = _make_driver(env)
+    order = _delivery_order(env, customer_id, product, driver)
+    _set_transport(env, False)
+    assert _convert(env, order["id"]).status_code == 422
+    _set_transport(env, True)
+    converted = _convert(env, order["id"])
+    assert converted.status_code == 200, converted.text
+    assert converted.json()["invoice_number"] == "INV-ORD-SW-001"
+    invoice = env["client"].get(
+        f"/api/v1/businesses/{env['business_id']}/invoices/{converted.json()['invoice_id']}")
+    assert invoice.json()["driver_employee_id"] == driver["id"]
+    assert invoice.json()["transport_trips"] == 2
+    issued = env["client"].post(
+        f"/api/v1/businesses/{env['business_id']}/invoices/{converted.json()['invoice_id']}/issue",
+        json={},
+    )
+    assert issued.status_code == 200, issued.text
+    assert _stock(env, product["id"]) == Decimal(98)
+    queue = _entitlements(env)
+    assert len(queue) == 1
+    assert queue[0]["driver_name"] == driver["name"]

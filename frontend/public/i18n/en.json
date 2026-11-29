@@ -1451,6 +1451,54 @@
       "needNumber": "An order number is required.",
       "needCustomer": "Choose a customer.",
       "convertedOpen": "Invoice created — opening its draft now."
+    },
+    "inventory": {
+      "title": "Inventory count",
+      "description": "A physical stock count — counted quantities are entered by hand, the variance is computed automatically and posted as a documented adjustment.",
+      "lowStockTitle": "Products below the reorder point",
+      "lowStockEmpty": "No products below the reorder point.",
+      "stockQuantity": "Current stock",
+      "reorderPoint": "Reorder point",
+      "stateOutOfStock": "Out of stock",
+      "stateRunningLow": "Running low",
+      "reorderTitle": "Reorder point for a product",
+      "reorderHint": "When a product's stock reaches this level or below, it appears in the low-stock signal above.",
+      "selectProduct": "Choose a product",
+      "setReorderPoint": "Save threshold",
+      "clearReorderPoint": "Clear threshold",
+      "reorderSaved": "Reorder point saved.",
+      "sessionsTitle": "Count sessions",
+      "newSession": "New count",
+      "openSessionHint": "Opening a count freezes the system quantity of every tracked product at that moment — count each product, then close the session.",
+      "noOpenSession": "No count session is open.",
+      "sessionOpen": "Open",
+      "sessionClosed": "Closed",
+      "systemQuantity": "System quantity",
+      "countedQuantity": "Counted quantity",
+      "variance": "Variance",
+      "reason": "Reason",
+      "saveCounts": "Save counts",
+      "closeSession": "Close session",
+      "closeReport": "Count report",
+      "variancesPosted": "Adjustments posted",
+      "totalVariance": "Total variance",
+      "countedProducts": "Products counted",
+      "transfersTitle": "Transfers",
+      "newTransfer": "New transfer",
+      "transferQuantity": "Quantity",
+      "transferFrom": "From",
+      "transferTo": "To",
+      "saveTransfer": "Save transfer",
+      "emptyTransfers": "No transfers yet.",
+      "loadError": "Could not load inventory data.",
+      "saveError": "Could not save the counts — check the quantities and try again.",
+      "openError": "Could not open a count session — one may already be open.",
+      "closeError": "Could not close the session — try again.",
+      "closeRefused": "Some products are not counted yet — count them all before closing.",
+      "transferError": "Could not save the transfer — make sure the quantity is available at the source.",
+      "needCounts": "Enter a counted quantity for at least one product.",
+      "emptySessions": "No count sessions yet.",
+      "openedAt": "Opened"
     }
   },
   "common": {
@@ -1732,6 +1780,8 @@
       "m_ili3u1": "With Transport & delivery enabled: a driver/delivery-agent tag on the employee card, a monthly, daily or per-trip wage basis, proposed entitlements from invoices confirmed manually in payroll, and the driver's trips table inside their profile (due, paid, remaining).",
       "m_60s80r": "Partial salary payment",
       "m_737in0": "An approved payroll record can be settled in parts — each payment is recorded as a payroll expense and the remainder stays due until the net is complete.",
+      "m_cb27f7": "Inventory count",
+      "m_1f5326": "Count sessions, transfers and reorder points inside the products tab: a session freezes the system quantities at open, and the variance is computed (counted minus system), never typed — each variance posts as an auditable adjustment with a reason and the owner's approval; a transfer moves a quantity from one place to another without creating or destroying stock; a per-product reorder point raises a read-only low-stock signal, with no automatic purchase.",
       "m_cqt8jk": "Customer orders",
       "m_szprfk": "A pre-invoice order inside the invoices tab: the customer orders by product lines (a second unit when enabled), and the order itself never moves stock or money — the owner confirms it, and conversion creates an ordinary draft invoice with the same lines and delivery details; stock is deducted only when the invoice is issued. Delivery details appear only when the business enables “Transport & delivery”."
     }
@@ -2428,7 +2478,8 @@
       "invoice_void": "Invoice reversal",
       "purchase_order": "Purchase order",
       "sales_return": "Sales return",
-      "stock_count": "Stock count"
+      "stock_count": "Stock count",
+      "stock_transfer": "Stock transfer"
     },
     "reference": "Reference",
     "shown": "Shown",
@@ -2440,7 +2491,8 @@
       "receipt": "Receipt",
       "sale": "Sale",
       "return": "Return",
-      "adjustment": "Adjustment"
+      "adjustment": "Adjustment",
+      "transfer": "Transfer"
     }
   },
   "demo": {

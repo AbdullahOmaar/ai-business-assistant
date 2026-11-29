@@ -93,6 +93,11 @@ export const FEATURE_CATALOG = [
         titleKey: "release.catalog.m_lxm18n",
         detailKey: "release.catalog.m_ac72sn",
       },
+      {
+        // 3A-255 C5: count sessions, transfers and reorder points.
+        titleKey: "release.catalog.m_cb27f7",
+        detailKey: "release.catalog.m_1f5326",
+      },
     ],
   },
   {

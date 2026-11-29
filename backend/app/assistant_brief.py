@@ -150,10 +150,12 @@ def _overdue_invoices(session: Session, *, business_id: UUID, today, tz) -> list
 
 def _low_stock(session: Session, *, business_id: UUID) -> list[dict]:
     """Stock-tracked active products whose calculated stock (signed
-    movements) is at or under the threshold — out of stock first, then
-    running low, lowest quantity first. The threshold is stated in the
-    response; the ≤ 0 band reuses the existing stock-attention rule
-    from ``assistant_insights``."""
+    movements) is at or under their threshold — out of stock first, then
+    running low, lowest quantity first. The threshold is the product's
+    own reorder point when set (3A-255 C5), else the global threshold;
+    the global value is still stated in the response, and each item
+    carries its own threshold. The ≤ 0 band reuses the existing
+    stock-attention rule from ``assistant_insights``."""
     tracked = session.scalars(select(Product).where(
         Product.business_id == business_id, Product.is_active.is_(True),
         Product.is_stock_tracked.is_(True),
@@ -164,12 +166,16 @@ def _low_stock(session: Session, *, business_id: UUID) -> list[dict]:
             func.sum(StockMovement.quantity_delta), 0
         )).where(StockMovement.business_id == business_id,
                  StockMovement.product_id == product.id)) or 0))
-        if quantity > LOW_STOCK_THRESHOLD:
+        threshold = (product.reorder_point if product.reorder_point is not None
+                     else LOW_STOCK_THRESHOLD)
+        if quantity > threshold:
             continue
         items.append({
             "product_id": str(product.id),
             "name": product.name,
             "stock_quantity": _decimal(quantity),
+            "reorder_point": (_decimal(product.reorder_point)
+                              if product.reorder_point is not None else None),
             "state": "out_of_stock" if quantity <= _ZERO else "running_low",
         })
     items.sort(key=lambda item: (Decimal(item["stock_quantity"]), item["name"]))

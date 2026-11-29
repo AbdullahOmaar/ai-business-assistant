@@ -154,6 +154,7 @@ def list_products(business_id: UUID, limit: int = Query(default=50, ge=1, le=200
                 StockMovement.business_id == business_id, StockMovement.product_id == item.id))
             row = _dict(item, ("id", "name", "sku", "description", "unit",
                                "second_unit_name", "conversion_factor", "unit_price",
+                               "reorder_point",
                                "is_stock_tracked", "created_at"))
             row["stock_quantity"] = str(stock or ZERO) if item.is_stock_tracked else None
             result.append(row)
@@ -179,6 +180,7 @@ def get_product(business_id: UUID, product_id: UUID,
         ))
         row = _dict(item, ("id", "name", "sku", "description", "unit",
                            "second_unit_name", "conversion_factor", "unit_price",
+                           "reorder_point",
                            "is_stock_tracked", "created_at"))
         row["stock_quantity"] = str(stock or ZERO) if item.is_stock_tracked else None
         return row
@@ -197,8 +199,9 @@ def patch_product(business_id: UUID, product_id: UUID, body: ProductPatch,
         # Price and stock-tracking changes affect financial/inventory controls.
         # 3A-920 step 3: the second unit is a pricing change too
         # (unit_price x factor), so it is owner-only as well.
+        # 3A-255 C5: the reorder threshold is an inventory control too.
         sensitive_fields = {"unit_price", "is_stock_tracked",
-                            "second_unit_name", "conversion_factor"}
+                            "second_unit_name", "conversion_factor", "reorder_point"}
         _authorized(session, principal, business_id,
                     owner_only=bool(sensitive_fields.intersection(changes)))
         item = session.scalars(select(Product).where(
@@ -240,11 +243,18 @@ def patch_product(business_id: UUID, product_id: UUID, body: ProductPatch,
             setattr(item, key, value)
         session.add(AuditEvent(business_id=business_id, actor_subject=principal.subject,
             action="product.updated", target_type="product", target_id=str(item.id)))
+        # 3A-255 C5: a threshold change is its own auditable event so
+        # the low-stock signal's history is readable in the ledger.
+        if "reorder_point" in changes:
+            session.add(AuditEvent(business_id=business_id, actor_subject=principal.subject,
+                action="product.reorder_point_set", target_type="product", target_id=str(item.id),
+                change_summary=f"Reorder point set to {item.reorder_point}"))
         session.flush()
         return item
     item = _commit(session, op)
     return _dict(item, ("id", "name", "sku", "description", "unit",
                         "second_unit_name", "conversion_factor", "unit_price",
+                        "reorder_point",
                         "is_stock_tracked", "is_active", "created_at"))
 
 

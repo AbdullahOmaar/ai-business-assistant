@@ -21,7 +21,9 @@ export type InventoryMovementLoader = (query: InventoryMovementQuery) => Promise
 
 type MovementContext = { businessId: string; userId: string; role: 'owner' | 'staff' };
 
-const MOVEMENT_TYPES: InventoryMovementType[] = ['opening', 'receipt', 'sale', 'return', 'adjustment'];
+// 3A-255 C5: 'transfer' joins the filter — a transfer posts two
+// paired movements (out -q, then in +q) with the same reference.
+const MOVEMENT_TYPES: InventoryMovementType[] = ['opening', 'receipt', 'sale', 'return', 'adjustment', 'transfer'];
 
 /** Read-only, mobile-first ledger. The host supplies the authenticated API adapter and current products. */
 @Component({

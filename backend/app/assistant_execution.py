@@ -822,12 +822,16 @@ def execute_proposal(
     membership = authorize_membership(session, principal=principal, business_id=business_id)
     role = _role_name(membership.role)
     proposal = _load_proposal(session, business_id, proposal_id)
+    # 3A-255 C5: the identity check runs BEFORE the expiry check, so a
+    # caller who may not execute this proposal learns nothing about its
+    # state (403 either way) — the same order approve_proposal already
+    # uses (owner role first). The requester still sees 410 on expiry.
+    if principal.subject not in (proposal.requester_subject, proposal.approver_subject):
+        raise ProposalForbidden("only the requester or the approver may execute this proposal")
     if effective_status(proposal) == "expired":
         raise ProposalExpired("this proposal expired — create a new one")
     if proposal.status not in ("proposed", "approved"):
         raise ProposalConflict(f"proposal is {proposal.status} and cannot execute")
-    if principal.subject not in (proposal.requester_subject, proposal.approver_subject):
-        raise ProposalForbidden("only the requester or the approver may execute this proposal")
     effective = resolve_effective_action(session, business_id, proposal.action, proposal.payload)
 
     approval_note: str | None = None
@@ -910,12 +914,14 @@ def cancel_proposal(
     """Withdraw a proposal (requester or approver) before it executes."""
     authorize_membership(session, principal=principal, business_id=business_id)
     proposal = _load_proposal(session, business_id, proposal_id)
+    # 3A-255 C5: identity before expiry — same reason as execute_proposal
+    # above: a stranger gets 403 and learns nothing about the proposal.
+    if principal.subject not in (proposal.requester_subject, proposal.approver_subject):
+        raise ProposalForbidden("only the requester or the approver may cancel this proposal")
     if effective_status(proposal) == "expired":
         raise ProposalExpired("this proposal expired — create a new one")
     if proposal.status not in ("proposed", "approved"):
         raise ProposalConflict(f"proposal is {proposal.status} and cannot be cancelled")
-    if principal.subject not in (proposal.requester_subject, proposal.approver_subject):
-        raise ProposalForbidden("only the requester or the approver may cancel this proposal")
 
     def _cancel() -> AssistantProposal:
         proposal.status = "rejected"
