@@ -220,6 +220,11 @@ export const FEATURE_CATALOG = [
         titleKey: "release.catalog.m_zjj5oj",
         detailKey: "release.catalog.m_w0d3rn",
       },
+      {
+        // 3A-256 C6: scheduled management summaries — in-app only.
+        titleKey: "release.catalog.m_s6d2k9",
+        detailKey: "release.catalog.m_s6d2ka",
+      },
     ],
   },
   {

@@ -46,15 +46,32 @@ test('mobile header removes duplicate version chrome and uses existing workspace
   assert.match(appSource, /readonly appVersion = APP_BUILD_INFO\.version/);
 });
 
-test('mobile header keeps notification and assistant shortcuts within existing routes and avoids invented unread counts', () => {
+// 3A-256 C6: the bell badge shows only unread scheduled summaries
+// (a delivered summary whose read_at is still null). Manual
+// notifications carry no unread signal, so nothing invents a count
+// for them — the earlier "no unread counts" rule is superseded by
+// this design, which the backend supports with a real read marker.
+test('mobile header badge shows unread scheduled summaries only', () => {
   assert.match(source, /notificationsRequested\.emit\(\)/);
   assert.match(source, /assistantRequested\.emit\(\)/);
   assert.match(appSource, /\(notificationsRequested\)="setTab\('notifications'\)"/);
   assert.match(appSource, /\(assistantRequested\)="setTab\('assistant'\)"/);
+  assert.match(source, /@Input\(\) unreadSummaryCount = 0/);
+  assert.match(source, /@if \(unreadSummaryCount > 0\) \{/);
+  assert.match(source, /unreadSummaryCount > 9 \? '9\+' : unreadSummaryCount/);
+  // Note: source is the translation-expanded header, so the key appears
+  // as its ar/en strings, not as the raw catalog key.
+  assert.match(source, /t\('ملخصات غير مقروءة: \{count\}', 'Unread summaries: \{count\}', \{count: unreadSummaryCount\}\)/);
+  assert.match(styles, /\.notification-badge/);
+  assert.match(appSource, /\[unreadSummaryCount\]="unreadSummaryCount"/);
+  assert.match(appSource, /this\.unreadSummaryCount = summaries\.filter\(item => !item\.read_at\)\.length/);
+  assert.match(appSource, /this\.unreadSummaryCount = items\.filter\(item => !item\.read_at\)\.length/);
   const notificationType = apiSource.match(/export interface NotificationRecord \{[^}]+\}/)?.[0] ?? '';
   assert.ok(notificationType, 'the current notification contract must remain discoverable');
-  assert.doesNotMatch(notificationType, /unread|is_read|read_at/i);
-  assert.doesNotMatch(source, /unread|notificationCount|notificationBadge/i);
+  assert.doesNotMatch(notificationType, /unread|is_read/i);
+  const summaryType = apiSource.match(/export interface ScheduledSummary \{[^}]+\}/)?.[0] ?? '';
+  assert.ok(summaryType, 'the scheduled summary contract must remain discoverable');
+  assert.match(summaryType, /read_at: string \| null/);
 });
 
 test('mobile account entry is keyboard-dismissible and reuses existing language and sign-out actions', () => {
@@ -177,9 +194,12 @@ test('Arabic mobile page titles preserve natural connected-script letter spacing
 });
 
 
+// 3A-256 C6: the bell's accessible name is conditional — it announces
+// the unread-summary count when there is one, and falls back to the
+// plain "Notifications" label otherwise.
 test('icon-only assistant, notification and profile controls expose names and visible affordance', () => {
   assert.match(source, /class="assistant-shortcut"[\s\S]*?\[attr.aria-label\]="t\('افتح المساعد الذكي', 'Open AI assistant'\)"[\s\S]*?\[attr.title\]="t\('افتح المساعد الذكي', 'Open AI assistant'\)"/);
-  assert.match(source, /class="icon-button notification-button"[\s\S]*?\[attr.aria-label\]="t\('الإشعارات', 'Notifications'\)"[\s\S]*?\[attr.title\]="t\('الإشعارات', 'Notifications'\)"/);
+  assert.match(source, /class="icon-button notification-button"[\s\S]*?\[attr.aria-label\]="unreadSummaryCount > 0 \? t\('ملخصات غير مقروءة: \{count\}', 'Unread summaries: \{count\}', \{count: unreadSummaryCount\}\) : t\('الإشعارات', 'Notifications'\)"[\s\S]*?\[attr.title\]="unreadSummaryCount > 0 \? t\('ملخصات غير مقروءة: \{count\}', 'Unread summaries: \{count\}', \{count: unreadSummaryCount\}\) : t\('الإشعارات', 'Notifications'\)"/);
   assert.match(source, /class="profile-trigger"[\s\S]*?\[attr.aria-label\]="t\('خيارات الحساب', 'Account options'\)"[\s\S]*?\[attr.title\]="t\('خيارات الحساب', 'Account options'\)"/);
   assert.match(styles, /\.header-actions :is\(\.icon-button,\.profile-trigger\):hover/);
 });

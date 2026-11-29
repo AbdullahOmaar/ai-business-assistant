@@ -32,10 +32,13 @@ import { LocalizationService } from '../../localization.service';
             <span>{{ t('ui.m_1k5kzkx') }}</span>
           </button>
           <button class="icon-button notification-button" type="button"
-            [attr.aria-label]="t('ui.m_vlrg7')"
-            [attr.title]="t('ui.m_vlrg7')"
+            [attr.aria-label]="unreadSummaryCount > 0 ? t('ui.scheduledSummaries.bellWithCount', {count: unreadSummaryCount}) : t('ui.m_vlrg7')"
+            [attr.title]="unreadSummaryCount > 0 ? t('ui.scheduledSummaries.bellWithCount', {count: unreadSummaryCount}) : t('ui.m_vlrg7')"
             (click)="notificationsRequested.emit()">
             <span aria-hidden="true">♢</span>
+            @if (unreadSummaryCount > 0) {
+              <span class="notification-badge" aria-hidden="true">{{ unreadSummaryCount > 9 ? '9+' : unreadSummaryCount }}</span>
+            }
           </button>
           <button #profileTrigger class="profile-trigger" type="button"
             [attr.aria-label]="t('ui.m_1l0ize9')"
@@ -91,6 +94,10 @@ export class AbaMobileAppHeaderComponent {
   @Input() pageTitle = '';
   @Input() userEmail = '';
   @Input() showGreeting = false;
+  // 3A-256 C6: unread scheduled summaries (sent rows with read_at NULL),
+  // counted by the shell from the summaries list — the header never
+  // invents the number, it only renders what the shell passes.
+  @Input() unreadSummaryCount = 0;
 
   @Output() homeRequested = new EventEmitter<void>();
   @Output() businessChange = new EventEmitter<string>();

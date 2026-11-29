@@ -225,7 +225,14 @@ export interface DataIntegrityInvoice { invoice_id: string; invoice_number: stri
 export interface DataIntegrityAllocation { allocation_id: string; payment_id: string; payment_reference: string | null; payment_customer_id: string | null; payment_currency: string; invoice_id: string; invoice_number: string; invoice_customer_id: string | null; invoice_currency: string; allocated_amount: string; }
 export interface OperationalHealth { status: string; checked_at: string; database_connected: boolean; migration_table_available: boolean; migration_revision: string | null; ai_configured: boolean; notification_delivery_configured: boolean; recurring_invoice_worker_configured: boolean; }
 
-export interface NotificationRecord { id: string; kind: string; title: string; body: string; status: string; deduplication_key: string; scheduled_at: string | null; created_at: string | null; }
+export interface NotificationRecord { id: string; kind: string; title: string; body: string; status: string; deduplication_key: string; scheduled_at: string | null; created_at: string | null; read_at?: string | null; sent_at?: string | null; }
+
+// 3A-256 C6: a scheduled summary is a Notification row (kind='scheduled_summary')
+// delivered in-app (status='sent' at generation); read_at is the bell's
+// read marker (null until the notification center marks it read) and
+// payload is the generated brief snapshot the CSV download renders.
+export interface ScheduledSummary { id: string; kind: string; title: string; body: string; status: string; deduplication_key: string; scheduled_at: string | null; sent_at: string | null; read_at: string | null; created_at: string | null; payload?: Record<string, unknown> | null; }
+export interface GenerateSummaryResult { generated: boolean; reason: string | null; summary: ScheduledSummary | null; }
 
 export interface Supplier { id: string; name: string; email?: string | null; phone?: string | null; address?: string | null; is_active: boolean; }
 
@@ -1064,6 +1071,24 @@ export class ApiService {
   }
   createNotification(businessId: string, body: { kind: string; title: string; body: string; deduplication_key: string; scheduled_at?: string }): Promise<NotificationRecord> {
     return this.request<NotificationRecord>('/api/v1/businesses/' + encodeURIComponent(businessId) + '/notifications', 'POST', body);
+  }
+
+  // 3A-256 C6: scheduled summaries — lazy generation, list, detail,
+  // read-all and CSV download (all member-level; see summaries_api.py).
+  summaries(businessId: string): Promise<ScheduledSummary[]> {
+    return this.request<ScheduledSummary[]>('/api/v1/businesses/' + encodeURIComponent(businessId) + '/summaries');
+  }
+  summary(businessId: string, summaryId: string): Promise<ScheduledSummary> {
+    return this.request<ScheduledSummary>('/api/v1/businesses/' + encodeURIComponent(businessId) + '/summaries/' + encodeURIComponent(summaryId));
+  }
+  generateSummary(businessId: string): Promise<GenerateSummaryResult> {
+    return this.request<GenerateSummaryResult>('/api/v1/businesses/' + encodeURIComponent(businessId) + '/summaries/generate', 'POST', {});
+  }
+  markSummariesRead(businessId: string): Promise<{ marked: number }> {
+    return this.request<{ marked: number }>('/api/v1/businesses/' + encodeURIComponent(businessId) + '/summaries/read-all', 'POST', {});
+  }
+  downloadSummaryCsv(businessId: string, summaryId: string): Promise<Blob> {
+    return this.requestBlob('/api/v1/businesses/' + encodeURIComponent(businessId) + '/summaries/' + encodeURIComponent(summaryId) + '.csv').then(({ blob }) => blob);
   }
 
   suppliers(businessId: string): Promise<Supplier[]> {
