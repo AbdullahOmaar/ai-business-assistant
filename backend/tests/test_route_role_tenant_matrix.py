@@ -510,9 +510,15 @@ def test_full_route_role_tenant_denial_matrix():
                     )
                 )
                 session.commit()
+                # Scoped by business: CI shares one database across
+                # tests, so an unscoped lookup returns the other
+                # test's (older) membership and the PATCH 404s.
                 staff_membership_id = str(
                     session.query(BusinessMembership)
-                    .filter_by(user_subject="matrix-staff-a")
+                    .filter_by(
+                        user_subject="matrix-staff-a",
+                        business_id=UUID(a_id),
+                    )
                     .first()
                     .id
                 )
@@ -1105,9 +1111,15 @@ def test_owner_positive_matrix():
                     )
                 )
                 session.commit()
+                # Scoped by business: CI shares one database across
+                # tests, so an unscoped lookup returns the other
+                # test's (older) membership and the PATCH 404s.
                 staff_membership_id = str(
                     session.query(BusinessMembership)
-                    .filter_by(user_subject="matrix-staff-a")
+                    .filter_by(
+                        user_subject="matrix-staff-a",
+                        business_id=UUID(a_id),
+                    )
                     .first()
                     .id
                 )
