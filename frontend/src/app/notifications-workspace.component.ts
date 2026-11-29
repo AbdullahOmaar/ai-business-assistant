@@ -8,10 +8,10 @@
 // switches away from notifications, the component clears its own success
 // message and warning exactly as setTab cleared the shell's. The create form
 // stays owner-gated through the role input.
-import { Component, inject, input, OnChanges, OnInit, SimpleChanges } from '@angular/core';
+import { Component, EventEmitter, inject, input, OnChanges, OnInit, Output, SimpleChanges } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { ApiService, type NotificationRecord } from './api.service';
+import { ApiService, type BusinessSettingItem, type NotificationRecord, type ScheduledSummary } from './api.service';
 import { LocalizationService } from './localization.service';
 import { filterNotifications } from './record-filters';
 import { AbaCardComponent } from './shared/ui/aba-card.component';
@@ -26,6 +26,51 @@ import { AbaSearchFieldComponent } from './shared/ui/aba-search-field.component'
   standalone: true,
   imports: [CommonModule, FormsModule, AbaCardComponent, AbaSectionHeaderComponent, AbaStateMessageComponent, AbaRecordTableComponent, AbaFilterBarComponent, AbaSearchFieldComponent],
   template: `
+  <section abaCard class="panel">
+    <aba-section-header [title]="t('ui.scheduledSummaries.title')" [description]="t('ui.scheduledSummaries.description')" />
+    @if (role() === 'owner') {
+    <form class="stack" (ngSubmit)="saveSchedule()">
+      <label>{{ t('ui.scheduledSummaries.enabled') }}<select name="scheduleEnabled" [(ngModel)]="scheduleEnabled">
+        <option [ngValue]="true">{{ t('ui.scheduledSummaries.enabledOn') }}</option>
+        <option [ngValue]="false">{{ t('ui.scheduledSummaries.enabledOff') }}</option>
+      </select></label>
+      <label>{{ t('ui.scheduledSummaries.frequency') }}<select name="scheduleFrequency" [(ngModel)]="scheduleFrequency">
+        <option value="daily">{{ t('ui.scheduledSummaries.daily') }}</option>
+        <option value="weekly">{{ t('ui.scheduledSummaries.weekly') }}</option>
+      </select></label>
+      <label>{{ t('ui.scheduledSummaries.time') }}<input type="time" name="scheduleTime" [(ngModel)]="scheduleTime"></label>
+      @if (scheduleFrequency === 'weekly') {
+      <label>{{ t('ui.scheduledSummaries.weekday') }}<select name="scheduleWeekday" [(ngModel)]="scheduleWeekday">
+        <option [ngValue]="0">{{ t('ui.scheduledSummaries.monday') }}</option>
+        <option [ngValue]="1">{{ t('ui.scheduledSummaries.tuesday') }}</option>
+        <option [ngValue]="2">{{ t('ui.scheduledSummaries.wednesday') }}</option>
+        <option [ngValue]="3">{{ t('ui.scheduledSummaries.thursday') }}</option>
+        <option [ngValue]="4">{{ t('ui.scheduledSummaries.friday') }}</option>
+        <option [ngValue]="5">{{ t('ui.scheduledSummaries.saturday') }}</option>
+        <option [ngValue]="6">{{ t('ui.scheduledSummaries.sunday') }}</option>
+      </select></label>
+      }
+      <button class="primary" type="submit" [disabled]="scheduleSaving">{{ t('ui.scheduledSummaries.save') }}</button>
+    </form>
+    @if (scheduleSaved) { <aba-state-message kind="success" [description]="t('ui.scheduledSummaries.saved')" /> }
+    } @else { <aba-state-message kind="info" [description]="t('ui.scheduledSummaries.ownerOnly')" /> }
+    @if (summariesLoading && !summaries.length) { <p class="muted">{{ t('ui.scheduledSummaries.loading') }}</p> }
+    @else if (!summaries.length) { <aba-state-message kind="info" [description]="t('ui.scheduledSummaries.empty')" /> }
+    @else {
+      <div class="summary-rows list">
+        @for (item of summaries; track item.id) {
+        <article class="list-row" [class.summary-unread]="!item.read_at">
+          <div class="grow">
+            <strong>{{ item.title }}</strong>
+            <p>{{ item.body }}</p>
+            <small>{{ formatRecordDate(item.scheduled_at, 'date') }} · {{ item.read_at ? t('ui.scheduledSummaries.read') : t('ui.scheduledSummaries.unread') }}</small>
+          </div>
+          <button class="secondary" type="button" (click)="downloadSummary(item)" [disabled]="downloadingSummaryId === item.id">{{ t('ui.scheduledSummaries.download') }}</button>
+        </article>
+        }
+      </div>
+    }
+  </section>
   <section abaCard class="panel">
     <aba-section-header [title]=" t('ui.m_6wit46') " [description]=" t('ui.m_1a21njv') "><span class="count">{{ filteredNotifications.length }} / {{ notifications.length }}</span></aba-section-header>
     @if (role() === 'owner') {
@@ -71,6 +116,9 @@ export class NotificationsWorkspaceComponent implements OnInit, OnChanges {
   readonly role = input<string | null | undefined>(undefined);
   readonly signedIn = input.required<boolean>();
   readonly activeTab = input.required<string>();
+  // 3A-256 C6: the shell refreshes its bell badge when the center
+  // marks summaries read.
+  @Output() summariesRead = new EventEmitter<void>();
 
   private readonly api = inject(ApiService);
   private readonly localization = inject(LocalizationService);
@@ -78,6 +126,21 @@ export class NotificationsWorkspaceComponent implements OnInit, OnChanges {
   notificationSearch = '';
   notifications: NotificationRecord[] = [];
   notificationsLoading = false;
+  // 3A-256 C6: scheduled summaries + their schedule. The schedule form
+  // edits business settings keys (owner-only writes, like every other
+  // settings write); the list shows delivered summaries with a CSV
+  // download per row. Defaults mirror the backend (enabled, daily,
+  // 08:00, Monday) so an unset schedule still renders.
+  summaries: ScheduledSummary[] = [];
+  summariesLoading = false;
+  scheduleEnabled = true;
+  scheduleFrequency: 'daily' | 'weekly' = 'daily';
+  scheduleTime = '08:00';
+  scheduleWeekday = 0;
+  scheduleSaving = false;
+  scheduleSaved = false;
+  downloadingSummaryId: string | null = null;
+  private scheduleSnapshot = { enabled: true, frequency: 'daily', time: '08:00', weekday: 0 };
   notificationKind = 'business';
   notificationTitle = '';
   notificationBody = '';
@@ -91,6 +154,7 @@ export class NotificationsWorkspaceComponent implements OnInit, OnChanges {
 
   ngOnInit(): void {
     void this.loadNotifications();
+    void this.loadSummaries();
   }
 
   ngOnChanges(changes: SimpleChanges): void {
@@ -104,12 +168,17 @@ export class NotificationsWorkspaceComponent implements OnInit, OnChanges {
       this.notificationScheduledAt = '';
       this.notificationDeduplicationKey = 'manual-' + Date.now();
       this.notificationsLoading = false;
+      this.summaries = [];
+      this.summariesLoading = false;
+      this.scheduleSaved = false;
+      this.downloadingSummaryId = null;
       this.operationsError = '';
       this.operationsErrorTab = null;
       this.operationsMessage = '';
       this.operationsMessageTab = null;
       this.operationsWarning = '';
       void this.loadNotifications();
+      void this.loadSummaries();
       return;
     }
     // 3A-351: mirror setTab — entering the tab reloads the list, leaving it
@@ -120,7 +189,10 @@ export class NotificationsWorkspaceComponent implements OnInit, OnChanges {
         this.operationsMessageTab = null;
         this.operationsWarning = '';
       }
-      if (this.activeTab() === 'notifications') void this.loadNotifications();
+      if (this.activeTab() === 'notifications') {
+        void this.loadNotifications();
+        void this.loadSummaries();
+      }
     }
   }
 
@@ -150,7 +222,7 @@ export class NotificationsWorkspaceComponent implements OnInit, OnChanges {
       reminders: 'app.notificationKind.reminders', reports: 'app.notificationKind.reports',
       suppliers: 'app.notificationKind.suppliers', purchases: 'app.notificationKind.purchases',
       recurring: 'app.notificationKind.recurring', assistant: 'app.notificationKind.assistant',
-      system: 'app.notificationKind.system',
+      system: 'app.notificationKind.system', scheduled_summary: 'app.notificationKind.scheduled_summary',
     };
     return keys[kind] ? this.t(keys[kind]) : kind;
   }
@@ -202,6 +274,104 @@ export class NotificationsWorkspaceComponent implements OnInit, OnChanges {
       }
     } finally {
       if (this.businessId() === businessId) this.notificationsLoading = false;
+    }
+  }
+
+  private async loadSummaries(): Promise<void> {
+    if (!this.businessId()) return;
+    const businessId = this.businessId();
+    this.summariesLoading = true;
+    this.operationsError = '';
+    this.operationsErrorTab = null;
+    try {
+      // Lazy generation: the due summary is created (once per period)
+      // when the center opens — the shell already triggers it on
+      // workspace load; this covers a due time passing while the app
+      // stays open. A failed generation never blocks the list.
+      await this.api.generateSummary(businessId).catch(() => null);
+      const [items, settings] = await Promise.all([
+        this.api.summaries(businessId),
+        this.api.listSettings(businessId).catch(() => []),
+      ]);
+      if (this.businessId() !== businessId) return;
+      this.summaries = items;
+      this.applyScheduleSettings(settings);
+      // Opening the center marks delivered summaries read; the bell
+      // clears and the shell refreshes its count through summariesRead.
+      if (items.some(item => !item.read_at)) {
+        const marked = await this.api.markSummariesRead(businessId).catch(() => null);
+        if (marked && marked.marked > 0 && this.businessId() === businessId) {
+          const now = new Date().toISOString();
+          this.summaries = this.summaries.map(item => item.read_at ? item : { ...item, read_at: now });
+          this.summariesRead.emit();
+        }
+      }
+    } catch (error) {
+      if (this.businessId() === businessId) {
+        this.operationsError = this.message(error);
+        this.operationsErrorTab = 'notifications';
+      }
+    } finally {
+      if (this.businessId() === businessId) this.summariesLoading = false;
+    }
+  }
+
+  private applyScheduleSettings(settings: BusinessSettingItem[]): void {
+    const byKey = new Map(settings.map(item => [item.setting_key, item.setting_value]));
+    const enabled = byKey.get('summaries.schedule.enabled');
+    const frequency = byKey.get('summaries.schedule.frequency');
+    const time = byKey.get('summaries.schedule.time');
+    const weekday = byKey.get('summaries.schedule.weekday');
+    this.scheduleEnabled = enabled === undefined ? true : !['false', '0', 'no', 'off'].includes(enabled.trim().toLowerCase());
+    this.scheduleFrequency = frequency === 'weekly' ? 'weekly' : 'daily';
+    this.scheduleTime = time && /^([01]\d|2[0-3]):[0-5]\d$/.test(time.trim()) ? time.trim() : '08:00';
+    const parsedWeekday = weekday === undefined ? 0 : Number.parseInt(weekday.trim(), 10);
+    this.scheduleWeekday = Number.isInteger(parsedWeekday) && parsedWeekday >= 0 && parsedWeekday <= 6 ? parsedWeekday : 0;
+    this.scheduleSnapshot = { enabled: this.scheduleEnabled, frequency: this.scheduleFrequency, time: this.scheduleTime, weekday: this.scheduleWeekday };
+  }
+
+  async saveSchedule(): Promise<void> {
+    if (!this.businessId() || this.role() !== 'owner') return;
+    const businessId = this.businessId();
+    this.beginOperationsAction();
+    this.scheduleSaving = true;
+    this.scheduleSaved = false;
+    try {
+      const changes: Array<[string, string]> = [];
+      if (this.scheduleEnabled !== this.scheduleSnapshot.enabled) changes.push(['summaries.schedule.enabled', String(this.scheduleEnabled)]);
+      if (this.scheduleFrequency !== this.scheduleSnapshot.frequency) changes.push(['summaries.schedule.frequency', this.scheduleFrequency]);
+      if (this.scheduleTime !== this.scheduleSnapshot.time) changes.push(['summaries.schedule.time', this.scheduleTime]);
+      if (this.scheduleWeekday !== this.scheduleSnapshot.weekday) changes.push(['summaries.schedule.weekday', String(this.scheduleWeekday)]);
+      for (const [key, value] of changes) {
+        await this.api.updateSetting(businessId, key, value);
+      }
+      if (this.businessId() !== businessId) return;
+      this.scheduleSnapshot = { enabled: this.scheduleEnabled, frequency: this.scheduleFrequency, time: this.scheduleTime, weekday: this.scheduleWeekday };
+      this.scheduleSaved = true;
+    } catch (error) {
+      if (this.businessId() === businessId) this.setOperationsFailure('notifications', error);
+    } finally {
+      if (this.businessId() === businessId) this.scheduleSaving = false;
+    }
+  }
+
+  async downloadSummary(item: ScheduledSummary): Promise<void> {
+    if (!this.businessId()) return;
+    const businessId = this.businessId();
+    this.downloadingSummaryId = item.id;
+    try {
+      const blob = await this.api.downloadSummaryCsv(businessId, item.id);
+      const due = (item.scheduled_at || item.created_at || '').slice(0, 10) || 'summary';
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `summary-${due}.csv`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      if (this.businessId() === businessId) this.setOperationsFailure('notifications', error);
+    } finally {
+      if (this.businessId() === businessId) this.downloadingSummaryId = null;
     }
   }
 

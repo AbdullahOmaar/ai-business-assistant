@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy import (
+    JSON,
     BigInteger,
     CheckConstraint,
     DateTime,
@@ -45,6 +46,15 @@ class Notification(Base):
     deduplication_key: Mapped[str] = mapped_column(String(160), nullable=False)
     scheduled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # 3A-256 C6: in-app delivery markers for scheduled summaries.
+    # read_at is NULL until a member opens the notification center and the
+    # row is marked read; the bell counts sent rows with read_at NULL.
+    # payload holds the generated brief snapshot (sections + counts) so a
+    # delivered summary keeps its detail and its CSV download renders the
+    # snapshot, not recomputed live data. Both are NULL for rows created
+    # before this migration (manual notifications never carry a payload).
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    payload: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

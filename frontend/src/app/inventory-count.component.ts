@@ -91,7 +91,7 @@ interface CountDraft {
                       <article class="session-card">
                         <header class="session-card-header">
                           <div>
-                            <strong>{{ t('ui.inventory.openedAt') }} {{ session.opened_at }}</strong>
+                            <strong>{{ t('ui.inventory.openedAt') }} {{ formatRecordDate(session.opened_at, 'date') }}</strong>
                             @if (session.note) { <small class="muted">{{ session.note }}</small> }
                           </div>
                           <span class="session-status-badge" [class.status-open]="session.status === 'open'" [class.status-closed]="session.status === 'closed'">{{ session.status === 'open' ? t('ui.inventory.sessionOpen') : t('ui.inventory.sessionClosed') }}</span>
@@ -495,6 +495,23 @@ export class InventoryCountComponent implements OnInit, OnChanges {
     if (/failed to fetch|networkerror|load failed/i.test(message)) return this.t('ui.m_g15vmh');
     if (message) return message;
     return this.t('ui.m_s1b5tm');
+  }
+
+  // 3A-256 C6 rider: count-session dates render human-readably
+  // (medium date) instead of raw ISO — same helper as the
+  // notifications workspace.
+  formatRecordDate(value: string | null | undefined, style: 'short' | 'medium' | 'date' = 'medium'): string {
+    if (!value) return '—';
+    const dateOnly = style === 'date' && /^\d{4}-\d{2}-\d{2}$/.test(value);
+    const parsed = new Date(dateOnly ? `${value}T12:00:00` : value);
+    if (!Number.isFinite(parsed.getTime())) return '—';
+    const locale = this.localization.locale;
+    const options: Intl.DateTimeFormatOptions = style === 'date'
+      ? { dateStyle: 'medium' }
+      : style === 'short'
+        ? { dateStyle: 'short', timeStyle: 'short' }
+        : { dateStyle: 'medium', timeStyle: 'short' };
+    return this.localization.formatDate(parsed, options);
   }
 
   // Public: the template calls t(...) directly (same convention as the other workspaces).

@@ -1499,6 +1499,34 @@
       "needCounts": "Enter a counted quantity for at least one product.",
       "emptySessions": "No count sessions yet.",
       "openedAt": "Opened"
+    },
+    "scheduledSummaries": {
+      "title": "Scheduled summaries",
+      "description": "A management summary generated automatically on schedule — overdue invoices, low stock, recurring items due tomorrow, and sales growth.",
+      "enabled": "Enabled",
+      "enabledOn": "On",
+      "enabledOff": "Off",
+      "frequency": "Frequency",
+      "daily": "Daily",
+      "weekly": "Weekly",
+      "time": "Time",
+      "weekday": "Day of the week",
+      "monday": "Monday",
+      "tuesday": "Tuesday",
+      "wednesday": "Wednesday",
+      "thursday": "Thursday",
+      "friday": "Friday",
+      "saturday": "Saturday",
+      "sunday": "Sunday",
+      "save": "Save schedule",
+      "saved": "Schedule saved.",
+      "ownerOnly": "Scheduling is owner-only — summaries are visible to all members.",
+      "unread": "Unread",
+      "read": "Read",
+      "download": "Download CSV",
+      "empty": "No scheduled summaries yet — the first one is generated on schedule.",
+      "loading": "Loading summaries…",
+      "bellWithCount": "Unread summaries: {count}"
     }
   },
   "common": {
@@ -1783,7 +1811,9 @@
       "m_cb27f7": "Inventory count",
       "m_1f5326": "Count sessions, transfers and reorder points inside the products tab: a session freezes the system quantities at open, and the variance is computed (counted minus system), never typed — each variance posts as an auditable adjustment with a reason and the owner's approval; a transfer moves a quantity from one place to another without creating or destroying stock; a per-product reorder point raises a read-only low-stock signal, with no automatic purchase.",
       "m_cqt8jk": "Customer orders",
-      "m_szprfk": "A pre-invoice order inside the invoices tab: the customer orders by product lines (a second unit when enabled), and the order itself never moves stock or money — the owner confirms it, and conversion creates an ordinary draft invoice with the same lines and delivery details; stock is deducted only when the invoice is issued. Delivery details appear only when the business enables “Transport & delivery”."
+      "m_szprfk": "A pre-invoice order inside the invoices tab: the customer orders by product lines (a second unit when enabled), and the order itself never moves stock or money — the owner confirms it, and conversion creates an ordinary draft invoice with the same lines and delivery details; stock is deducted only when the invoice is issued. Delivery details appear only when the business enables “Transport & delivery”.",
+      "m_s6d2k9": "Scheduled summaries",
+      "m_s6d2ka": "A management summary generated automatically daily or weekly at a time the owner chooses (default: daily 08:00) — from the same morning-brief indicators: overdue invoices, low stock, recurring items due tomorrow, and sales growth; it arrives as an in-app notification with a bell badge that clears when the notification center opens, and downloads as CSV from a stored snapshot. A missed period is skipped without backfilling, no salary or payroll data appears in any summary, and there is no external channel — WhatsApp, email and push stay owner-reserved."
     }
   },
   "catalog": {
@@ -2035,7 +2065,8 @@
       "purchases": "Purchases",
       "recurring": "Recurring invoices",
       "assistant": "AI assistant",
-      "system": "System"
+      "system": "System",
+      "scheduled_summary": "Scheduled summary"
     },
     "customerStatementEvent": {
       "invoice_issued": "Invoice issued",

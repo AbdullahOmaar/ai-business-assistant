@@ -401,6 +401,8 @@ test('Home retains a failed dashboard-refresh error when navigating away and bac
   assert.match(refresh, /this\.homeDashboardError = '';/);
   assert.match(clear, /this\.homeDashboardError = '';/,
     'workspace changes must discard the previous workspace Home refresh error');
-  assert.match(appSource, /this\.dashboard = dashboard;\s*this\.homeDashboardError = '';/,
+  // 3A-256 C6: the unread-summary count is assigned between the dashboard
+  // and the error clear in the same successful load.
+  assert.match(appSource, /this\.dashboard = dashboard;\s*this\.unreadSummaryCount = summaries\.filter\(item => !item\.read_at\)\.length;\s*this\.homeDashboardError = '';/,
     'a successful workspace dashboard load must clear the preserved error');
 });

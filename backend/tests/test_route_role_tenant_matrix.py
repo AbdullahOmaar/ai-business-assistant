@@ -41,6 +41,7 @@ from app import (
     org_api,
     platform_admin_api,
     purchasing_api,
+    summaries_api,
     whatsapp_api,
 )
 from app.main import app
@@ -213,6 +214,16 @@ MATRIX = [
     ("GET", "/api/v1/businesses/{business_id}/transfers", "allow"),
     ("GET", "/api/v1/businesses/{business_id}/transfers/{transfer_id}", "allow"),
     ("GET", "/api/v1/businesses/{business_id}/low-stock", "allow"),
+    # 3A-256 C6: scheduled summaries — generation, listing, detail,
+    # read-all and CSV download are member-level: the summary is data
+    # the member can already read, generation is idempotent and
+    # audited, and in-app delivery involves no downstream provider.
+    # The generate row fires FIRST: the detail/csv rows need its id.
+    ("POST", "/api/v1/businesses/{business_id}/summaries/generate", "allow"),
+    ("GET", "/api/v1/businesses/{business_id}/summaries", "allow"),
+    ("GET", "/api/v1/businesses/{business_id}/summaries/{summary_id}", "allow"),
+    ("POST", "/api/v1/businesses/{business_id}/summaries/read-all", "allow"),
+    ("GET", "/api/v1/businesses/{business_id}/summaries/{summary_id}.csv", "allow"),
     ("GET", "/api/v1/platform-admin/access", "deny"),
     ("GET", "/api/v1/platform-admin/system-status", "deny"),
     ("GET", "/api/v1/platform-admin/overview", "deny"),
@@ -278,6 +289,7 @@ def _live_route_table() -> set[tuple[str, str]]:
         org_api.router,
         orders_api.router,
         inventory_api.router,
+        summaries_api.router,
         whatsapp_api.router,
     ):
         for route in router.routes:
@@ -406,6 +418,14 @@ def test_full_route_role_tenant_denial_matrix():
         )
         assert transfer.status_code == 201, transfer.text
         transfer_id = transfer.json()["id"]
+        # 3A-256 C6: one delivered summary, so the summary-id rows fire
+        # on a real row.
+        summary = client.post(
+            f"/api/v1/businesses/{a_id}/summaries/generate", json={},
+        )
+        assert summary.status_code == 200, summary.text
+        assert summary.json()["generated"] is True, summary.text
+        summary_id = summary.json()["summary"]["id"]
         employee = client.post(
             f"/api/v1/businesses/{a_id}/employees",
             json={"name": "Employee A", "monthly_salary": "1000"},
@@ -505,6 +525,7 @@ def test_full_route_role_tenant_denial_matrix():
             "customer_order_id": customer_order_id,
             "count_session_id": count_session_id,
             "transfer_id": transfer_id,
+            "summary_id": summary_id,
             "return_id": random_id,
             "employee_id": employee_id,
             "payroll_id": payroll_id,
@@ -1023,6 +1044,7 @@ def test_owner_positive_matrix():
             # (open, then transfer) before the id rows fire.
             "count_session_id": str(uuid4()),
             "transfer_id": str(uuid4()),
+            "summary_id": str(uuid4()),
             "return_id": str(uuid4()),
             "employee_id": employee_id,
             "payroll_id": payroll_id,
@@ -1276,6 +1298,12 @@ def test_owner_positive_matrix():
                 ids["count_session_id"] = response.json()["id"]
             if (method, template) == ("POST", "/api/v1/businesses/{business_id}/transfers"):
                 ids["transfer_id"] = response.json()["id"]
+            # 3A-256 C6: the summary exists only after its generate row
+            # fires — the id rows below use this.
+            if (method, template) == ("POST", "/api/v1/businesses/{business_id}/summaries/generate"):
+                generated = response.json().get("summary")
+                if generated:
+                    ids["summary_id"] = generated["id"]
 
         as_user("matrix-super-admin")
         for method, template in platform_rows:

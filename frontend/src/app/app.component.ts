@@ -239,6 +239,7 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
               [pageTitle]="pageTitle"
               [userEmail]="userEmail"
               [showGreeting]="tab === 'overview'"
+              [unreadSummaryCount]="unreadSummaryCount"
               (homeRequested)="setTab('overview')"
               (businessChange)="switchBusiness($event)"
               (notificationsRequested)="setTab('notifications')"
@@ -260,7 +261,7 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
 
             @if (tab === 'notifications') {
               @defer (when tab === 'notifications') {
-                <aba-notifications-workspace [businessId]="business.id" [userId]="workspaceUserId" [role]="business.role" [signedIn]="signedIn" [activeTab]="tab" />
+                <aba-notifications-workspace [businessId]="business.id" [userId]="workspaceUserId" [role]="business.role" [signedIn]="signedIn" [activeTab]="tab" (summariesRead)="refreshUnreadSummaryCount()" />
               } @placeholder {
                 <aba-defer-placeholder [description]="t('ui.m_1xguwi5')" />
               } @error {
@@ -1050,6 +1051,10 @@ export class AppComponent implements OnInit, OnDestroy {
   set loading(value: boolean) { if (value) this.loadingState.begin(); else this.loadingState.end(); }
   error = '';
   homeDashboardError = '';
+  // 3A-256 C6: unread scheduled summaries (sent rows with read_at NULL)
+  // for the header bell badge — counted by the shell from the summaries
+  // list, never invented in the header.
+  unreadSummaryCount = 0;
   email = '';
   password = '';
   userEmail = '';
@@ -1955,6 +1960,7 @@ export class AppComponent implements OnInit, OnDestroy {
     this.statementCustomerId = '';
     this.statementOffset = 0;
     this.dashboard = null;
+    this.unreadSummaryCount = 0;
     this.homeDashboardError = '';
     // Never carry an OWNER-only opening-stock value into another workspace or role.
     this.productOpeningQuantity = '0';
@@ -2099,6 +2105,16 @@ export class AppComponent implements OnInit, OnDestroy {
   private readonly printRequestGuard = new WorkspaceLoadGuard();
   private readonly paymentMutationGuard = new WorkspaceLoadGuard();
 
+  // 3A-256 C6: refresh the bell badge after the notification center
+  // marks summaries read (or after any summaries change). Advisory
+  // only — a failed refresh keeps the last count.
+  async refreshUnreadSummaryCount(): Promise<void> {
+    if (!this.business) return;
+    const id = this.business.id;
+    const items = await this.api.summaries(id).catch(() => []);
+    if (this.business?.id === id) this.unreadSummaryCount = items.filter(item => !item.read_at).length;
+  }
+
   async loadWorkspaceData(): Promise<void> {
     const loadVersion = this.workspaceLoadGuard.begin();
     this.customerPickerLoadGuard.invalidate();
@@ -2136,12 +2152,18 @@ export class AppComponent implements OnInit, OnDestroy {
     this.error = '';
     try {
       const paymentsRequest = this.canAccessTab('payments') ? this.api.payments(id) : Promise.resolve([]);
-      const [dashboard, customerPage, productPage, invoicePage, paymentPage, settings, employeePage] = await Promise.all([
+      // 3A-256 C6: lazy generation on workspace load — the due summary is
+      // created (once per period) before the list loads, so the bell badge
+      // includes it without opening the notifications tab. A failed
+      // generation never breaks the workspace load.
+      await this.api.generateSummary(id).catch(() => null);
+      const [dashboard, customerPage, productPage, invoicePage, paymentPage, settings, employeePage, summaries] = await Promise.all([
         this.api.dashboard(id), this.api.customers(id), this.api.products(id), this.api.invoices(id), paymentsRequest,
         this.api.listSettings(id).catch(() => []),
         // 3A-920 step 4: the employees endpoint is owner-only; staff fail
         // closed to an empty drivers list (the block never offers anyone).
         this.api.employees(id).catch(() => []),
+        this.api.summaries(id).catch(() => []),
       ]);
       if (!this.workspaceLoadGuard.isCurrent(loadVersion, this.business?.id, id)) return;
       // 3A-920 step 3: the invoice editor's selling-unit selector renders
@@ -2152,6 +2174,7 @@ export class AppComponent implements OnInit, OnDestroy {
         .filter(employee => employee.is_driver && employee.is_active)
         .map(employee => ({ id: employee.id, name: employee.name }));
       this.dashboard = dashboard;
+      this.unreadSummaryCount = summaries.filter(item => !item.read_at).length;
       this.homeDashboardError = '';
       this.setCustomerPage(customerPage);
       if (!this.invoiceCustomerId && this.customers.length) this.invoiceCustomerId = this.customers[0].id;
