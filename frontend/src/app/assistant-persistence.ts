@@ -17,6 +17,11 @@ export const ASSISTANT_DIALECTS = ['egyptian', 'formal', 'english'] as const;
 export type AssistantDialect = (typeof ASSISTANT_DIALECTS)[number];
 export const DIALECT_SETTING_KEY = 'assistant.dialect';
 export const MORNING_BRIEF_SETTING_KEY = 'assistant.morning_brief.enabled';
+// 3A-961 D5: the BYOK master switch (DEFAULT OFF). The switch itself
+// is written through the audited POST /byok-keys/toggle endpoint, but
+// its stored value lives in settings like durable_engine.enabled, so
+// the settings read shows the current state.
+export const BYOK_ENABLED_SETTING_KEY = 'byok.enabled';
 // 3A-920: the transport keys + derivation helpers moved to
 // ./transport-settings (shared by every surface that gates on the
 // switch); this module keeps only the generic settingsValue reader.

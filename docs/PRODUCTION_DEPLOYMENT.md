@@ -13,7 +13,8 @@ Set these as platform secrets/configuration (never commit real values):
 - `FIREBASE_SERVICE_ACCOUNT_JSON`: service-account JSON for the same Firebase project, stored as a secret. Omit only when the host provides working Google Application Default Credentials.
 - `CORS_ALLOWED_ORIGINS`: comma-separated exact frontend origins, e.g. the Vercel production origin.
 - `OPENAI_API_KEY`: optional. AI chat returns 503 until configured; keep this key backend-only.
-- `OPENAI_MODEL`: optional; defaults to `gpt-4.1-mini`.
+- `BYOK_MASTER_KEY`: platform secret (D5, 3A-961) — the Fernet master key encrypting customer BYOK keys. Without it, BYOK add/rotate/verify answer a designed 503. Rotation: `docs/BACKEND_HOSTING.md`.
+- `OPENAI_MODEL`: retired in D5 — the chat model now comes from the tier mapping (`model_tier_models`: standard `gpt-4.1-mini`, premium `gpt-4.1`). The variable is ignored.
 
 For AIBA's current pre-release environment, the Owner's 2026-11-15 decision permits MASTER to apply safe additive/backward-compatible migrations after reviewing the exact migration diff and generated SQL, validating the upgrade against disposable PostgreSQL CI, and recording a rollback/recovery plan. No separate per-migration approval is required for this synthetic development environment. Destructive/data-loss migrations, database restore/overwrite, and unreviewed direct database mutation remain approval-gated. Before importing real customer/business data, obtain a new Owner decision. For any other real-customer production environment, confirm the applicable backup, restore and approval requirements before migration.
 

@@ -23,3 +23,21 @@ def durable_database_url() -> str:
     ``app.database.get_database_url`` and the sqlite branch in
     ``durable_engine._step_session``)."""
     return os.environ.get("DATABASE_URL", "").strip()
+
+
+def byok_master_key() -> str:
+    """The platform BYOK master key (a Vercel secret, never in code).
+
+    Read here — not in ``app.byok_keys`` directly — so durable
+    steps (which run in the sandbox) see the LIVE process env
+    through this passthrough module, exactly like
+    ``durable_database_url`` above. Empty when unset; callers turn
+    that into a designed 503, never a stack trace.
+    """
+    return os.environ.get("BYOK_MASTER_KEY", "").strip()
+
+
+def platform_openai_key() -> str:
+    """The platform OpenAI key, for the same live-env reason as
+    ``byok_master_key`` (steps that resolve a key read it here)."""
+    return os.environ.get("OPENAI_API_KEY", "").strip()

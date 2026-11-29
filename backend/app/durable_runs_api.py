@@ -45,6 +45,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from vercel import workflow as wf_sdk
 
+from app import byok_keys
 from app import durable_policies as policies
 from app.dependencies import get_principal, get_session
 from app.durable_engine import MonthEndApproval, month_end_report_workflow
@@ -66,9 +67,9 @@ logger = logging.getLogger(__name__)
 
 _RUN_FIELDS = (
     "id", "business_id", "workflow", "run_id", "period", "status",
-    "model_tier", "estimated_cost_cents", "steps_completed",
-    "result", "error", "requester_subject", "requester_role",
-    "created_at", "updated_at",
+    "model_tier", "cost_basis", "key_id", "estimated_cost_cents",
+    "steps_completed", "result", "error", "requester_subject",
+    "requester_role", "created_at", "updated_at",
 )
 
 
@@ -188,6 +189,20 @@ async def start_month_end(
             requester_role=membership.role.name,
             model_tier=str(routing["model_tier"]),
         )
+        # D5 (3A-961): which key would pay for this run — resolved
+        # now (the run records it) and re-resolved in the publish
+        # step (the owner may rotate between start and publish).
+        # Unconfigured is fine: a run needs no provider key yet.
+        try:
+            _run_api_key, run_cost_basis, run_key_id = byok_keys.resolve_provider_key(
+                session, business_id=business_id
+            )
+        except byok_keys.ByokUnavailableError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+            ) from exc
+        row.cost_basis = run_cost_basis
+        row.key_id = run_key_id
         session.add(row)
         session.flush()
         # Commit before start(): the collect step loads this row from
@@ -217,7 +232,9 @@ async def start_month_end(
             summary=(
                 f"Month-end run started for {body.period}"
                 f" (run {row.id}, tier {row.model_tier},"
-                f" policy v{policies.lifecycle_version(session)})."
+                f" cost basis {row.cost_basis}"
+                + (f", key {row.key_id}" if row.key_id is not None else "")
+                + f", policy v{policies.lifecycle_version(session)})."
             ),
         )
         return _run_view(row)

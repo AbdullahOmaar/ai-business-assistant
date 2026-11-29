@@ -30,7 +30,12 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import DurableRun, ModelLifecyclePolicy, ModelRoutingPolicy
+from app.models import (
+    DurableRun,
+    ModelLifecyclePolicy,
+    ModelRoutingPolicy,
+    ModelTierModel,
+)
 from app.models.durable import MODEL_TIERS, ROUTING_TASK_TYPES
 
 #: The trial rate card (D2). Cents per executed workflow step, by tier.
@@ -49,6 +54,30 @@ MONTH_END_STEP_COUNT = 3
 DEFAULT_ROUTING: dict[str, dict[str, int | str]] = {
     "month_end_report": {"model_tier": "standard", "monthly_budget_cents": 10_000},
 }
+
+#: Code defaults for the tier -> provider-model mapping (D5, 3A-961).
+#: Mirrored by the ``model_tier_models`` rows seeded in migration
+#: 0027 (standard <- openai/gpt-4.1-mini, premium <- openai/gpt-4.1 —
+#: the manager-approved mapping). The DB row wins when present, so
+#: a database built with ``create_all`` (tests) behaves the same
+#: without the migration seed.
+DEFAULT_TIER_MODELS: dict[str, tuple[str, str]] = {
+    "standard": ("openai", "gpt-4.1-mini"),
+    "premium": ("openai", "gpt-4.1"),
+}
+
+
+def model_for_tier(session: Session, tier: str) -> tuple[str, str]:
+    """The (provider, model) a tier resolves to: the
+    ``model_tier_models`` row when one exists, else the code
+    default above."""
+    validate_tier(tier)
+    row = session.scalar(select(ModelTierModel).where(
+        ModelTierModel.tier == tier,
+    ))
+    if row is None:
+        return DEFAULT_TIER_MODELS[tier]
+    return (row.provider, row.model)
 
 
 class RoutingError(ValueError):

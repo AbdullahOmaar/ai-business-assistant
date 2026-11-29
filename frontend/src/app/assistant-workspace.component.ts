@@ -12,9 +12,9 @@
 import { Component, ElementRef, inject, input, OnChanges, OnDestroy, output, SimpleChanges, ViewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { ApiRequestError, ApiService, type AssistantBrief, type AssistantConversationSummary, type AssistantOptOut, type AssistantProposalSummary, type AssistantProposalView, type AssistantWhatsappLink, type ChatReply, type SettingSuggestion } from './api.service';
+import { ApiRequestError, ApiService, type AssistantBrief, type AssistantConversationSummary, type AssistantOptOut, type AssistantProposalSummary, type AssistantProposalView, type AssistantWhatsappLink, type ByokKeyView, type ChatReply, type SettingSuggestion } from './api.service';
 import {
-  ASSISTANT_DIALECTS, DIALECT_SETTING_KEY, MORNING_BRIEF_SETTING_KEY,
+  ASSISTANT_DIALECTS, BYOK_ENABLED_SETTING_KEY, DIALECT_SETTING_KEY, MORNING_BRIEF_SETTING_KEY,
   briefHasAttention, conversationTitleOrFallback, dialectLabelKey,
   formatConversationDate, formatGrowth, isAssistantDialect, proposalStateKey,
   settingsValue, toChatMessages,
@@ -221,6 +221,55 @@ interface SpeechRecognitionLike {
               <small class="assistant-setting-hint">{{ t('ui.assistantSettings.transport.unitNameHint') }}</small>
             }
           </div>
+          @if (isOwner) {
+            <div class="assistant-transport">
+              <strong>{{ t('ui.assistantSettings.byok.title') }}</strong>
+              <label class="assistant-setting-row">
+                <span>{{ t('ui.assistantSettings.byok.enable') }}</span>
+                <input type="checkbox" [checked]="byokEnabled" (change)="toggleByok($any($event.target).checked)" [disabled]="byokBusy" />
+              </label>
+              <small class="assistant-setting-hint">{{ t('ui.assistantSettings.byok.enableHint') }}</small>
+              @if (!byokKeys.length) { <small>{{ t('ui.assistantSettings.byok.none') }}</small> }
+              @else {
+                <ul>
+                  @for (key of byokKeys; track key.id) {
+                    <li>
+                      <span>{{ key.provider }} · {{ byokStatusLabel(key.status) }} · {{ key.key_fingerprint.slice(0, 12) }}…{{ key.key_last4 }} · {{ historyDate(key.created_at) }}</span>
+                      @if (key.status === 'active') {
+                        <button type="button" class="chat-new-button" (click)="verifyByokKey(key.id)" [disabled]="byokBusy">{{ t('ui.assistantSettings.byok.verify') }}</button>
+                        <button type="button" class="chat-new-button" (click)="requestByokRotate(key.id)" [disabled]="byokBusy">{{ t('ui.assistantSettings.byok.rotate') }}</button>
+                        <button type="button" class="chat-new-button" (click)="requestByokRevoke(key.id)" [disabled]="byokBusy">{{ t('ui.assistantSettings.byok.revoke') }}</button>
+                      }
+                    </li>
+                  }
+                </ul>
+              }
+              @if (byokNotice) { <small class="assistant-setting-saved">{{ byokNotice }}</small> }
+              @if (byokConfirm === 'add') {
+                <label class="assistant-setting-row">
+                  <span>{{ t('ui.assistantSettings.byok.newKey') }}</span>
+                  <input type="password" [(ngModel)]="byokNewKey" [ngModelOptions]="{standalone: true}" [placeholder]="t('ui.assistantSettings.byok.newKeyPlaceholder')" autocomplete="off" />
+                </label>
+                <small class="assistant-setting-hint">{{ t('ui.assistantSettings.byok.confirmAddHint') }}</small>
+                <button type="button" class="chat-new-button" (click)="confirmByokAdd()" [disabled]="byokBusy">{{ t('ui.assistantSettings.byok.confirmAdd') }}</button>
+                <button type="button" class="chat-new-button" (click)="cancelByokConfirm()" [disabled]="byokBusy">{{ t('ui.assistantSettings.byok.cancel') }}</button>
+              } @else if (byokConfirm === 'rotate') {
+                <label class="assistant-setting-row">
+                  <span>{{ t('ui.assistantSettings.byok.newKey') }}</span>
+                  <input type="password" [(ngModel)]="byokNewKey" [ngModelOptions]="{standalone: true}" [placeholder]="t('ui.assistantSettings.byok.newKeyPlaceholder')" autocomplete="off" />
+                </label>
+                <small class="assistant-setting-hint">{{ t('ui.assistantSettings.byok.confirmRotateHint') }}</small>
+                <button type="button" class="chat-new-button" (click)="confirmByokRotate()" [disabled]="byokBusy">{{ t('ui.assistantSettings.byok.confirmRotate') }}</button>
+                <button type="button" class="chat-new-button" (click)="cancelByokConfirm()" [disabled]="byokBusy">{{ t('ui.assistantSettings.byok.cancel') }}</button>
+              } @else if (byokConfirm === 'revoke') {
+                <small class="assistant-setting-hint">{{ t('ui.assistantSettings.byok.confirmRevokeHint') }}</small>
+                <button type="button" class="chat-new-button" (click)="confirmByokRevoke()" [disabled]="byokBusy">{{ t('ui.assistantSettings.byok.confirmRevoke') }}</button>
+                <button type="button" class="chat-new-button" (click)="cancelByokConfirm()" [disabled]="byokBusy">{{ t('ui.assistantSettings.byok.cancel') }}</button>
+              } @else {
+                <button type="button" class="chat-new-button" (click)="requestByokAdd()" [disabled]="byokBusy">{{ t('ui.assistantSettings.byok.add') }}</button>
+              }
+            </div>
+          }
           @if (settingsSaved) { <small class="assistant-setting-saved">{{ t('ui.assistantSettings.saved') }}</small> }
         }
       </div>
@@ -568,6 +617,18 @@ export class AssistantWorkspaceComponent implements OnChanges, OnDestroy {
   transportEnabled = false;
   transportUnitName = '';
   dailyDivisor = DEFAULT_DAILY_DIVISOR;
+  // 3A-961 D5 — customer BYOK keys (owner-only section of the
+  // settings panel). The key itself is never stored here and never
+  // shown after saving: the list carries fingerprint + last 4 chars
+  // only, and add/rotate/revoke go through a two-step confirmation
+  // (request -> confirm) before any POST.
+  byokKeys: ByokKeyView[] = [];
+  byokEnabled = false;
+  byokBusy = false;
+  byokNotice = '';
+  byokNewKey = '';
+  byokConfirm: 'add' | 'rotate' | 'revoke' | null = null;
+  byokConfirmKeyId = '';
   brief: AssistantBrief | null = null;
   briefLoading = false;
   briefError = '';
@@ -855,9 +916,12 @@ export class AssistantWorkspaceComponent implements OnChanges, OnDestroy {
         optOuts: await this.api.listOptOuts(requestContext.workspaceId),
         whatsappLinks: await this.api.listWhatsappLinks(requestContext.workspaceId),
         whatsappStatus: await this.api.getWhatsappStatus(requestContext.workspaceId),
+        // 3A-961 D5: the BYOK list is owner-only (403 for staff), so
+        // it loads only for the owner; everyone else gets an empty list.
+        byokKeys: this.isOwner ? await this.api.listByokKeys(requestContext.workspaceId) : [],
       }),
       {
-        onSuccess: ({ settings, optOuts, whatsappLinks, whatsappStatus }) => {
+        onSuccess: ({ settings, optOuts, whatsappLinks, whatsappStatus, byokKeys }) => {
           const dialect = settingsValue(settings, DIALECT_SETTING_KEY, 'egyptian');
           this.dialect = isAssistantDialect(dialect) ? dialect : 'egyptian';
           this.briefEnabled = settingsValue(settings, MORNING_BRIEF_SETTING_KEY, 'true').trim().toLowerCase() !== 'false';
@@ -869,6 +933,9 @@ export class AssistantWorkspaceComponent implements OnChanges, OnDestroy {
           this.optOuts = optOuts;
           this.whatsappLinks = whatsappLinks;
           this.whatsappChannelEnabled = whatsappStatus.channel_enabled;
+          // 3A-961 D5: BYOK master switch (DEFAULT OFF) + the key list.
+          this.byokEnabled = settingsValue(settings, BYOK_ENABLED_SETTING_KEY, 'false').trim().toLowerCase() === 'true';
+          this.byokKeys = byokKeys;
         },
         onError: error => { this.settingsError = this.message(error); },
         onFinally: () => { this.settingsLoading = false; },
@@ -929,6 +996,153 @@ export class AssistantWorkspaceComponent implements OnChanges, OnDestroy {
     } catch (error) {
       this.settingsError = this.message(error);
     }
+  }
+
+  // 3A-961 D5 — BYOK lifecycle. Two-step confirmation: request* opens
+  // the confirm step (with the key field for add/rotate), confirm*
+  // posts. The key field is cleared after every attempt — the key is
+  // never kept in component state and never shown after saving.
+  byokStatusLabel(status: string): string {
+    return this.t(`ui.assistantSettings.byok.${
+      status === 'active' ? 'statusActive' : status === 'rotated' ? 'statusRotated' : 'statusRevoked'
+    }`);
+  }
+
+  async toggleByok(checked: boolean): Promise<void> {
+    if (!this.isOwner) return;
+    const requestContext = this.chatRequestContext();
+    if (!requestContext.signedIn || !requestContext.workspaceId) return;
+    this.byokBusy = true;
+    this.byokNotice = '';
+    try {
+      const result = await this.api.toggleByok(requestContext.workspaceId, checked);
+      this.byokEnabled = result.enabled;
+      this.settingsSaved = true;
+      this.settingsError = '';
+    } catch (error) {
+      this.settingsError = this.message(error);
+    } finally {
+      this.byokBusy = false;
+    }
+  }
+
+  requestByokAdd(): void {
+    this.byokConfirm = 'add';
+    this.byokConfirmKeyId = '';
+    this.byokNewKey = '';
+    this.byokNotice = '';
+  }
+
+  requestByokRotate(keyId: string): void {
+    this.byokConfirm = 'rotate';
+    this.byokConfirmKeyId = keyId;
+    this.byokNewKey = '';
+    this.byokNotice = '';
+  }
+
+  requestByokRevoke(keyId: string): void {
+    this.byokConfirm = 'revoke';
+    this.byokConfirmKeyId = keyId;
+    this.byokNotice = '';
+  }
+
+  cancelByokConfirm(): void {
+    this.byokConfirm = null;
+    this.byokConfirmKeyId = '';
+    this.byokNewKey = '';
+  }
+
+  private byokKeyOrError(): string | null {
+    if (!this.byokNewKey.trim()) {
+      this.settingsError = this.t('ui.assistantSettings.byok.keyRequired');
+      return null;
+    }
+    return this.byokNewKey.trim();
+  }
+
+  async confirmByokAdd(): Promise<void> {
+    if (!this.isOwner) return;
+    const requestContext = this.chatRequestContext();
+    if (!requestContext.signedIn || !requestContext.workspaceId) return;
+    const apiKey = this.byokKeyOrError();
+    if (!apiKey) return;
+    this.byokBusy = true;
+    try {
+      await this.api.addByokKey(requestContext.workspaceId, 'openai', apiKey);
+      await this.reloadByokKeys(requestContext.workspaceId);
+      this.byokConfirm = null;
+      this.settingsSaved = true;
+      this.settingsError = '';
+    } catch (error) {
+      this.settingsError = this.message(error);
+    } finally {
+      this.byokNewKey = '';
+      this.byokBusy = false;
+    }
+  }
+
+  async confirmByokRotate(): Promise<void> {
+    if (!this.isOwner) return;
+    const requestContext = this.chatRequestContext();
+    if (!requestContext.signedIn || !requestContext.workspaceId) return;
+    const apiKey = this.byokKeyOrError();
+    if (!apiKey) return;
+    const keyId = this.byokConfirmKeyId;
+    this.byokBusy = true;
+    try {
+      await this.api.rotateByokKey(requestContext.workspaceId, keyId, apiKey);
+      await this.reloadByokKeys(requestContext.workspaceId);
+      this.byokConfirm = null;
+      this.byokConfirmKeyId = '';
+      this.settingsSaved = true;
+      this.settingsError = '';
+    } catch (error) {
+      this.settingsError = this.message(error);
+    } finally {
+      this.byokNewKey = '';
+      this.byokBusy = false;
+    }
+  }
+
+  async confirmByokRevoke(): Promise<void> {
+    if (!this.isOwner) return;
+    const requestContext = this.chatRequestContext();
+    if (!requestContext.signedIn || !requestContext.workspaceId) return;
+    const keyId = this.byokConfirmKeyId;
+    this.byokBusy = true;
+    try {
+      await this.api.revokeByokKey(requestContext.workspaceId, keyId);
+      await this.reloadByokKeys(requestContext.workspaceId);
+      this.byokConfirm = null;
+      this.byokConfirmKeyId = '';
+      this.settingsSaved = true;
+      this.settingsError = '';
+    } catch (error) {
+      this.settingsError = this.message(error);
+    } finally {
+      this.byokBusy = false;
+    }
+  }
+
+  async verifyByokKey(keyId: string): Promise<void> {
+    if (!this.isOwner) return;
+    const requestContext = this.chatRequestContext();
+    if (!requestContext.signedIn || !requestContext.workspaceId) return;
+    this.byokBusy = true;
+    this.byokNotice = '';
+    try {
+      const result = await this.api.verifyByokKey(requestContext.workspaceId, keyId);
+      this.byokNotice = this.t('ui.assistantSettings.byok.verified', { count: result.model_count });
+      this.settingsError = '';
+    } catch (error) {
+      this.settingsError = this.message(error);
+    } finally {
+      this.byokBusy = false;
+    }
+  }
+
+  private async reloadByokKeys(businessId: string): Promise<void> {
+    this.byokKeys = await this.api.listByokKeys(businessId);
   }
 
   // 3A-920 — transport unit name (the company's own label for a
