@@ -8,7 +8,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 import re
 from decimal import Decimal
 from typing import Literal
@@ -25,6 +24,8 @@ from app import assistant_execution as execution
 from app import assistant_persistence as persistence
 from app import assistant_reads as reads
 from app import assistant_write_policy as policy
+from app import byok_keys
+from app import durable_policies as policies
 from app.assistant_intent import (
     draft_answer,
     extract_deterministic_intent,
@@ -569,7 +570,20 @@ async def _answer_chat(
                 "suggestions": [],
             }
 
-    api_key = os.getenv("OPENAI_API_KEY", "").strip()
+    # D5 (3A-961): the provider key resolves through BYOK — the
+    # business's ACTIVE key when byok.enabled, else the platform key,
+    # else unconfigured (the local fallback below). A master-key
+    # problem fails closed with a designed 503, never a silent
+    # platform-key fallback. The chat itself records no cost_basis /
+    # key_id (it is a read); those live on durable run rows.
+    try:
+        api_key, _cost_basis, _key_id = byok_keys.resolve_provider_key(
+            session, business_id=business_id
+        )
+    except byok_keys.ByokUnavailableError as exc:
+        raise HTTPException(
+            status_code=503, detail=str(exc)
+        ) from exc
 
     invoices = session.scalars(
         select(Invoice).where(
@@ -809,7 +823,11 @@ async def _answer_chat(
         messages.append({"role": item.role, "content": item.content})
     messages.append({"role": "user", "content": body.message})
 
-    model = os.getenv("OPENAI_MODEL", "gpt-4.1-mini").strip() or "gpt-4.1-mini"
+    # D5 (3A-961): the chat uses the standard tier's model from the
+    # tier -> provider-model mapping (DB row, else the code default
+    # gpt-4.1-mini). The OPENAI_MODEL env override is retired — the
+    # model is now a tier decision, not a deployment variable.
+    _provider, model = policies.model_for_tier(session, "standard")
     try:
         provider_payload = {
             "model": model,

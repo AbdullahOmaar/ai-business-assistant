@@ -14,6 +14,7 @@ from app.models.assistant import (
     WhatsAppMessage,
 )
 from app.models.base import Base, MembershipRole, membership_role_type
+from app.models.byok import ByokKey, ModelTierModel
 from app.models.catalog import (
     Product,
     StockCountLine,
@@ -83,6 +84,7 @@ __all__ = [
     "BusinessInvitation",
     "BusinessMembership",
     "BusinessSetting",
+    "ByokKey",
     "CashboxClosing",
     "CashboxEntry",
     "CreditNote",
@@ -100,6 +102,7 @@ __all__ = [
     "MembershipRole",
     "ModelLifecyclePolicy",
     "ModelRoutingPolicy",
+    "ModelTierModel",
     "Notification",
     "Payment",
     "PaymentAllocation",

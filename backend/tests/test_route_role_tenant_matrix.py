@@ -32,6 +32,8 @@ from app import (
     api,
     assistant_api,
     bulk_api,
+    byok_keys,
+    byok_keys_api,
     core_features_api,
     demo_auth_api,
     durable_runs_api,
@@ -49,6 +51,7 @@ from app.main import app
 from app.models import (
     Base,
     BusinessMembership,
+    ByokKey,
     DurableRun,
     MembershipRole,
     WhatsAppLink,
@@ -247,6 +250,20 @@ MATRIX = [
     ("GET", "/api/v1/businesses/{business_id}/durable-runs/{run_id}", "allow"),
     ("POST", "/api/v1/businesses/{business_id}/durable-runs/{run_id}/approve", "deny"),
     ("POST", "/api/v1/businesses/{business_id}/durable-runs/{run_id}/cancel", "deny"),
+    # 3A-961 D5: BYOK keys — adding, listing, reading, rotating,
+    # revoking, verifying and toggling are owner-only; the tier ->
+    # model mapping is a member-level read (no key material). The
+    # positive pass fires them in dependency order: the add row
+    # creates the key, the {key_id} rows use its id, rotate returns
+    # a new id the revoke row then uses.
+    ("POST", "/api/v1/businesses/{business_id}/byok-keys", "deny"),
+    ("GET", "/api/v1/businesses/{business_id}/byok-keys", "deny"),
+    ("GET", "/api/v1/businesses/{business_id}/byok-keys/model-tiers", "allow"),
+    ("POST", "/api/v1/businesses/{business_id}/byok-keys/toggle", "deny"),
+    ("GET", "/api/v1/businesses/{business_id}/byok-keys/{key_id}", "deny"),
+    ("POST", "/api/v1/businesses/{business_id}/byok-keys/{key_id}/verify", "deny"),
+    ("POST", "/api/v1/businesses/{business_id}/byok-keys/{key_id}/rotate", "deny"),
+    ("POST", "/api/v1/businesses/{business_id}/byok-keys/{key_id}/revoke", "deny"),
     ("GET", "/api/v1/platform-admin/access", "deny"),
     ("GET", "/api/v1/platform-admin/system-status", "deny"),
     ("GET", "/api/v1/platform-admin/overview", "deny"),
@@ -314,6 +331,7 @@ def _live_route_table() -> set[tuple[str, str]]:
         inventory_api.router,
         summaries_api.router,
         durable_runs_api.router,
+        byok_keys_api.router,
         whatsapp_api.router,
     ):
         for route in router.routes:
@@ -337,6 +355,14 @@ def test_full_route_role_tenant_denial_matrix():
     import os
     import tempfile
     import time
+
+    from cryptography.fernet import Fernet
+
+    # 3A-961 D5: BYOK rows need a master key to encrypt the seeded
+    # key (and the add row encrypts through the API). Generated per
+    # run, synthetic keys only; saved + restored like the other vars.
+    previous_master_key = os.environ.get("BYOK_MASTER_KEY")
+    os.environ["BYOK_MASTER_KEY"] = Fernet.generate_key().decode()
 
     # 3A-960 D2: the durable steps open their own session from
     # DATABASE_URL (they may run in a different process from the
@@ -598,6 +624,22 @@ def test_full_route_role_tenant_denial_matrix():
                 session.commit()
                 durable_run_id = str(durable_run.id)
 
+            # 3A-961 D5: one active BYOK key, so the {key_id} rows
+            # fire on a real row. Seeded directly (the add row is
+            # denied for every actor this pass fires, so the API
+            # cannot create it here).
+            with app.state.session_factory() as session:
+                matrix_key = "sk-test-matrix-key-0000000001"
+                byok_key = ByokKey(
+                    business_id=UUID(a_id), provider="openai", status="active",
+                    key_ciphertext=byok_keys.encrypt_key(matrix_key),
+                    key_fingerprint=byok_keys.fingerprint_key(matrix_key),
+                    key_last4=matrix_key[-4:],
+                )
+                session.add(byok_key)
+                session.commit()
+                byok_key_id = str(byok_key.id)
+
             random_id = str(uuid4())
             ids = {
                 "business_id": a_id,
@@ -611,6 +653,7 @@ def test_full_route_role_tenant_denial_matrix():
                 "transfer_id": transfer_id,
                 "summary_id": summary_id,
                 "run_id": durable_run_id,
+                "key_id": byok_key_id,
                 "return_id": random_id,
                 "employee_id": employee_id,
                 "payroll_id": payroll_id,
@@ -749,6 +792,18 @@ def test_full_route_role_tenant_denial_matrix():
                 },
                 ("POST", "/api/v1/businesses/{business_id}/durable-runs/{run_id}/approve"): {
                     "decision": "approved",
+                },
+                # 3A-961 D5: the denied rows need VALID bodies — the
+                # denial rows expect 403 (owner-only), not a 422 from
+                # body validation, for every denied actor.
+                ("POST", "/api/v1/businesses/{business_id}/byok-keys"): {
+                    "provider": "openai", "key": "sk-test-matrix-key-0000000001",
+                },
+                ("POST", "/api/v1/businesses/{business_id}/byok-keys/toggle"): {
+                    "enabled": True,
+                },
+                ("POST", "/api/v1/businesses/{business_id}/byok-keys/{key_id}/rotate"): {
+                    "key": "sk-test-matrix-key-0000000002",
                 },
                 ("PATCH", "/api/v1/businesses/{business_id}/customers/{customer_id}"): {"name": "Probe 2"},
                 ("PATCH", "/api/v1/businesses/{business_id}/products/{product_id}"): {"unit_price": "2.00"},
@@ -907,6 +962,10 @@ def test_full_route_role_tenant_denial_matrix():
             os.environ.pop("WORKFLOW_LOCAL_DATA_DIR", None)
         else:
             os.environ["WORKFLOW_LOCAL_DATA_DIR"] = previous_workflow_data_dir
+        if previous_master_key is None:
+            os.environ.pop("BYOK_MASTER_KEY", None)
+        else:
+            os.environ["BYOK_MASTER_KEY"] = previous_master_key
 
 
 def test_owner_positive_matrix():
@@ -921,12 +980,15 @@ def test_owner_positive_matrix():
     patched before it is issued, a purchase order is approved before
     it is received) and DELETE rows fire last.
     """
+    import json
     import os
     import tempfile
     import time
     from types import SimpleNamespace
 
     import firebase_admin.auth
+    import httpx
+    from cryptography.fernet import Fernet
 
     from app import platform_admin_api
     from app.models import PurchaseOrderLine
@@ -963,6 +1025,47 @@ def test_owner_positive_matrix():
     previous_factory = getattr(app.state, "session_factory", None)
     previous_resolver = getattr(app.state, "principal_resolver", None)
     previous_super_admins = os.environ.get("PLATFORM_SUPER_ADMIN_UIDS")
+    previous_master_key = os.environ.get("BYOK_MASTER_KEY")
+    previous_async_client = httpx.AsyncClient
+    # 3A-961 D5: BYOK rows need a master key to encrypt through the
+    # API. Generated per run, synthetic keys only; saved + restored
+    # like the other vars.
+    os.environ["BYOK_MASTER_KEY"] = Fernet.generate_key().decode()
+    # 3A-961 D5: the verify row calls the provider (GET /v1/models)
+    # behind an explicit owner click — the positive pass must not
+    # make a live provider call. The fake answers the models list,
+    # and a canned chat completion in case the runner env sets
+    # OPENAI_API_KEY and the chat row takes the provider path.
+    class _FakeProviderResponse:
+        status_code = 200
+
+        def __init__(self, payload):
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    class _FakeProviderClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, url, **kwargs):
+            return _FakeProviderResponse({"data": [{"id": "gpt-4.1-mini"}]})
+
+        async def post(self, url, **kwargs):
+            return _FakeProviderResponse({
+                "choices": [{"message": {"content": json.dumps(
+                    {"answer": "stubbed provider answer", "source_ids": []}
+                )}}]
+            })
+
+    httpx.AsyncClient = _FakeProviderClient
     previous_firebase_project = os.environ.get("FIREBASE_PROJECT_ID")
     previous_firebase_app = platform_admin_api.get_firebase_admin_app
     previous_list_users = firebase_admin.auth.list_users
@@ -1242,6 +1345,7 @@ def test_owner_positive_matrix():
                 "transfer_id": str(uuid4()),
                 "summary_id": str(uuid4()),
                 "run_id": durable_run_id,
+                "key_id": str(uuid4()),
                 "return_id": str(uuid4()),
                 "employee_id": employee_id,
                 "payroll_id": payroll_id,
@@ -1373,6 +1477,17 @@ def test_owner_positive_matrix():
                 },
                 ("POST", "/api/v1/businesses/{business_id}/durable-runs/{run_id}/approve"): {
                     "decision": "approved",
+                },
+                # 3A-961 D5: the BYOK bodies (same values as the denial
+                # pass — the positive rows must succeed on them).
+                ("POST", "/api/v1/businesses/{business_id}/byok-keys"): {
+                    "provider": "openai", "key": "sk-test-matrix-key-0000000001",
+                },
+                ("POST", "/api/v1/businesses/{business_id}/byok-keys/toggle"): {
+                    "enabled": True,
+                },
+                ("POST", "/api/v1/businesses/{business_id}/byok-keys/{key_id}/rotate"): {
+                    "key": "sk-test-matrix-key-0000000002",
                 },
                 ("PATCH", "/api/v1/businesses/{business_id}/customers/{customer_id}"): {"name": "Probe 2"},
                 ("PATCH", "/api/v1/businesses/{business_id}/products/{product_id}"): {"unit_price": "2.00"},
@@ -1537,6 +1652,13 @@ def test_owner_positive_matrix():
                             f"durable run never parked: {parked.text}"
                         )
                         time.sleep(0.2)
+                # 3A-961 D5: the key exists only after the add row
+                # fires — the id rows below use it, and the rotate row
+                # returns a NEW id the revoke row then uses.
+                if (method, template) == ("POST", "/api/v1/businesses/{business_id}/byok-keys"):
+                    ids["key_id"] = response.json()["id"]
+                if (method, template) == ("POST", "/api/v1/businesses/{business_id}/byok-keys/{key_id}/rotate"):
+                    ids["key_id"] = response.json()["id"]
 
             as_user("matrix-super-admin")
             for method, template in platform_rows:
@@ -1571,6 +1693,11 @@ def test_owner_positive_matrix():
             os.environ.pop("FIREBASE_PROJECT_ID", None)
         else:
             os.environ["FIREBASE_PROJECT_ID"] = previous_firebase_project
+        if previous_master_key is None:
+            os.environ.pop("BYOK_MASTER_KEY", None)
+        else:
+            os.environ["BYOK_MASTER_KEY"] = previous_master_key
+        httpx.AsyncClient = previous_async_client
         platform_admin_api.get_firebase_admin_app = previous_firebase_app
         firebase_admin.auth.list_users = previous_list_users
         firebase_admin.auth.get_user = previous_get_user

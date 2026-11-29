@@ -77,6 +77,10 @@ class DurableRun(Base):
             "model_tier IN ('standard', 'premium')",
             name="ck_durable_runs_model_tier",
         ),
+        CheckConstraint(
+            "cost_basis IN ('platform', 'byok', 'unconfigured')",
+            name="ck_durable_runs_cost_basis",
+        ),
         CheckConstraint("steps_completed >= 0 AND steps_completed <= 3",
                         name="ck_durable_runs_steps_range"),
         CheckConstraint("estimated_cost_cents >= 0",
@@ -101,6 +105,17 @@ class DurableRun(Base):
     requester_subject: Mapped[str] = mapped_column(String(128), nullable=False)
     requester_role: Mapped[str] = mapped_column(String(16), nullable=False)
     model_tier: Mapped[str] = mapped_column(String(16), nullable=False, default="standard")
+    # D5 (3A-961): which key paid for this run — the platform key,
+    # a customer BYOK key (key_id points at the byok_keys row), or
+    # no key at all. Set at start-time, re-resolved in the publish
+    # step (the owner may rotate between start and publish).
+    cost_basis: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="unconfigured"
+    )
+    key_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("byok_keys.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     estimated_cost_cents: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     steps_completed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     result: Mapped[dict | None] = mapped_column(JSON, nullable=True)

@@ -141,9 +141,13 @@ def test_provider_call_forwards_history_verbatim_with_roles(monkeypatch, assista
     assert len(messages) == 4
 
 
-def test_provider_model_name_is_the_only_env_configured_provider_setting(
+def test_provider_model_comes_from_tier_mapping_not_env(
     monkeypatch, assistant_client
 ):
+    """D5 (3A-961): the chat model comes from the tier -> model
+    mapping (standard tier = gpt-4.1-mini), NOT from OPENAI_MODEL —
+    the env override is retired, so a deployment variable can no
+    longer silently defeat the tier routing."""
     _RecordingAsyncClient.calls = []
     monkeypatch.setattr(assistant_api.httpx, "AsyncClient", _RecordingAsyncClient)
     monkeypatch.setenv("OPENAI_API_KEY", "test-only-placeholder")
@@ -155,7 +159,7 @@ def test_provider_model_name_is_the_only_env_configured_provider_setting(
     )
     assert response.status_code == 200, response.text
     assert len(_RecordingAsyncClient.calls) == 1
-    assert _RecordingAsyncClient.calls[0]["payload"]["model"] == "test-model-x"
+    assert _RecordingAsyncClient.calls[0]["payload"]["model"] == "gpt-4.1-mini"
     # Even with a custom model, the endpoint base is unchanged.
     assert (
         _RecordingAsyncClient.calls[0]["url"]

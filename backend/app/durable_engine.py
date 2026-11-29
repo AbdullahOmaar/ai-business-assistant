@@ -70,15 +70,18 @@ Rules this module follows (all proven in the spike):
   whole ``app`` package passthrough leaves steps stuck ``pending``
   forever (the executor cannot resolve a step whose module was
   served from the host instead of re-imported into the sandbox's
-  registry — proven 2026-11-29). Only three modules are
+  registry — proven 2026-11-29). Only five modules are
   passthrough: ``sqlalchemy`` (its import chain calls the blocked
   ``platform.python_implementation()`` — it cannot be imported
   inside the sandbox at all), ``app.database`` (``load_dotenv``
-  runs on the host at first import, never inside the sandbox) and
-  ``app.durable_env`` (live env reads). Everything else —
-  including this module and the step functions — IS re-imported
-  fresh per sandbox, which is what makes replay + step resolution
-  work.
+  runs on the host at first import, never inside the sandbox),
+  ``app.durable_env`` (live env reads), ``app.byok_keys`` (D5: the
+  key-resolution module — its ``cryptography`` import cannot run
+  inside the sandbox, so the module is served from the host) and
+  ``cryptography`` (D5: the Fernet implementation the BYOK module
+  needs). Everything else — including this module and the step
+  functions — IS re-imported fresh per sandbox, which is what
+  makes replay + step resolution work.
 """
 from __future__ import annotations
 
@@ -100,7 +103,7 @@ from sqlalchemy.pool import StaticPool
 from vercel import workflow
 from vercel.workflow._internal.py_sandbox import SandboxPolicy
 
-from app import durable_env
+from app import byok_keys, durable_env
 from app.database import create_database_engine
 from app.durable_policies import (
     MONTH_END_STEP_COUNT,
@@ -115,7 +118,8 @@ from app.services import _audit as _service_audit
 wf = workflow.Workflows(
     sandbox_policy=SandboxPolicy(
         passthrough_modules=frozenset(
-            {"sqlalchemy", "app.database", "app.durable_env"}
+            {"sqlalchemy", "app.database", "app.durable_env",
+             "app.byok_keys", "cryptography"}
         )
     )
 )
@@ -213,6 +217,21 @@ async def publish_month_end_step(*, draft: dict, durable_run_id: str) -> dict:
     published = {**draft, "draft": False, "status": "published"}
     with _step_session() as session:
         row = _load_run(session, durable_run_id)
+        # D5 (3A-961): re-resolve the key inside the step — the owner
+        # may have rotated between start and publish, so the
+        # start-time basis is stale by publish. The step reads the
+        # key state from the DB (its own session) and the master key
+        # from the live env (the byok_keys passthrough module), which
+        # proves both reads work inside the sandbox. A master-key
+        # problem fails the run: it is a server misconfiguration,
+        # not a run error to hide behind a silent fallback.
+        _step_api_key, step_cost_basis, step_key_id = (
+            byok_keys.resolve_provider_key(
+                session, business_id=row.business_id
+            )
+        )
+        row.cost_basis = step_cost_basis
+        row.key_id = step_key_id
         cost = estimate_run_cost_cents(
             model_tier=row.model_tier, steps=MONTH_END_STEP_COUNT
         )
@@ -228,7 +247,9 @@ async def publish_month_end_step(*, draft: dict, durable_run_id: str) -> dict:
             summary=(
                 f"Month-end report for {row.period} published"
                 f" (run {row.id}, tier {row.model_tier},"
-                f" policy v{lifecycle_version(session)})."
+                f" cost basis {row.cost_basis}"
+                + (f", key {row.key_id}" if row.key_id is not None else "")
+                + f", policy v{lifecycle_version(session)})."
             ),
         )
         _service_audit(
@@ -239,6 +260,7 @@ async def publish_month_end_step(*, draft: dict, durable_run_id: str) -> dict:
                 f"Estimated cost {cost}c for run {row.id}"
                 f" ({MONTH_END_STEP_COUNT} steps x"
                 f" {cost // MONTH_END_STEP_COUNT}c, tier {row.model_tier},"
+                f" cost basis {row.cost_basis},"
                 f" rate card v1 — estimate, not a provider bill)."
             ),
         )
