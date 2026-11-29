@@ -334,16 +334,40 @@ def test_route_table_matches_matrix_registry():
 
 
 def test_full_route_role_tenant_denial_matrix():
-    engine = create_engine(
-        "sqlite+pysqlite://",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
+    import os
+    import tempfile
+    import time
+
+    # 3A-960 D2: the durable steps open their own session from
+    # DATABASE_URL (they may run in a different process from the
+    # API), so this pass uses a FILE db the steps can see — an
+    # in-memory db would be invisible to them. Same shape as the
+    # positive pass below: on CI DATABASE_URL already points at the
+    # disposable PostgreSQL and startup wires the app to it, so the
+    # file db stands only locally. Both vars are saved + restored.
+    tmp = tempfile.mkdtemp(prefix="aiba-matrix-denial-test-")
+    db_path = os.path.join(tmp, "matrix.db")
+    previous_database_url = os.environ.get("DATABASE_URL")
+    previous_workflow_data_dir = os.environ.get("WORKFLOW_LOCAL_DATA_DIR")
+    os.environ["WORKFLOW_LOCAL_DATA_DIR"] = os.path.join(tmp, "workflow-data")
+    existing_url = (previous_database_url or "").strip()
+    use_env_db = bool(existing_url)
+    if use_env_db:
+        engine = create_engine(existing_url)
+    else:
+        engine = create_engine(
+            f"sqlite+pysqlite:///{db_path}",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
     Base.metadata.create_all(engine)
     previous_factory = getattr(app.state, "session_factory", None)
     previous_resolver = getattr(app.state, "principal_resolver", None)
     app.state.session_factory = sessionmaker(bind=engine, expire_on_commit=False)
-    subject = {"value": "matrix-owner-a"}
+    # Distinct owner subject for this test: CI shares one PostgreSQL
+    # database across tests, so the positive pass (same subject) would
+    # otherwise see this test's business in its workspace list.
+    subject = {"value": "matrix-owner-a-denial"}
     authenticated = {"value": True}
 
     def resolver(request):
@@ -354,13 +378,20 @@ def test_full_route_role_tenant_denial_matrix():
     app.state.principal_resolver = resolver
     try:
         with TestClient(app, raise_server_exceptions=False) as client:
+            # DATABASE_URL is set only AFTER entry: startup runs the
+            # app's production handlers, and a sqlite DATABASE_URL
+            # would fail their PostgreSQL-only check. (The workflow
+            # steps read DATABASE_URL from the live env. With an env
+            # database the URL already points at it — leave it alone.)
+            if not use_env_db:
+                os.environ["DATABASE_URL"] = f"sqlite:///{db_path}"
 
             def as_user(value: str) -> None:
                 subject["value"] = value
                 authenticated["value"] = True
 
             # --- Seed business A (owner-a) with real records -------------------
-            as_user("matrix-owner-a")
+            as_user("matrix-owner-a-denial")
             business_a = client.post(
                 "/api/v1/businesses", json={"name": "Matrix A", "currency_code": "EGP"}
             )
@@ -529,7 +560,7 @@ def test_full_route_role_tenant_denial_matrix():
             with app.state.session_factory() as session:
                 wa_link = WhatsAppLink(
                     business_id=UUID(a_id),
-                    user_subject="matrix-owner-a",
+                    user_subject="matrix-owner-a-denial",
                     phone_e164="+201000000001",
                     wa_id="201000000001",
                     status="linked",
@@ -555,7 +586,7 @@ def test_full_route_role_tenant_denial_matrix():
             with app.state.session_factory() as session:
                 durable_run = DurableRun(
                     business_id=UUID(a_id), period="2026-01",
-                    requester_subject="matrix-owner-a", requester_role="owner",
+                    requester_subject="matrix-owner-a-denial", requester_role="owner",
                 )
                 session.add(durable_run)
                 session.commit()
@@ -821,15 +852,55 @@ def test_full_route_role_tenant_denial_matrix():
                         f"staff {method} {template}: expected success, "
                         f"got {response.status_code}: {response.text}"
                     )
+                    if (method, template) == (
+                        "POST", "/api/v1/businesses/{business_id}/durable-runs/month-end"
+                    ):
+                        # The run's steps keep writing after the 201; wait
+                        # for the park (collect + build done) before the
+                        # next row's snapshots, or its writes straddle
+                        # them on a shared database (CI) and look like a
+                        # leak. Staff may read a run (GET row is "allow").
+                        deadline = time.time() + 30
+                        while time.time() < deadline:
+                            parked = client.get(
+                                f"/api/v1/businesses/{a_id}/durable-runs/{response.json()['id']}"
+                            )
+                            assert parked.status_code == 200, parked.text
+                            body = parked.json()
+                            assert body["status"] not in ("failed", "cancelled")
+                            if (
+                                body["status"] == "waiting_for_approval"
+                                and body["steps_completed"] == 2
+                            ):
+                                break
+                            time.sleep(0.2)
+                        else:
+                            raise AssertionError(
+                                "durable run did not reach the approval park "
+                                f"in 30s: {body!r}"
+                            )
     finally:
+        # Shutdown (close_runtime) already deletes the session factory
+        # when a database engine exists (CI) — a bare `del` here would
+        # raise KeyError on the second delete. Guard both deletes.
         if previous_factory is None:
-            del app.state.session_factory
+            if hasattr(app.state, "session_factory"):
+                del app.state.session_factory
         else:
             app.state.session_factory = previous_factory
         if previous_resolver is None:
-            del app.state.principal_resolver
+            if hasattr(app.state, "principal_resolver"):
+                del app.state.principal_resolver
         else:
             app.state.principal_resolver = previous_resolver
+        if previous_database_url is None:
+            os.environ.pop("DATABASE_URL", None)
+        else:
+            os.environ["DATABASE_URL"] = previous_database_url
+        if previous_workflow_data_dir is None:
+            os.environ.pop("WORKFLOW_LOCAL_DATA_DIR", None)
+        else:
+            os.environ["WORKFLOW_LOCAL_DATA_DIR"] = previous_workflow_data_dir
 
 
 def test_owner_positive_matrix():
@@ -1459,12 +1530,17 @@ def test_owner_positive_matrix():
             for method, template in platform_rows:
                 assert_positive("platform-super-admin", method, template)
     finally:
+        # Shutdown (close_runtime) already deletes the session factory
+        # when a database engine exists (CI) — a bare `del` here would
+        # raise KeyError on the second delete. Guard both deletes.
         if previous_factory is None:
-            del app.state.session_factory
+            if hasattr(app.state, "session_factory"):
+                del app.state.session_factory
         else:
             app.state.session_factory = previous_factory
         if previous_resolver is None:
-            del app.state.principal_resolver
+            if hasattr(app.state, "principal_resolver"):
+                del app.state.principal_resolver
         else:
             app.state.principal_resolver = previous_resolver
         if previous_database_url is None:

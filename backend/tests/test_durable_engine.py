@@ -300,12 +300,17 @@ def env():
         os.environ.pop("DATABASE_URL", None)
     else:
         os.environ["DATABASE_URL"] = previous_database_url
+    # Shutdown (close_runtime) already deletes the session factory when
+    # a database engine exists (CI) — a bare `del` here would raise
+    # KeyError on the second delete. Guard both deletes.
     if previous_factory is None:
-        del app.state.session_factory
+        if hasattr(app.state, "session_factory"):
+            del app.state.session_factory
     else:
         app.state.session_factory = previous_factory
     if previous_resolver is None:
-        del app.state.principal_resolver
+        if hasattr(app.state, "principal_resolver"):
+            del app.state.principal_resolver
     else:
         app.state.principal_resolver = previous_resolver
 
