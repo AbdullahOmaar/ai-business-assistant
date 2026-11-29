@@ -18,6 +18,11 @@ from app.domain_rules import (
     money,
     validate_payment_allocation,
 )
+from app.ledger_hooks import (
+    post_invoice_issued,
+    post_invoice_voided,
+    post_receipt_recorded,
+)
 from app.models import (
     AuditEvent,
     BusinessMembership,
@@ -641,6 +646,7 @@ def void_invoice(
                     reference_id=invoice.id,
                     created_by_subject=principal.subject,
                 ))
+    was_issued = invoice.status == "issued"
     invoice.status = "void"
     # 3A-920 step 4: voiding cancels a still-proposed entitlement. A
     # confirmed one already became a payroll record, which stands on
@@ -651,6 +657,11 @@ def void_invoice(
     _audit(session, business_id=business_id, principal=principal,
            action="invoice.voided", target_type="invoice", target_id=invoice.id,
            summary=(reason.strip()[:500] if reason and reason.strip() else None))
+    # C1 phase 3 (3A-964): ledger event hook — voiding an ISSUED
+    # invoice reverses its posted entry; voiding a draft never had
+    # one. No-op unless the business enabled the ledger.
+    if was_issued:
+        post_invoice_voided(session, invoice=invoice, actor_subject=principal.subject)
     return invoice
 
 
@@ -760,6 +771,11 @@ def issue_invoice(
     session.flush()
     _audit(session, business_id=business_id, principal=principal,
            action="invoice.issued", target_type="invoice", target_id=invoice.id)
+    # C1 phase 3 (3A-964): ledger event hook — a no-op unless the
+    # business enabled the ledger; shares this transaction, so a
+    # posting failure rolls the issue back rather than losing the
+    # event silently.
+    post_invoice_issued(session, invoice=invoice, actor_subject=principal.subject)
     return invoice
 
 
@@ -898,15 +914,27 @@ def record_payment(
             reference=reference,
             requested_map=requested_map,
         )
+    created_allocations = []
     for invoice_id, allocation_amount in validated_allocations:
-        session.add(PaymentAllocation(
+        allocation = PaymentAllocation(
             business_id=business_id, payment_id=payment.id,
             invoice_id=invoice_id, amount=allocation_amount,
-        ))
+        )
+        session.add(allocation)
+        created_allocations.append(allocation)
     session.flush()
     _audit(session, business_id=business_id, principal=principal,
            action="payment.recorded", target_type="payment", target_id=payment.id,
            summary=f"{currency} {amount}")
+    # C1 phase 3 (3A-964): ledger event hook — the full receipt
+    # posts once, here at record time (the idempotent-replay path
+    # above returns earlier and never re-fires it; the posting
+    # service's source-event idempotency is the backstop). No-op
+    # unless the business enabled the ledger.
+    post_receipt_recorded(
+        session, payment=payment, allocations=created_allocations,
+        actor_subject=principal.subject,
+    )
     return payment
 
 
