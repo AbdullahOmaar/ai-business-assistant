@@ -1,14 +1,17 @@
 """D2 (3A-960): durable engine integration tests.
 
-Real SDK runs against the local world + a FILE sqlite DB. The steps
-open their own session from ``DATABASE_URL`` (on Vercel they may run
-in a different process from the API), so the fixture uses a file DB
-shared by the app session factory and the steps — an in-memory DB
-would be invisible to the steps. The client is entered as a context
-manager on purpose: only then do the app startup handlers run,
-and startup is what holds the local queue consumer open — without it
-the run's first step executes during the start request and the body
-never continues (proven 2026-11-29; see ``serve_local_queue_forever``).
+Real SDK runs against the local world + one shared database: a FILE
+sqlite DB locally, or the DATABASE_URL already in the environment
+(CI's disposable PostgreSQL — startup wires the app to it, so the
+fixture must use that same database). The steps open their own
+session from ``DATABASE_URL`` (on Vercel they may run in a different
+process from the API), so the fixture's database is shared by the app
+session factory and the steps — an in-memory DB would be invisible to
+the steps. The client is entered as a context manager on purpose:
+only then do the app startup handlers run, and startup is what holds
+the local queue consumer open — without it the run's first step
+executes during the start request and the body never continues
+(proven 2026-11-29; see ``serve_local_queue_forever``).
 
 Covered: master switch OFF -> 409, the full month-end journey
 (start -> park at the hook -> approve -> publish) with the exact
@@ -95,40 +98,61 @@ def _audit_actions(client, business_id, run_id):
 
 @pytest.fixture(scope="module")
 def env():
-    engine = create_engine(
-        f"sqlite+pysqlite:///{_DB_PATH}",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
+    # CI sets DATABASE_URL to the disposable PostgreSQL, and startup
+    # wires the app's session factory to it — so the fixture must use
+    # THAT database. A sqlite file here would split the world: API
+    # writes land in PostgreSQL while the fixture's direct reads find
+    # nothing (CI 2026-11-29: all 8 tests errored at setup on a None
+    # invoice), and the sqlite URL would then leak into the process
+    # env and break every later test's startup (the matrix pair
+    # failed the same way). Locally DATABASE_URL is unset, so the
+    # fixture keeps its file sqlite DB — the steps open their own
+    # session from DATABASE_URL, so it must be a file the steps can
+    # see; an in-memory DB would be invisible to them.
+    existing_url = os.environ.get("DATABASE_URL", "").strip()
+    use_env_db = bool(existing_url)
+    if use_env_db:
+        engine = create_engine(existing_url)
+    else:
+        engine = create_engine(
+            f"sqlite+pysqlite:///{_DB_PATH}",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     # create_all does not run migrations, so seed the v1 lifecycle
     # policy here — mirroring migration 0026 (production seeds it).
+    # Insert only when the table is empty: the version column is
+    # unique and the suite shares one database per process.
     with factory() as session:
-        session.add(ModelLifecyclePolicy(
-            version=1, allowed_tiers=["standard", "premium"],
-            deprecated_tiers=[],
-            notes="Initial policy (D2, 3A-960): tiers only; the tier ->"
-            " provider-model mapping arrives with D5 (BYOK).",
-            created_by_subject="system:d2-seed",
-        ))
-        session.commit()
+        if session.scalar(select(ModelLifecyclePolicy)) is None:
+            session.add(ModelLifecyclePolicy(
+                version=1, allowed_tiers=["standard", "premium"],
+                deprecated_tiers=[],
+                notes="Initial policy (D2, 3A-960): tiers only; the tier ->"
+                " provider-model mapping arrives with D5 (BYOK).",
+                created_by_subject="system:d2-seed",
+            ))
+            session.commit()
     previous_factory = getattr(app.state, "session_factory", None)
     previous_resolver = getattr(app.state, "principal_resolver", None)
+    previous_database_url = os.environ.get("DATABASE_URL")
     app.state.session_factory = factory
     subject = {"value": OWNER_A}
     app.state.principal_resolver = lambda request: AuthenticatedPrincipal(
         subject["value"]
     )
     with TestClient(app, raise_server_exceptions=False) as client:
-        # The steps read DATABASE_URL from the live process env, so it
-        # must point at this fixture's file db — but only AFTER the
-        # client is entered: startup runs the app's production
-        # handlers, and a sqlite URL would fail their PostgreSQL-only
-        # check. Saved + restored so the process env stays clean for
-        # the rest of the suite.
-        previous_database_url = os.environ.get("DATABASE_URL")
-        os.environ["DATABASE_URL"] = f"sqlite:///{_DB_PATH}"
+        # The steps read DATABASE_URL from the live process env. With
+        # a file db it must point at this fixture's file — but only
+        # AFTER the client is entered (startup runs the app's
+        # production handlers, and a sqlite URL would fail their
+        # PostgreSQL-only check), and only AFTER the seeding below
+        # succeeds, so a failed fixture can never leak a sqlite URL
+        # into the rest of the suite. With an env database the URL
+        # already points at it, so it is left alone. Saved + restored
+        # so the process env stays clean for the rest of the suite.
 
         def as_user(value: str) -> None:
             subject["value"] = value
@@ -262,6 +286,11 @@ def env():
             json={"setting_value": "true"},
         )
         assert switch_b.status_code == 200, switch_b.text
+
+        # Seeding done — only now point the steps at the file db (see
+        # the note at the client entry above).
+        if not use_env_db:
+            os.environ["DATABASE_URL"] = f"sqlite:///{_DB_PATH}"
 
         yield {
             "client": client, "factory": factory, "subject": subject,

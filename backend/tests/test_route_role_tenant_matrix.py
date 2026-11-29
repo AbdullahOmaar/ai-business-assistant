@@ -861,16 +861,27 @@ def test_owner_positive_matrix():
     # saved + restored: other tests rely on DATABASE_URL being
     # unset, and the workflow world is process-global (its data dir
     # is fixed at first creation).
+    # CI exception (2026-11-29): when DATABASE_URL is already set
+    # (the disposable PostgreSQL), startup wires the app to it — so
+    # this pass uses that database instead of a sqlite file, or the
+    # API writes and the steps' reads split across two databases
+    # (the D2 fixture failed exactly that way on 160bc13). Locally
+    # DATABASE_URL is unset and the file db stands.
     tmp = tempfile.mkdtemp(prefix="aiba-matrix-test-")
     db_path = os.path.join(tmp, "matrix.db")
     previous_database_url = os.environ.get("DATABASE_URL")
     previous_workflow_data_dir = os.environ.get("WORKFLOW_LOCAL_DATA_DIR")
     os.environ["WORKFLOW_LOCAL_DATA_DIR"] = os.path.join(tmp, "workflow-data")
-    engine = create_engine(
-        f"sqlite+pysqlite:///{db_path}",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
+    existing_url = (previous_database_url or "").strip()
+    use_env_db = bool(existing_url)
+    if use_env_db:
+        engine = create_engine(existing_url)
+    else:
+        engine = create_engine(
+            f"sqlite+pysqlite:///{db_path}",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
     Base.metadata.create_all(engine)
     previous_factory = getattr(app.state, "session_factory", None)
     previous_resolver = getattr(app.state, "principal_resolver", None)
@@ -898,8 +909,10 @@ def test_owner_positive_matrix():
             # FIREBASE_PROJECT_ID would let startup overwrite the
             # fixture's principal resolver. (The workflow steps read
             # DATABASE_URL from the live env; the platform rows read
-            # the project id at request time.)
-            os.environ["DATABASE_URL"] = f"sqlite:///{db_path}"
+            # the project id at request time. With an env database
+            # the URL already points at it — leave it alone.)
+            if not use_env_db:
+                os.environ["DATABASE_URL"] = f"sqlite:///{db_path}"
             os.environ["FIREBASE_PROJECT_ID"] = "test-project"
 
             def as_user(value: str) -> None:
