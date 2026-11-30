@@ -16,13 +16,21 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.byok_settings import byok_enabled
+from app.durable_settings import durable_engine_enabled
 from app.feature_switches import (
     FEATURE_DEFAULTS,
     company_size_tier,
+    feature_disabled_detail,
     feature_override_key,
+    feature_states,
     is_feature_enabled,
+    is_feature_killed,
+    require_feature,
 )
+from app.ledger_settings import ledger_enabled
 from app.models import Base, Business, BusinessSetting
+from app.transport_settings import transport_enabled
 
 
 @pytest.fixture()
@@ -80,11 +88,12 @@ def test_registered_existing_features_keep_their_current_defaults(session):
     # Documentation-completeness registration only (D7 continues
     # here): ledger / byok / durable_engine stay OFF at every tier,
     # exactly as their own settings modules resolve today. D4 added
-    # "mcp" (OFF at every tier, gated through the resolver).
+    # "mcp" (OFF at every tier, gated through the resolver). D7
+    # registers "transport" the same way (OFF at every tier, 3A-920).
     assert set(FEATURE_DEFAULTS) == {
-        "hr", "ledger", "byok", "durable_engine", "mcp",
+        "hr", "ledger", "byok", "durable_engine", "mcp", "transport",
     }
-    for feature_key in ("ledger", "byok", "durable_engine", "mcp"):
+    for feature_key in ("ledger", "byok", "durable_engine", "mcp", "transport"):
         business_id = _business(session)
         _set(session, business_id, "company.size_tier", "large")
         assert is_feature_enabled(
@@ -125,3 +134,104 @@ def test_unregistered_feature_key_raises(session):
         is_feature_enabled(
             session, business_id=business_id, feature_key="teleportation"
         )
+
+
+# --- D7: kill switch, feature states, the shared gate, convergence ---
+
+def test_kill_switch_beats_the_per_business_override(session, monkeypatch):
+    # D7: the operator brake — FEATURE_<KEY>_KILL forces a feature
+    # OFF even with an explicit per-business "true".
+    business_id = _business(session)
+    _set(session, business_id, "hr.enabled", "true")
+    assert is_feature_enabled(
+        session, business_id=business_id, feature_key="hr"
+    ) is True
+    monkeypatch.setenv("FEATURE_HR_KILL", "1")
+    assert is_feature_killed("hr") is True
+    assert is_feature_enabled(
+        session, business_id=business_id, feature_key="hr"
+    ) is False
+    # Clearing it restores the override on the next call (read at
+    # call time, no caching).
+    monkeypatch.delenv("FEATURE_HR_KILL")
+    assert is_feature_enabled(
+        session, business_id=business_id, feature_key="hr"
+    ) is True
+
+
+def test_kill_switch_ignores_garbage_and_unknown_keys_raise(session, monkeypatch):
+    business_id = _business(session)
+    monkeypatch.setenv("FEATURE_HR_KILL", "maybe")
+    assert is_feature_killed("hr") is False
+    assert is_feature_enabled(
+        session, business_id=business_id, feature_key="hr"
+    ) is False
+    with pytest.raises(ValueError, match="Unregistered feature key"):
+        is_feature_killed("teleportation")
+
+
+def test_feature_states_reports_every_registered_feature(session, monkeypatch):
+    business_id = _business(session)
+    _set(session, business_id, "hr.enabled", "true")
+    monkeypatch.setenv("FEATURE_MCP_KILL", "1")
+    states = feature_states(session, business_id=business_id)
+    assert set(states) == set(FEATURE_DEFAULTS)
+    for state in states.values():
+        assert set(state) == {"enabled", "killed"}
+        assert isinstance(state["enabled"], bool)
+        assert isinstance(state["killed"], bool)
+    assert states["hr"] == {"enabled": True, "killed": False}
+    assert states["mcp"] == {"enabled": False, "killed": True}
+    assert states["ledger"] == {"enabled": False, "killed": False}
+
+
+def test_require_feature_refuses_with_the_canonical_detail(session):
+    from fastapi import HTTPException
+
+    business_id = _business(session)
+    # HR's wording is pinned: the shared gate must answer exactly
+    # what _require_hr answered before D7 (no behaviour change).
+    assert feature_disabled_detail("hr") == "HR is disabled for this business."
+    with pytest.raises(HTTPException) as excinfo:
+        require_feature(session, business_id=business_id, feature_key="hr")
+    assert excinfo.value.status_code == 422
+    assert excinfo.value.detail == "HR is disabled for this business."
+    _set(session, business_id, "hr.enabled", "true")
+    require_feature(session, business_id=business_id, feature_key="hr")
+    with pytest.raises(ValueError, match="Unregistered feature key"):
+        feature_disabled_detail("teleportation")
+
+
+@pytest.mark.parametrize(
+    "wrapper,feature_key",
+    [
+        (ledger_enabled, "ledger"),
+        (byok_enabled, "byok"),
+        (durable_engine_enabled, "durable_engine"),
+        (transport_enabled, "transport"),
+    ],
+)
+def test_legacy_switches_converge_onto_the_registry(session, wrapper, feature_key):
+    # D7 convergence: the four legacy resolvers delegate to the
+    # registry. Every tier default is OFF, so the old "explicit
+    # true only" rule and the registry rule agree on every input —
+    # override true / false / garbage / absent, at every tier.
+    for tier in ("small", "medium", "large"):
+        business_id = _business(session)
+        if tier != "small":
+            _set(session, business_id, "company.size_tier", tier)
+        assert wrapper(session, business_id=business_id) is False
+        assert wrapper(session, business_id=business_id) is is_feature_enabled(
+            session, business_id=business_id, feature_key=feature_key
+        )
+        _set(session, business_id, f"{feature_key}.enabled", "true")
+        assert wrapper(session, business_id=business_id) is True
+        row = session.query(BusinessSetting).filter_by(
+            business_id=business_id, setting_key=f"{feature_key}.enabled"
+        ).one()
+        row.setting_value = "maybe"
+        session.commit()
+        assert wrapper(session, business_id=business_id) is False
+        row.setting_value = "false"
+        session.commit()
+        assert wrapper(session, business_id=business_id) is False

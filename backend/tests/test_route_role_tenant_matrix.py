@@ -30,6 +30,7 @@ from sqlalchemy.pool import StaticPool
 
 from app import (
     api,
+    api_versions,
     assistant_api,
     bulk_api,
     byok_keys,
@@ -72,6 +73,9 @@ MATRIX = [
     # activate a business they belong to); the switch itself is
     # audited, so the allow rows assert 2xx only, not no-side-effects.
     ("POST", "/api/v1/businesses/{business_id}/session/active", "allow"),
+    # D7: the resolved feature states are a membership-level read —
+    # the UI reads them instead of re-implementing the resolver.
+    ("GET", "/api/v1/businesses/{business_id}/features", "allow"),
     ("PATCH", "/api/v1/businesses/{business_id}", "deny"),
     ("GET", "/api/v1/businesses/{business_id}/memberships", "deny"),
     ("PATCH", "/api/v1/businesses/{business_id}/memberships/{membership_id}", "deny"),
@@ -355,6 +359,9 @@ EXCLUDED_FROM_MATRIX = {
     ("GET", "/api/v1/attendance/{token}"),
     ("POST", "/api/v1/attendance/{token}/check-in"),
     ("POST", "/api/v1/attendance/{token}/leave-requests"),
+    # D7: API version discovery — public, like the root /version
+    # endpoint; covered by test_api_contracts.py.
+    ("GET", "/api/v2/version"),
 }
 
 
@@ -362,6 +369,7 @@ def _live_route_table() -> set[tuple[str, str]]:
     table: set[tuple[str, str]] = set()
     for router in (
         app.router,
+        api_versions.router,
         core_features_api.router,
         api.router,
         extended_api.router,

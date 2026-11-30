@@ -336,6 +336,25 @@ export interface ChatReply { answer: string; sources: Array<{ type: string; id: 
 // Slice 4 — assistant persistence, morning brief and conversation settings.
 // deleteSetting and the opt-out/proposal client methods to this file on its
 export interface BusinessSettingItem { id: string; setting_key: string; setting_value: string; updated_at: string | null; }
+// D7 — one resolved feature state per registered flag, from
+// GET /api/v1/businesses/{business_id}/features (tier default +
+// per-business override + per-flag kill switch, resolved server-side).
+// The six flags are named explicitly: the contract tests pin exactly
+// this set, and a new flag must add its key here (and in the
+// contract tests) rather than slipping through an index signature.
+export interface BusinessFeatureState { enabled: boolean; killed: boolean; }
+export interface BusinessFeatures {
+  business_id: string;
+  size_tier: string;
+  features: {
+    hr: BusinessFeatureState;
+    ledger: BusinessFeatureState;
+    byok: BusinessFeatureState;
+    durable_engine: BusinessFeatureState;
+    transport: BusinessFeatureState;
+    mcp: BusinessFeatureState;
+  };
+}
 // The resumed-card state chip needs only the proposal's identity, action
 // and CURRENT status — the full proposal card is Slice 2's UI.
 export interface AssistantProposalSummary { id: string; action: string; effective_action: string; status: string; expires_at: string | null; }
@@ -1430,6 +1449,14 @@ export class ApiService {
   listSettings(businessId: string): Promise<BusinessSettingItem[]> {
     return this.request<BusinessSettingItem[]>(
       `/api/v1/businesses/${encodeURIComponent(businessId)}/settings`
+    );
+  }
+  // D7: the resolved feature states for this business — the single
+  // source of truth for what the UI renders (tier defaults +
+  // per-business overrides + the per-flag kill switch).
+  features(businessId: string): Promise<BusinessFeatures> {
+    return this.request<BusinessFeatures>(
+      `/api/v1/businesses/${encodeURIComponent(businessId)}/features`
     );
   }
   // Assistant execution (Slice 2): proposals, approvals, opt-outs.

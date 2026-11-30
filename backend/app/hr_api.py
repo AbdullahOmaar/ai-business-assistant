@@ -37,7 +37,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.dependencies import get_principal, get_session
-from app.feature_switches import is_feature_enabled
+from app.feature_switches import is_feature_enabled, require_feature
 from app.hr_settings import (
     attendance_token,
     business_id_for_attendance_token,
@@ -124,12 +124,9 @@ def _audit(session: Session, business_id: UUID, actor: str, action: str,
 def _require_hr(session: Session, business_id: UUID) -> None:
     """The C7 activation gate (decision 7): every HR surface —
     reads and writes — answers the designed refusal while the
-    feature is off for the business. Runs after authorization."""
-    if not is_feature_enabled(session, business_id=business_id, feature_key=HR_FEATURE_KEY):
-        raise HTTPException(
-            status_code=422,
-            detail="HR is disabled for this business.",
-        )
+    feature is off for the business. Runs after authorization.
+    Uses the shared gate (D7): same 422, same detail as before."""
+    require_feature(session, business_id=business_id, feature_key=HR_FEATURE_KEY)
 
 
 def _business_timezone(session: Session, business_id: UUID) -> ZoneInfo:

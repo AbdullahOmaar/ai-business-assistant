@@ -18,6 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.dependencies import get_principal, get_session
+from app.feature_switches import company_size_tier, feature_states
 from app.models import (
     AuditEvent,
     Business,
@@ -695,9 +696,11 @@ def activate_business_session(business_id: UUID, session: Session = Depends(get_
     exactly one audit row (``business.switched``). Membership is
     the only gate — any member may activate a business they belong
     to. The call writes nothing else and changes no membership: a
-    non-member gets 403 with no side effects, and an inactive or
-    missing business is 404 after the membership check (so the
-    endpoint never leaks whether an unknown id exists).
+    non-member gets 403 with no side effects, and an unknown id is
+    403, never 404 — the membership check runs first and a missing
+    business has no membership row, so the 404 branch below is
+    unreachable by construction (D7 docstring correction of the D6
+    QA note; the behaviour is unchanged).
     """
     try:
         membership = _authorize(session, principal, business_id)
@@ -720,6 +723,34 @@ def activate_business_session(business_id: UUID, session: Session = Depends(get_
         session.rollback()
         raise
     return {**_serialize_business(item), "role": membership.role.value}
+
+
+@router.get("/businesses/{business_id}/features")
+def get_business_features(business_id: UUID, session: Session = Depends(get_session),
+                          principal: AuthenticatedPrincipal = Depends(get_principal)):
+    """Resolved feature states for one business (D7).
+
+    The single answer the UI reads instead of re-implementing the
+    resolver from raw setting rows: every registered feature with
+    its resolved ``enabled`` bit and its operator ``killed`` bit,
+    plus the business's size tier (the tier the defaults came
+    from). Membership-level read, like the business itself — any
+    member may read it; a non-member gets 403 with no side effects.
+    """
+    try:
+        _authorize(session, principal, business_id)
+    except AuthorizationError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    item = session.scalars(select(Business).where(
+        Business.id == business_id, Business.is_active.is_(True),
+    )).one_or_none()
+    if item is None:
+        raise HTTPException(status_code=404, detail="Business not found")
+    return {
+        "business_id": str(business_id),
+        "size_tier": company_size_tier(session, business_id=business_id),
+        "features": feature_states(session, business_id=business_id),
+    }
 
 
 @router.patch("/businesses/{business_id}")

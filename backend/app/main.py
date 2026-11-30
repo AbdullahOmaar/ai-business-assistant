@@ -9,6 +9,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import sessionmaker
 
 from app.api import router as business_router
+from app.api_versions import router as api_versions_router
 from app.assistant_api import router as assistant_router
 from app.bulk_api import router as bulk_router
 from app.byok_keys_api import router as byok_keys_router
@@ -90,6 +91,7 @@ if allowed_origins:
     )
 
 app.include_router(business_router)
+app.include_router(api_versions_router)
 app.include_router(core_features_router)
 app.include_router(extended_business_router)
 app.include_router(purchasing_router)

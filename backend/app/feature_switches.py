@@ -1,4 +1,4 @@
-"""General per-feature activation switches (C7, 3A-257).
+"""General per-feature activation switches (C7, 3A-257; generalized in D7).
 
 Owner decision 2026-11-30 ~02:36 EET (mid-C7-build, binding): the
 whole product is tiered by company size — a small company sees the
@@ -21,21 +21,54 @@ The mechanism:
   existing generic owner-only PUT /settings/{key} endpoint, exactly
   like the older switches — WINS when present; otherwise the
   registry default for the business's size tier applies.
+- Kill switch (D7): the operator env var ``FEATURE_<KEY>_KILL``
+  (e.g. ``FEATURE_HR_KILL=1``) forces a feature OFF for EVERY
+  business, beating the tier default AND the per-business override.
+  It is the emergency brake — a broken feature stops in a minute
+  with no deploy and no row edits — and it is read at call time, so
+  setting or clearing it takes effect on the next request. The
+  ``killed`` bit is reported by ``feature_states`` so the UI can say
+  so instead of silently showing a dead switch.
+
+D7 convergence (2026-11-30): the four legacy switches
+(``ledger`` / ``byok`` / ``durable_engine`` / ``transport``) now
+resolve THROUGH this registry — their settings modules
+(``ledger_settings``, ``byok_settings``, ``durable_settings``,
+``transport_settings``) are thin wrappers that keep their public
+function names, so no caller changes. The convergence is
+behavior-preserving on every input because every tier default for
+those four is OFF: the legacy "explicit true only" rule and the
+registry rule agree on override true / false / garbage / absent.
+The one deliberate difference is the kill switch, which now beats
+a per-business ``true`` for those four too — that is the point of
+a kill switch, and it is called out in the D7 PR body.
+
+Deliberately NOT in the registry:
+
+- ``odoo.link`` — the Odoo connector gate. It is a connection
+  credential gate keyed ``odoo.link`` (not ``<feature>.enabled``),
+  with its own per-capability write keys (``odoo.write.*``) as
+  separate gates; folding it into the flag registry would create
+  a second key for the same concept. It stays in ``odoo_settings``.
+- The WhatsApp channel switch — keyed ``whatsapp.channel_enabled``
+  and owned by the linking flow (``whatsapp_linking.py``); same
+  reason as ``odoo.link``.
 
 Registered features and their CURRENT defaults:
 
 - ``hr`` — the C7 employee lifecycle (attendance / leave / shifts).
   OFF at every tier (C7 decision 7: an additional feature, activated
-  per business). This is the registry's first consumer: all HR
-  gating goes through the resolver, and nothing outside this module
-  reads an ``hr.enabled`` row directly.
-- ``ledger`` / ``byok`` / ``durable_engine`` — registered with their
-  current defaults (OFF at every tier) for documentation
-  completeness ONLY. Their existing settings modules
-  (``ledger_settings``, ``byok_settings``, ``durable_settings``)
-  remain the live resolvers for those features and are deliberately
-  NOT refactored onto this module (zero regression risk); converging
-  them is the D7 continuation point.
+  per business). All HR gating goes through the resolver, and
+  nothing outside this module reads an ``hr.enabled`` row directly.
+- ``ledger`` — the C1 double-entry ledger. OFF at every tier (C1:
+  opt-in advanced feature). Resolves through the registry since D7.
+- ``byok`` — customer provider keys. OFF at every tier (D5:
+  activation owner-reserved). Resolves through the registry since D7.
+- ``durable_engine`` — the D2 durable assistant engine. OFF at
+  every tier (activation owner-reserved). Resolves through the
+  registry since D7.
+- ``transport`` — the Shouna transport/delivery capability. OFF at
+  every tier (3A-920: opt-in). Resolves through the registry since D7.
 - ``mcp`` — the D4 MCP server (read-only tools over the Odoo
   connector). OFF at every tier; all MCP gating goes through the
   resolver, like ``hr``.
@@ -44,6 +77,7 @@ This module only READS settings; it never writes them.
 """
 from __future__ import annotations
 
+import os
 from uuid import UUID
 
 from sqlalchemy import select
@@ -63,13 +97,27 @@ DEFAULT_SIZE_TIER = "small"
 # - ledger: C1 (2026-11-29) — opt-in advanced feature, OFF.
 # - byok: D5 (2026-11-29) — activation owner-reserved, OFF.
 # - durable_engine: D2 (2026-11-29) — activation owner-reserved, OFF.
+# - transport: 3A-920 (2026-11-27) — opt-in capability, OFF.
 # - mcp: D4 (2026-11-30) — additional feature, OFF.
 FEATURE_DEFAULTS: dict[str, dict[str, bool]] = {
     "hr": {"small": False, "medium": False, "large": False},
     "ledger": {"small": False, "medium": False, "large": False},
     "byok": {"small": False, "medium": False, "large": False},
     "durable_engine": {"small": False, "medium": False, "large": False},
+    "transport": {"small": False, "medium": False, "large": False},
     "mcp": {"small": False, "medium": False, "large": False},
+}
+
+# Display labels for the designed refusal (``require_feature``): the
+# exact wording each surface already used stays pinned — HR's
+# "HR is disabled for this business." is the template's first case.
+FEATURE_LABELS: dict[str, str] = {
+    "hr": "HR",
+    "ledger": "Ledger",
+    "byok": "BYOK",
+    "durable_engine": "Durable engine",
+    "transport": "Transport",
+    "mcp": "MCP",
 }
 
 _TRUE_VALUES = ("true", "1", "yes", "on")
@@ -92,6 +140,26 @@ def feature_override_key(feature_key: str) -> str:
     return f"{feature_key}.enabled"
 
 
+def _kill_env_name(feature_key: str) -> str:
+    """The operator kill-switch env var for one feature, e.g.
+    ``FEATURE_HR_KILL`` — the same env-override convention as the
+    rate-limit brakes (``RATE_LIMIT_<scope>_PER_MINUTE``)."""
+    return f"FEATURE_{feature_key.upper()}_KILL"
+
+
+def is_feature_killed(feature_key: str) -> bool:
+    """Whether the operator kill switch is set for one feature.
+
+    Read at call time (no caching), so setting or clearing the env
+    var takes effect on the next request. An unregistered feature
+    key is a programming error and raises — same as the resolver.
+    """
+    if feature_key not in FEATURE_DEFAULTS:
+        raise ValueError(f"Unregistered feature key: {feature_key!r}")
+    raw = os.getenv(_kill_env_name(feature_key), "")
+    return raw.strip().lower() in _TRUE_VALUES
+
+
 def company_size_tier(session: Session, *, business_id: UUID) -> str:
     """The business's company-size tier. DEFAULT ``small``: an unset
     or unparsable stored value falls back to ``small`` (basics only),
@@ -104,7 +172,9 @@ def company_size_tier(session: Session, *, business_id: UUID) -> str:
 def is_feature_enabled(session: Session, *, business_id: UUID, feature_key: str) -> bool:
     """Resolve one feature for one business.
 
-    The per-business override (``<feature>.enabled``) wins when it
+    Order: the operator kill switch wins over everything (a killed
+    feature is OFF even with a per-business ``true``); then the
+    per-business override (``<feature>.enabled``) wins when it
     holds a parseable boolean; otherwise the registry default for
     the business's size tier applies. An unregistered feature key is
     a programming error and raises — a silent default here could
@@ -112,6 +182,8 @@ def is_feature_enabled(session: Session, *, business_id: UUID, feature_key: str)
     """
     if feature_key not in FEATURE_DEFAULTS:
         raise ValueError(f"Unregistered feature key: {feature_key!r}")
+    if is_feature_killed(feature_key):
+        return False
     raw = _setting(session, business_id=business_id, key=feature_override_key(feature_key))
     if raw is not None:
         value = raw.strip().lower()
@@ -121,3 +193,49 @@ def is_feature_enabled(session: Session, *, business_id: UUID, feature_key: str)
             return False
     tier = company_size_tier(session, business_id=business_id)
     return FEATURE_DEFAULTS[feature_key][tier]
+
+
+def feature_states(session: Session, *, business_id: UUID) -> dict[str, dict[str, bool]]:
+    """The resolved state of every registered feature for one
+    business — the single answer the UI reads (``GET .../features``)
+    instead of re-implementing the resolver from raw setting rows.
+    ``killed`` is reported alongside ``enabled`` so a dead switch
+    can be explained, not silently shown as off."""
+    return {
+        key: {
+            "enabled": is_feature_enabled(session, business_id=business_id, feature_key=key),
+            "killed": is_feature_killed(key),
+        }
+        for key in FEATURE_DEFAULTS
+    }
+
+
+def feature_disabled_detail(feature_key: str) -> str:
+    """The canonical designed-refusal detail for a disabled feature
+    — one wording per feature, shared by every surface that refuses
+    it, so the UI can render the «coming soon» state from the
+    message instead of matching substrings."""
+    if feature_key not in FEATURE_DEFAULTS:
+        raise ValueError(f"Unregistered feature key: {feature_key!r}")
+    return f"{FEATURE_LABELS[feature_key]} is disabled for this business."
+
+
+def require_feature(session: Session, *, business_id: UUID, feature_key: str) -> None:
+    """The shared activation gate for HTTP surfaces: refuse with the
+    designed 422 while the feature is off for the business. Runs
+    AFTER authorization — a non-member still gets the plain 403
+    first, exactly like the C7 HR gate this generalizes.
+
+    FastAPI is imported LAZILY here, never at module level: this
+    module is imported inside the deterministic workflow sandbox
+    (``durable_engine`` → ``services`` → ``ledger_posting`` →
+    ``ledger_settings`` → here), and importing FastAPI there pulls in
+    ``random.SystemRandom()`` at import time, which the sandbox
+    forbids — a module-level import fails every durable run. The
+    gate itself only ever runs on HTTP surfaces, never inside a
+    workflow, so the lazy import is never executed in the sandbox.
+    """
+    if not is_feature_enabled(session, business_id=business_id, feature_key=feature_key):
+        from fastapi import HTTPException
+
+        raise HTTPException(status_code=422, detail=feature_disabled_detail(feature_key))

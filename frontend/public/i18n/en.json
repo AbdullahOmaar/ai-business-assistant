@@ -2804,6 +2804,7 @@
       "carryoverDays": "Leave carryover cap (days)",
       "enable": "Enable attendance & leave",
       "enableHint": "Off by default. When enabled, the attendance & leave tab appears in the employees & payroll workspace and the QR attendance page works.",
+      "killedHint": "Paused for now — turning it on here won't start it until it returns.",
       "leaveDaysHint": "Defaults: 21 annual days and carryover up to 7 days. Leave a field blank to use the default; sick leave has no numeric cap until you set one here.",
       "sickDays": "Sick leave cap (days)",
       "sizeTier": "Company size tier",

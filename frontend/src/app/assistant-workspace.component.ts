@@ -31,7 +31,7 @@ import {
   COMPANY_SIZE_TIER_SETTING_KEY, HR_ENABLED_SETTING_KEY,
   LEAVE_ANNUAL_DAYS_SETTING_KEY, LEAVE_CARRYOVER_DAYS_SETTING_KEY,
   LEAVE_SICK_DAYS_SETTING_KEY, SIZE_TIERS,
-  hrEnabledFromSettings, leaveDaysFromSettings, sizeTierFromSettings,
+  leaveDaysFromSettings, sizeTierFromSettings,
 } from './hr-settings';
 import { LocalizationService } from './localization.service';
 import { WorkspaceLoadGuard, runTenantScopedRequest, type TenantRequestContext } from './workspace-load-guard';
@@ -243,6 +243,9 @@ interface SpeechRecognitionLike {
               <input type="checkbox" [checked]="hrEnabled" (change)="toggleHr($any($event.target).checked)" [disabled]="!isOwner" />
             </label>
             <small class="assistant-setting-hint">{{ t('hrCenter.settings.enableHint') }}</small>
+            @if (hrKilled) {
+              <small class="assistant-setting-hint">{{ t('hrCenter.settings.killedHint') }}</small>
+            }
             @if (hrEnabled) {
               <label class="assistant-setting-row">
                 <span>{{ t('hrCenter.settings.annualDays') }}</span>
@@ -661,6 +664,10 @@ export class AssistantWorkspaceComponent implements OnChanges, OnDestroy {
   // the backend resolver reads, plus the size tier itself and the
   // settings-driven leave numbers (decision 1: never hardcoded).
   hrEnabled = false;
+  // D7: the per-flag kill switch — while HR is killed, the toggle
+  // in this panel cannot turn it back on; the note under the toggle
+  // says so (designed state, never a raw error).
+  hrKilled = false;
   sizeTier = 'small';
   readonly sizeTiers = SIZE_TIERS;
   readonly leaveAnnualDaysKey = LEAVE_ANNUAL_DAYS_SETTING_KEY;
@@ -965,6 +972,10 @@ export class AssistantWorkspaceComponent implements OnChanges, OnDestroy {
       () => this.chatRequestContext(),
       async () => ({
         settings: await this.api.listSettings(requestContext.workspaceId),
+        // D7: the resolved feature states ride the same load — the
+        // HR display decision comes from the resolver, not the
+        // stored settings row (see hr-settings.ts).
+        features: await this.api.features(requestContext.workspaceId),
         optOuts: await this.api.listOptOuts(requestContext.workspaceId),
         whatsappLinks: await this.api.listWhatsappLinks(requestContext.workspaceId),
         whatsappStatus: await this.api.getWhatsappStatus(requestContext.workspaceId),
@@ -973,7 +984,7 @@ export class AssistantWorkspaceComponent implements OnChanges, OnDestroy {
         byokKeys: this.isOwner ? await this.api.listByokKeys(requestContext.workspaceId) : [],
       }),
       {
-        onSuccess: ({ settings, optOuts, whatsappLinks, whatsappStatus, byokKeys }) => {
+        onSuccess: ({ settings, features, optOuts, whatsappLinks, whatsappStatus, byokKeys }) => {
           const dialect = settingsValue(settings, DIALECT_SETTING_KEY, 'egyptian');
           this.dialect = isAssistantDialect(dialect) ? dialect : 'egyptian';
           this.briefEnabled = settingsValue(settings, MORNING_BRIEF_SETTING_KEY, 'true').trim().toLowerCase() !== 'false';
@@ -982,9 +993,13 @@ export class AssistantWorkspaceComponent implements OnChanges, OnDestroy {
           this.transportEnabled = transportEnabledFromSettings(settings);
           this.transportUnitName = transportUnitNameFromSettings(settings, this.t('ui.assistantSettings.transport.defaultUnitName'));
           this.dailyDivisor = dailyDivisorFromSettings(settings);
-          // C7: HR switch + size tier + leave numbers (blank = the
-          // backend's documented default applies).
-          this.hrEnabled = hrEnabledFromSettings(settings);
+          // C7 + D7: HR switch + size tier + leave numbers (blank =
+          // the backend's documented default applies). The switch
+          // itself is the RESOLVED state from GET .../features —
+          // tier default + override + kill switch — never the raw
+          // stored row.
+          this.hrEnabled = features.features.hr.enabled;
+          this.hrKilled = features.features.hr.killed;
           this.sizeTier = sizeTierFromSettings(settings);
           const annual = leaveDaysFromSettings(settings, LEAVE_ANNUAL_DAYS_SETTING_KEY);
           const carryover = leaveDaysFromSettings(settings, LEAVE_CARRYOVER_DAYS_SETTING_KEY);
@@ -1064,7 +1079,10 @@ export class AssistantWorkspaceComponent implements OnChanges, OnDestroy {
   // PUT /settings/{key} endpoint. The backend's general resolver
   // reads this `hr.enabled` override; while off, no HR surface
   // renders or answers anywhere (rows stay stored, nothing is
-  // deleted, re-enabling restores everything).
+  // deleted, re-enabling restores everything). D7: the panel does
+  // NOT trust the checkbox after the PUT — it re-reads the resolved
+  // states, so a killed flag shows off (and the killed note) even
+  // when the owner just flipped the switch on.
   async toggleHr(checked: boolean): Promise<void> {
     if (!this.isOwner) return;
     const requestContext = this.chatRequestContext();
@@ -1073,7 +1091,9 @@ export class AssistantWorkspaceComponent implements OnChanges, OnDestroy {
       await this.api.updateSetting(
         requestContext.workspaceId, HR_ENABLED_SETTING_KEY, checked ? 'true' : 'false',
       );
-      this.hrEnabled = checked;
+      const featureStates = await this.api.features(requestContext.workspaceId);
+      this.hrEnabled = featureStates.features.hr.enabled;
+      this.hrKilled = featureStates.features.hr.killed;
       this.settingsSaved = true;
       this.settingsError = '';
     } catch (error) {
