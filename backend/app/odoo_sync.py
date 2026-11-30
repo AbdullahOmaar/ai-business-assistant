@@ -140,8 +140,8 @@ Sync semantics (all documented decisions):
   / ``in_refund``) are COUNTED live and reported as seen, never
   imported — Hasso has no vendor-bill model and the
   customer-invoice stream must stay clean (the plan's
-  "structurally separate" point); the credit-note decision stays
-  owner-frozen.
+  "structurally separate" point); the credit-note decision is
+  alternative (ب) — read-only display.
 - Employees (3B-4, scan report ``3b4-hr-field-scan.md``): the same
   contract, one more entity. ``hr.employee`` rows become Hasso
   Employees (name / email / phone / department / job_title /
@@ -1758,7 +1758,7 @@ def _sync_invoices(
                 detail=(
                     f"{row.get('name')} ({row.get('move_type')}) seen, "
                     "NOT imported — the credit-note decision is "
-                    "owner-frozen; signed total "
+                    "alternative (ب), read-only display; signed total "
                     f"{row.get('amount_total_signed')}"
                 ),
             )
