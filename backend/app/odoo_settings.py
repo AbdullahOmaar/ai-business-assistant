@@ -39,12 +39,32 @@ from app.odoo_client import OdooConfig, ScanReport
 
 # Configuration keys (BusinessSetting rows, per business).
 ODOO_LINK_KEY = "odoo.link"
-ODOO_WRITE_KEY = "odoo.write"
 ODOO_URL_KEY = "odoo.url"
 ODOO_DATABASE_KEY = "odoo.database"
 ODOO_USERNAME_KEY = "odoo.username"
 ODOO_API_KEY_ENV_KEY = "odoo.api_key_env"
 ODOO_SCAN_REPORT_KEY = "odoo.scan_report"
+
+#: Write capabilities (3C-2): one per Odoo write operation, each
+#: with its own DEFAULT-OFF setting key. The single 3C-1 spike key
+#: ``odoo.write`` is retired — a business that only has it set
+#: enables NO write; each capability must be switched on by its
+#: own key, so no capability is ever enabled implicitly by another.
+CAPABILITY_PARTNER_CREATE = "odoo.partner.create"
+CAPABILITY_PARTNER_UPDATE = "odoo.partner.update"
+CAPABILITY_INVOICE_CREATE = "odoo.invoice.create_draft"
+WRITE_CAPABILITIES = frozenset(
+    {
+        CAPABILITY_PARTNER_CREATE,
+        CAPABILITY_PARTNER_UPDATE,
+        CAPABILITY_INVOICE_CREATE,
+    }
+)
+ODOO_WRITE_KEYS = {
+    CAPABILITY_PARTNER_CREATE: "odoo.write.partner.create",
+    CAPABILITY_PARTNER_UPDATE: "odoo.write.partner.update",
+    CAPABILITY_INVOICE_CREATE: "odoo.write.invoice.create",
+}
 
 #: Environment variable consulted when a business names no other.
 DEFAULT_API_KEY_ENV = "ODOO_API_KEY"
@@ -74,16 +94,21 @@ def odoo_link_enabled(session: Session, *, business_id: UUID) -> bool:
     return (value or "").strip().lower() in _TRUE_VALUES
 
 
-def odoo_write_enabled(session: Session, *, business_id: UUID) -> bool:
-    """The per-business Odoo write switch (3C-1).
+def odoo_write_capability_enabled(
+    session: Session, *, business_id: UUID, capability: str
+) -> bool:
+    """The per-capability Odoo write switch (3C-2).
 
-    DEFAULT OFF, and SEPARATE from ``odoo.link``: enabling the
-    read link never enables a write. Only an explicit true value
-    on ``odoo.write`` lets the write path execute — and only
-    through ``app.odoo_write``. 3C-2 splits this single spike key
-    into one key per write capability; the spike proves the
-    mechanism, not the final key set."""
-    value = _setting(session, business_id=business_id, key=ODOO_WRITE_KEY)
+    DEFAULT OFF per capability, and SEPARATE from ``odoo.link``:
+    enabling the read link never enables a write, and enabling
+    one capability never enables another. Only an explicit true
+    value on that capability's own key lets the write path
+    execute it — and only through the B6 proposal flow in
+    ``app.odoo_write``. An unknown capability is never enabled."""
+    key = ODOO_WRITE_KEYS.get(capability)
+    if key is None:
+        return False
+    value = _setting(session, business_id=business_id, key=key)
     return (value or "").strip().lower() in _TRUE_VALUES
 
 

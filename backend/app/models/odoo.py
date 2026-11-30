@@ -34,6 +34,8 @@ from datetime import datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
+    JSON,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
@@ -79,4 +81,70 @@ class OdooLink(Base):
         nullable=False,
         server_default=func.now(),
         onupdate=func.now(),
+    )
+
+
+class OdooWriteProposal(Base):
+    """One proposed Odoo write, bound to its exact payload (3C-2, B6).
+
+    The lifecycle mirrors the assistant's B6 proposal
+    (``AssistantProposal``): proposed -> approved (second approval
+    by a business OWNER who is not the requester) -> executing
+    (transient claim) -> executed. The payload is stored
+    server-side and never changes between proposal and execution;
+    the approval binds to its hash, so a tampered or re-issued
+    payload can never ride an old approval. ``expires_at`` is
+    creation + 5 minutes (the assistant B6 owner decision
+    2026-11-25); expiry is derived on read — no lazy write mutates
+    the row — so ``status`` stays ``proposed``/``approved`` in the
+    database and the service reports ``expired`` once the deadline
+    passes. ``executing`` is a transient claim state: the execute
+    step moves the proposal to ``executing`` (flushed before
+    dispatch) so a second concurrent execute cannot dispatch the
+    same payload again; a failed dispatch releases the claim back
+    to ``approved``, so the approval is not burned. Executing an
+    already-``executed`` proposal returns the recorded Odoo id
+    without any Odoo call (idempotent replay): the same proposal
+    never writes twice.
+    """
+
+    __tablename__ = "odoo_write_proposals"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('proposed', 'approved', 'executing', 'executed', 'expired', 'rejected')",
+            name="ck_odoo_write_proposals_status",
+        ),
+        Index(
+            "ix_odoo_write_proposals_business_created",
+            "business_id",
+            "created_at",
+        ),
+        Index(
+            "ix_odoo_write_proposals_business_status",
+            "business_id",
+            "status",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    business_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False
+    )
+    requester_subject: Mapped[str] = mapped_column(String(128), nullable=False)
+    capability: Mapped[str] = mapped_column(String(80), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+    payload_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="proposed")
+    approver_subject: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    executed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    result_target_type: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    result_target_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
     )
