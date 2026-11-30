@@ -11,14 +11,16 @@ these tests pin the database contract from section 2 of
 - the fixed template v1.0 seed: exactly 9 accounts, idempotent,
   per-business, with inventory/COGS/FX deferred by decision;
 - migration 0028: single head on top of 0027 at C1 time (C7 moved
-  the head to 0030; 3A-2 moved it to 0031, pinned in the head test
-  below), and its offline
+  the head to 0030; 3A-2 moved it to 0031; 3C-2 moved it to 0032,
+  pinned in the head test below), and its offline
   SQL creates/drops exactly the three tables (the live PostgreSQL
   upgrade + ``alembic check`` run in CI);
 - migration 0029 (products.reorder_point repair, live /products 500)
   sits on top of 0028; migration 0030 (C7) sits on top of 0029.
 - migration 0031 (odoo_links link store, Phase 3 3A-2):
   the new single head, on top of 0030.
+- migration 0032 (odoo_write_proposals, Phase 3 3C-2, B6
+  confirmation pattern): the new single head, on top of 0031.
 
 The DB is a local SQLite file with foreign keys enforced; CI's
 disposable PostgreSQL exercises the same constraints through the
@@ -402,16 +404,17 @@ def test_migration_0029_chains_on_top_of_0028() -> None:
 # --- migration 0031 -------------------------------------------------------
 # Phase 3 3A-2: the odoo_links link store. Rebased onto main 157fd882
 # (#523 merged first), so 0031 chains on top of 0030, not 0029.
+# (Its single-head assertion was superseded when 0032 landed on top;
+# the chain link is still pinned here.)
 
 
-def test_migration_0031_is_the_single_head_on_top_of_0030() -> None:
+def test_migration_0031_chains_on_top_of_0030() -> None:
     from alembic.config import Config
     from alembic.script import ScriptDirectory
 
     config = Config()
     config.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
     script = ScriptDirectory.from_config(config)
-    assert script.get_heads() == ["0031_odoo_links"]
     revision = script.get_revision("0031_odoo_links")
     assert revision.down_revision == "0030_hr_employee_lifecycle"
 
@@ -421,3 +424,27 @@ def test_migration_0031_upgrade_and_downgrade_sql() -> None:
     assert "CREATE TABLE odoo_links" in upgrade_sql
     downgrade_sql = _offline_sql("downgrade", "0031_odoo_links:0030_hr_employee_lifecycle")
     assert "DROP TABLE odoo_links" in downgrade_sql
+
+
+# --- migration 0032 -------------------------------------------------------
+# Phase 3 3C-2: the odoo_write_proposals table (B6 confirmation
+# pattern). Single head, on top of 0031.
+
+
+def test_migration_0032_is_the_single_head_on_top_of_0031() -> None:
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    config = Config()
+    config.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
+    script = ScriptDirectory.from_config(config)
+    assert script.get_heads() == ["0032_odoo_write_proposals"]
+    revision = script.get_revision("0032_odoo_write_proposals")
+    assert revision.down_revision == "0031_odoo_links"
+
+
+def test_migration_0032_upgrade_and_downgrade_sql() -> None:
+    upgrade_sql = _offline_sql("upgrade", "0031_odoo_links:0032_odoo_write_proposals")
+    assert "CREATE TABLE odoo_write_proposals" in upgrade_sql
+    downgrade_sql = _offline_sql("downgrade", "0032_odoo_write_proposals:0031_odoo_links")
+    assert "DROP TABLE odoo_write_proposals" in downgrade_sql

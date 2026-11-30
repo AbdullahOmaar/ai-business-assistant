@@ -1,13 +1,18 @@
-"""Odoo write-path tests (Phase 3 task 3C-1).
+"""Odoo write-path tests (Phase 3 tasks 3C-1 + 3C-2).
 
-Unit coverage for the first write capability against a fake
-in-memory Odoo: the two gates (``odoo.link`` then ``odoo.write``,
-both default OFF), the create/write-only method allowlist, the
-closed field allowlists, read-back verification, one audit event
-per write, cross-business isolation, and the structural proof
-that no code path can produce a refund/credit-note move (the
-owner-frozen credit-notes decision). Live acceptance against the
-fresh instances runs through ``scripts/odoo_write_spike.py``
+Engine coverage for the write capability against a fake
+in-memory Odoo: the per-capability gates (``odoo.link`` then the
+capability's own key, both default OFF — the retired 3C-1 spike
+key ``odoo.write`` enables nothing), the create/write-only
+method allowlist, the closed field allowlists, read-back
+verification, one audit event per write, cross-business
+isolation, and the structural proof that no code path can produce
+a refund/credit-note move (owner decision (ب): credit notes are
+read-only display). The execution primitives are internal in
+3C-2 — the governed write path (propose -> second approval ->
+execute, idempotent replay, conflict detection) is covered in
+``test_odoo_write_confirm.py``. Live acceptance against the
+fresh instances runs through ``scripts/odoo_write_confirm_spike.py``
 (recorded in TASKS.md).
 """
 from __future__ import annotations
@@ -25,14 +30,20 @@ from sqlalchemy.orm import sessionmaker
 from app.models import AuditEvent, Base, Business, BusinessSetting
 from app.odoo_client import OdooClient, OdooConfig, OdooError, ScanReport
 from app.odoo_service import OdooLinkDisabledError
-from app.odoo_settings import OdooNotConfiguredError, odoo_write_enabled
+from app.odoo_settings import (
+    CAPABILITY_INVOICE_CREATE,
+    CAPABILITY_PARTNER_CREATE,
+    CAPABILITY_PARTNER_UPDATE,
+    OdooNotConfiguredError,
+    odoo_write_capability_enabled,
+)
 from app.odoo_write import (
     DraftInvoiceLine,
     OdooWriteDisabledError,
     OdooWriteError,
-    create_draft_invoice,
-    create_partner,
-    update_partner,
+    _create_draft_invoice,
+    _create_partner,
+    _update_partner,
 )
 
 FAKE_KEY = "fake-key-not-a-secret"
@@ -158,7 +169,12 @@ def _business(session, **settings: str):
     business = Business(name="B", currency_code="USD")
     session.add(business)
     session.flush()
-    base = {"odoo.link": "true", "odoo.write": "true"}
+    base = {
+        "odoo.link": "true",
+        "odoo.write.partner.create": "true",
+        "odoo.write.partner.update": "true",
+        "odoo.write.invoice.create": "true",
+    }
     base.update(settings)
     for key, value in base.items():
         session.add(
@@ -185,12 +201,24 @@ def _audit_events(session, business_id):
 # ---------------------------------------------------------------------------
 
 
-def test_write_switch_defaults_off(tmp_path):
+def test_write_switches_default_off_per_capability(tmp_path):
+    # 3C-2: one key per capability, each DEFAULT OFF. The retired
+    # 3C-1 spike key ``odoo.write`` enables nothing on its own.
     session = _make_session(tmp_path)
     business = Business(name="B", currency_code="USD")
     session.add(business)
     session.flush()
-    assert odoo_write_enabled(session, business_id=business.id) is False
+    for capability in (
+        CAPABILITY_PARTNER_CREATE,
+        CAPABILITY_PARTNER_UPDATE,
+        CAPABILITY_INVOICE_CREATE,
+    ):
+        assert (
+            odoo_write_capability_enabled(
+                session, business_id=business.id, capability=capability
+            )
+            is False
+        )
     session.add(
         BusinessSetting(
             business_id=business.id,
@@ -199,7 +227,41 @@ def test_write_switch_defaults_off(tmp_path):
         )
     )
     session.flush()
-    assert odoo_write_enabled(session, business_id=business.id) is True
+    for capability in (
+        CAPABILITY_PARTNER_CREATE,
+        CAPABILITY_PARTNER_UPDATE,
+        CAPABILITY_INVOICE_CREATE,
+    ):
+        assert (
+            odoo_write_capability_enabled(
+                session, business_id=business.id, capability=capability
+            )
+            is False
+        )
+    session.add(
+        BusinessSetting(
+            business_id=business.id,
+            setting_key="odoo.write.partner.create",
+            setting_value="true",
+        )
+    )
+    session.flush()
+    assert (
+        odoo_write_capability_enabled(
+            session,
+            business_id=business.id,
+            capability=CAPABILITY_PARTNER_CREATE,
+        )
+        is True
+    )
+    assert (
+        odoo_write_capability_enabled(
+            session,
+            business_id=business.id,
+            capability=CAPABILITY_PARTNER_UPDATE,
+        )
+        is False
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -209,10 +271,10 @@ def test_write_switch_defaults_off(tmp_path):
 
 def test_write_key_off_refuses_before_any_call(tmp_path):
     session = _make_session(tmp_path)
-    business = _business(session, **{"odoo.write": "false"})
+    business = _business(session, **{"odoo.write.partner.create": "false"})
     fake = FakeWriteOdoo()
-    with pytest.raises(OdooWriteDisabledError, match="odoo.write"):
-        create_partner(session, business_id=business.id, client=fake, name="Acme")
+    with pytest.raises(OdooWriteDisabledError, match="odoo.partner.create"):
+        _create_partner(session, business_id=business.id, client=fake, name="Acme")
     assert fake.log == []
 
 
@@ -221,7 +283,7 @@ def test_link_off_refuses_even_when_write_key_is_on(tmp_path):
     business = _business(session, **{"odoo.link": "false"})
     fake = FakeWriteOdoo()
     with pytest.raises(OdooLinkDisabledError, match="odoo.link"):
-        create_partner(session, business_id=business.id, client=fake, name="Acme")
+        _create_partner(session, business_id=business.id, client=fake, name="Acme")
     assert fake.log == []
 
 
@@ -232,7 +294,7 @@ def test_business_without_connection_settings_cannot_write(tmp_path):
     session = _make_session(tmp_path)
     business = _business(session)
     with pytest.raises(OdooNotConfiguredError):
-        create_partner(session, business_id=business.id, name="Acme")
+        _create_partner(session, business_id=business.id, name="Acme")
 
 
 # ---------------------------------------------------------------------------
@@ -244,7 +306,7 @@ def test_create_partner_writes_reads_back_and_audits(tmp_path):
     session = _make_session(tmp_path)
     business = _business(session)
     fake = FakeWriteOdoo()
-    odoo_id = create_partner(
+    odoo_id = _create_partner(
         session,
         business_id=business.id,
         client=fake,
@@ -273,7 +335,7 @@ def test_create_partner_blank_name_refused_locally(tmp_path):
     business = _business(session)
     fake = FakeWriteOdoo()
     with pytest.raises(OdooWriteError, match="non-empty name"):
-        create_partner(session, business_id=business.id, client=fake, name="  ")
+        _create_partner(session, business_id=business.id, client=fake, name="  ")
     assert fake.log == []
 
 
@@ -281,10 +343,10 @@ def test_update_partner_writes_pinned_fields_and_reads_back(tmp_path):
     session = _make_session(tmp_path)
     business = _business(session)
     fake = FakeWriteOdoo()
-    odoo_id = create_partner(
+    odoo_id = _create_partner(
         session, business_id=business.id, client=fake, name="Spike Customer"
     )
-    assert update_partner(
+    assert _update_partner(
         session,
         business_id=business.id,
         client=fake,
@@ -306,11 +368,11 @@ def test_update_partner_unpinned_field_refused_locally(tmp_path):
     session = _make_session(tmp_path)
     business = _business(session)
     fake = FakeWriteOdoo()
-    odoo_id = create_partner(
+    odoo_id = _create_partner(
         session, business_id=business.id, client=fake, name="Spike Customer"
     )
     with pytest.raises(OdooWriteError, match="not writable"):
-        update_partner(
+        _update_partner(
             session,
             business_id=business.id,
             client=fake,
@@ -325,11 +387,11 @@ def test_update_partner_company_id_is_never_writable(tmp_path):
     session = _make_session(tmp_path)
     business = _business(session)
     fake = FakeWriteOdoo()
-    odoo_id = create_partner(
+    odoo_id = _create_partner(
         session, business_id=business.id, client=fake, name="Spike Customer"
     )
     with pytest.raises(OdooWriteError, match="not writable"):
-        update_partner(
+        _update_partner(
             session,
             business_id=business.id,
             client=fake,
@@ -343,13 +405,13 @@ def test_update_partner_no_fields_or_blank_name_refused(tmp_path):
     session = _make_session(tmp_path)
     business = _business(session)
     fake = FakeWriteOdoo()
-    odoo_id = create_partner(
+    odoo_id = _create_partner(
         session, business_id=business.id, client=fake, name="Spike Customer"
     )
     with pytest.raises(OdooWriteError, match="at least one field"):
-        update_partner(session, business_id=business.id, client=fake, odoo_id=odoo_id)
+        _update_partner(session, business_id=business.id, client=fake, odoo_id=odoo_id)
     with pytest.raises(OdooWriteError, match="cannot be blanked"):
-        update_partner(
+        _update_partner(
             session,
             business_id=business.id,
             client=fake,
@@ -367,10 +429,10 @@ def test_create_draft_invoice_forces_out_invoice_and_draft(tmp_path):
     session = _make_session(tmp_path)
     business = _business(session)
     fake = FakeWriteOdoo()
-    partner_id = create_partner(
+    partner_id = _create_partner(
         session, business_id=business.id, client=fake, name="Spike Customer"
     )
-    odoo_id = create_draft_invoice(
+    odoo_id = _create_draft_invoice(
         session,
         business_id=business.id,
         client=fake,
@@ -394,17 +456,17 @@ def test_create_draft_invoice_forces_out_invoice_and_draft(tmp_path):
 
 
 def test_create_draft_invoice_has_no_refund_code_path(tmp_path):
-    # Structural proof of the owner-frozen credit-notes decision:
+    # Structural proof of the owner credit-notes decision (ب):
     # the function takes no move_type at all, and the only move
     # type it can ever send is out_invoice.
-    assert "move_type" not in inspect.signature(create_draft_invoice).parameters
+    assert "move_type" not in inspect.signature(_create_draft_invoice).parameters
     session = _make_session(tmp_path)
     business = _business(session)
     fake = FakeWriteOdoo()
-    partner_id = create_partner(
+    partner_id = _create_partner(
         session, business_id=business.id, client=fake, name="Spike Customer"
     )
-    create_draft_invoice(
+    _create_draft_invoice(
         session,
         business_id=business.id,
         client=fake,
@@ -426,15 +488,15 @@ def test_create_draft_invoice_validation_refused_locally(tmp_path):
     session = _make_session(tmp_path)
     business = _business(session)
     fake = FakeWriteOdoo()
-    partner_id = create_partner(
+    partner_id = _create_partner(
         session, business_id=business.id, client=fake, name="Spike Customer"
     )
     with pytest.raises(OdooWriteError, match="at least one line"):
-        create_draft_invoice(
+        _create_draft_invoice(
             session, business_id=business.id, client=fake, partner_id=partner_id, lines=[]
         )
     with pytest.raises(OdooWriteError, match="quantity must be positive"):
-        create_draft_invoice(
+        _create_draft_invoice(
             session,
             business_id=business.id,
             client=fake,
@@ -446,7 +508,7 @@ def test_create_draft_invoice_validation_refused_locally(tmp_path):
             ],
         )
     with pytest.raises(OdooWriteError, match="price cannot be negative"):
-        create_draft_invoice(
+        _create_draft_invoice(
             session,
             business_id=business.id,
             client=fake,
@@ -461,7 +523,9 @@ def test_create_draft_invoice_validation_refused_locally(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Idempotency is NOT claimed: a repeat create is a second row
+# Idempotency is NOT claimed by the engine: a repeat call is a
+# second row. The proposal layer dedups by proposal (same proposal
+# executed twice returns the recorded id — see the confirm tests).
 # ---------------------------------------------------------------------------
 
 
@@ -469,10 +533,10 @@ def test_repeat_create_makes_a_second_row(tmp_path):
     session = _make_session(tmp_path)
     business = _business(session)
     fake = FakeWriteOdoo()
-    first = create_partner(
+    first = _create_partner(
         session, business_id=business.id, client=fake, name="Spike Customer"
     )
-    second = create_partner(
+    second = _create_partner(
         session, business_id=business.id, client=fake, name="Spike Customer"
     )
     assert first != second
@@ -491,7 +555,7 @@ def test_write_goes_only_to_the_calling_business_instance(tmp_path):
     business_b = _business(session)
     fake_a = FakeWriteOdoo(database="write-a")
     fake_b = FakeWriteOdoo(database="write-b")
-    odoo_id = create_partner(
+    odoo_id = _create_partner(
         session, business_id=business_a.id, client=fake_a, name="A Customer"
     )
     assert odoo_id in fake_a.partners
