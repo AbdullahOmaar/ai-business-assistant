@@ -19,6 +19,14 @@ key when ``byok.enabled`` is on, else the platform
 an active key present fails CLOSED (503) — it never silently
 falls back to the platform key, which would bill the platform for
 a business that chose its own key.
+
+GEMINI (3A-967): a second provider joins the store. Per-provider
+resolution (``resolve_provider_key(..., provider=...)``) never
+falls back to the platform key for a non-openai provider — the
+platform key is an OpenAI key and cannot serve another provider.
+The assistant chat resolves through ``resolve_chat_provider_key``:
+the business's active openai key first (the D5 priority is
+unchanged), then its active gemini key, then the platform key.
 """
 from __future__ import annotations
 
@@ -29,11 +37,11 @@ from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import durable_env
+from app import durable_env, provider_registry
 from app.byok_settings import byok_enabled
 from app.models import ByokKey
 
-SUPPORTED_PROVIDERS = ("openai",)
+SUPPORTED_PROVIDERS = provider_registry.supported_providers()
 
 #: A synthetic test key must look like a real provider key shape
 #: (``sk-...``) without ever being one. Real keys are never used in
@@ -55,14 +63,23 @@ class ByokUnavailableError(RuntimeError):
 def validate_key_format(*, provider: str, key: str) -> str:
     """Check the key shape for one provider. Returns the stripped
     key. Raises ByokError — the plaintext is never echoed back in
-    the message."""
+    the message.
+
+    OpenAI keys carry the stable ``sk-`` prefix, so the D5 rule
+    checks it. Google API keys have no single stable prefix across
+    key generations, so the gemini rule is shape-only (minimum
+    length, no whitespace) — the real gemini check is the verify
+    call against the provider, exactly as for a malformed openai
+    key that happens to pass the prefix test."""
     if provider not in SUPPORTED_PROVIDERS:
         raise ByokError(f"unsupported provider '{provider}'")
     candidate = (key or "").strip()
-    if not candidate.startswith("sk-") or len(candidate) < _MIN_KEY_LENGTH:
+    if provider == "openai" and not candidate.startswith("sk-"):
         raise ByokError("key format is invalid for provider 'openai'")
+    if len(candidate) < _MIN_KEY_LENGTH:
+        raise ByokError(f"key format is invalid for provider '{provider}'")
     if any(ch.isspace() for ch in candidate):
-        raise ByokError("key format is invalid for provider 'openai'")
+        raise ByokError(f"key format is invalid for provider '{provider}'")
     return candidate
 
 
@@ -132,20 +149,66 @@ def retire_active_key(
 
 
 def resolve_provider_key(
-    session: Session, *, business_id: UUID,
+    session: Session, *, business_id: UUID, provider: str = "openai",
 ) -> tuple[str | None, str, UUID | None]:
-    """Resolve the provider key for one business.
+    """Resolve the provider key for one business + one provider.
 
     Returns ``(api_key, cost_basis, key_id)`` where ``cost_basis``
     is ``"byok"`` (the business's own key, with its row id),
     ``"platform"`` (the platform key), or ``"unconfigured"`` (no key
     at all — the caller shows the "not configured" message).
+
+    The platform fallback exists only for ``openai`` (the platform
+    key IS an OpenAI key): resolving another provider with no
+    active BYOK key for it is ``unconfigured``, never a silent
+    cross-provider substitution.
     """
+    if provider not in SUPPORTED_PROVIDERS:
+        raise ByokError(f"unsupported provider '{provider}'")
     if byok_enabled(session, business_id=business_id):
-        active = active_key_for(session, business_id=business_id)
+        active = active_key_for(
+            session, business_id=business_id, provider=provider
+        )
         if active is not None:
             return decrypt_key(active.key_ciphertext), "byok", active.id
+        if provider != "openai":
+            return None, "unconfigured", None
+    if provider != "openai":
+        return None, "unconfigured", None
     platform = durable_env.platform_openai_key()
     if platform:
         return platform, "platform", None
     return None, "unconfigured", None
+
+
+def resolve_chat_provider_key(
+    session: Session, *, business_id: UUID,
+) -> tuple[str | None, str, str, UUID | None]:
+    """Resolve the assistant chat's key AND its provider.
+
+    Returns ``(api_key, provider, cost_basis, key_id)``. Order
+    (3A-967): with ``byok.enabled`` on, the business's active
+    openai key first (the D5 priority is unchanged for existing
+    deployments), then its active gemini key; with no active BYOK
+    key — or the switch off — the platform OpenAI key; else
+    unconfigured (provider reported as ``openai``, the platform
+    default). A decrypt failure on the chosen key raises
+    ``ByokUnavailableError`` — fail closed, never a fall-through
+    to another key or provider.
+    """
+    if byok_enabled(session, business_id=business_id):
+        for provider in SUPPORTED_PROVIDERS:
+            active = active_key_for(
+                session, business_id=business_id, provider=provider
+            )
+            if active is not None:
+                return (
+                    decrypt_key(active.key_ciphertext),
+                    provider,
+                    "byok",
+                    active.id,
+                )
+    platform = durable_env.platform_openai_key()
+    if platform:
+        return platform, "openai", "platform", None
+    return None, "openai", "unconfigured", None

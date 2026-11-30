@@ -24,7 +24,7 @@ from app import assistant_execution as execution
 from app import assistant_persistence as persistence
 from app import assistant_reads as reads
 from app import assistant_write_policy as policy
-from app import byok_keys
+from app import byok_keys, provider_registry
 from app import durable_policies as policies
 from app.assistant_intent import (
     draft_answer,
@@ -279,12 +279,22 @@ def _is_arabic_message(message: str) -> bool:
     """True when the message contains any Arabic-script character."""
     return _ARABIC_SCRIPT.search(message) is not None
 
-async def _provider_post(client: httpx.AsyncClient, *, headers: dict, payload: dict) -> httpx.Response:
-    """Retry at most once for transient provider/network failures."""
+async def _provider_post(
+    client: httpx.AsyncClient,
+    *,
+    headers: dict,
+    payload: dict,
+    url: str = provider_registry.chat_url("openai"),
+) -> httpx.Response:
+    """Retry at most once for transient provider/network failures.
+
+    The URL defaults to the openai chat endpoint (the pre-3A-967
+    behavior, kept for the resilience tests); the chat passes the
+    resolved provider's registry URL explicitly."""
     for attempt in range(2):
         try:
             response = await client.post(
-                "https://api.openai.com/v1/chat/completions",
+                url,
                 headers=headers,
                 json=payload,
             )
@@ -576,9 +586,14 @@ async def _answer_chat(
     # problem fails closed with a designed 503, never a silent
     # platform-key fallback. The chat itself records no cost_basis /
     # key_id (it is a read); those live on durable run rows.
+    # 3A-967: the resolution also names the provider (the business's
+    # active openai key, else its active gemini key, else the
+    # platform openai key) — the chat URL + model below follow it.
     try:
-        api_key, _cost_basis, _key_id = byok_keys.resolve_provider_key(
-            session, business_id=business_id
+        api_key, provider, _cost_basis, _key_id = (
+            byok_keys.resolve_chat_provider_key(
+                session, business_id=business_id
+            )
         )
     except byok_keys.ByokUnavailableError as exc:
         raise HTTPException(
@@ -827,7 +842,12 @@ async def _answer_chat(
     # tier -> provider-model mapping (DB row, else the code default
     # gpt-4.1-mini). The OPENAI_MODEL env override is retired — the
     # model is now a tier decision, not a deployment variable.
-    _provider, model = policies.model_for_tier(session, "standard")
+    # 3A-967: the model is resolved FOR the key's provider — a DB
+    # row naming another provider never leaks its model name into
+    # this provider's call (gemini takes its registry default).
+    _resolved_provider, model = policies.model_for_provider(
+        session, provider, "standard"
+    )
     try:
         provider_payload = {
             "model": model,
@@ -841,6 +861,7 @@ async def _answer_chat(
         ) as client:
             response = await _provider_post(
                 client,
+                url=provider_registry.chat_url(provider),
                 headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
                 payload=provider_payload,
             )

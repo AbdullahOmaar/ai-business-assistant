@@ -14,8 +14,10 @@ member-level read:
 - ``POST /byok-keys/{key_id}/revoke`` — revoke the active key
   (owner-only). A revoked key never resolves again.
 - ``POST /byok-keys/{key_id}/verify`` — one cheap
-  ``GET /v1/models`` call against the provider, behind an explicit
-  owner click only (owner-only). No live provider call happens in
+  ``GET /v1/models`` call against the key's provider (3A-967: the
+  models URL comes from the provider registry, so a gemini key is
+  verified against Google, not OpenAI), behind an explicit owner
+  click only (owner-only). No live provider call happens in
   tests — the transport is a module function tests patch.
 - ``POST /byok-keys/toggle`` — flip the ``byok.enabled`` master
   switch (owner-only; DEFAULT OFF). Audits ``byok.activated`` /
@@ -48,6 +50,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app import byok_keys as byok
+from app import provider_registry
 from app.byok_settings import BYOK_ENABLED_KEY
 from app.dependencies import get_principal, get_session
 from app.durable_policies import model_for_tier
@@ -69,7 +72,6 @@ _KEY_FIELDS = (
     "key_fingerprint", "key_last4", "created_at", "updated_at",
 )
 
-_VERIFY_URL = "https://api.openai.com/v1/models"
 _VERIFY_TIMEOUT_SECONDS = 10.0
 
 
@@ -162,16 +164,18 @@ class ToggleBody(BaseModel):
     enabled: bool
 
 
-async def verify_key_with_provider(api_key: str) -> dict:
+async def verify_key_with_provider(api_key: str, provider: str = "openai") -> dict:
     """One cheap provider call: does this key list models? Returns
     ``{"ok": True, "model_count": n}``. A 401 means the provider
     rejected the key (422); a 429/5xx or a transport failure means
     the provider is unreachable (503). Module-level so tests patch
-    it instead of calling the live provider."""
+    it instead of calling the live provider. The models URL is the
+    key's provider's own endpoint from the provider registry
+    (3A-967) — the status mapping is identical for every provider."""
     try:
         async with httpx.AsyncClient(timeout=_VERIFY_TIMEOUT_SECONDS) as client:
             response = await client.get(
-                _VERIFY_URL,
+                provider_registry.models_url(provider),
                 headers={"Authorization": f"Bearer {api_key}"},
             )
     except httpx.TransportError as exc:
@@ -421,7 +425,7 @@ async def verify_key(
                 detail="Only the active key can be verified.",
             )
         plaintext = byok.decrypt_key(row.key_ciphertext)
-        result = await verify_key_with_provider(plaintext)
+        result = await verify_key_with_provider(plaintext, provider=row.provider)
         _service_audit(
             session, business_id=business_id, principal=principal,
             action="byok_key.verified", target_type="byok_key",

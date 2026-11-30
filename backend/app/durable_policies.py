@@ -30,6 +30,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app import provider_registry
 from app.models import (
     DurableRun,
     ModelLifecyclePolicy,
@@ -60,10 +61,12 @@ DEFAULT_ROUTING: dict[str, dict[str, int | str]] = {
 #: 0027 (standard <- openai/gpt-4.1-mini, premium <- openai/gpt-4.1 —
 #: the manager-approved mapping). The DB row wins when present, so
 #: a database built with ``create_all`` (tests) behaves the same
-#: without the migration seed.
+#: without the migration seed. Values come from the provider
+#: registry (3A-967) so the openai defaults live in exactly one
+#: place.
 DEFAULT_TIER_MODELS: dict[str, tuple[str, str]] = {
-    "standard": ("openai", "gpt-4.1-mini"),
-    "premium": ("openai", "gpt-4.1"),
+    tier: ("openai", model)
+    for tier, model in provider_registry.get_provider("openai").tier_models.items()
 }
 
 
@@ -78,6 +81,26 @@ def model_for_tier(session: Session, tier: str) -> tuple[str, str]:
     if row is None:
         return DEFAULT_TIER_MODELS[tier]
     return (row.provider, row.model)
+
+
+def model_for_provider(
+    session: Session, provider: str, tier: str
+) -> tuple[str, str]:
+    """The (provider, model) for one provider + tier (3A-967).
+
+    The ``model_tier_models`` row wins ONLY when it names this
+    provider — the seeded rows name openai, so an openai resolution
+    is exactly ``model_for_tier``'s behavior, while a gemini
+    resolution takes the registry's code default for gemini
+    instead of leaking the openai model name into a gemini call.
+    """
+    validate_tier(tier)
+    row = session.scalar(select(ModelTierModel).where(
+        ModelTierModel.tier == tier,
+    ))
+    if row is not None and row.provider == provider:
+        return (provider, row.model)
+    return (provider, provider_registry.default_model(provider, tier))
 
 
 class RoutingError(ValueError):

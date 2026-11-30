@@ -17,6 +17,14 @@ manager-approved D5 mapping). The code defaults in
 ``app.durable_policies`` mirror the seeded rows, so a database
 built with ``create_all`` (tests) behaves the same without the
 migration seed.
+
+GEMINI (3A-967): ``gemini`` joins ``openai`` as a storable
+provider (the owner's free-key trial — see
+``app.provider_registry``). The check constraint below names both
+providers; migration 0027 created the deployed constraint with
+``openai`` only, so relaxing the DEPLOYED constraint is a
+follow-up migration whose numbering is coordinated outside this
+change — this model is the code truth the migration will match.
 """
 from __future__ import annotations
 
@@ -45,7 +53,7 @@ class ByokKey(Base):
     __tablename__ = "byok_keys"
     __table_args__ = (
         CheckConstraint(
-            "provider IN ('openai')",
+            "provider IN ('openai', 'gemini')",
             name="ck_byok_keys_provider",
         ),
         CheckConstraint(

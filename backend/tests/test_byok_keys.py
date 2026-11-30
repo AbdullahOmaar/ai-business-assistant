@@ -363,11 +363,11 @@ def test_revoke_never_resolves_and_falls_back_to_platform(env, monkeypatch):
     assert len(events) == 1
 
 
-async def _fake_verify_ok(api_key):
+async def _fake_verify_ok(api_key, provider="openai"):
     return {"ok": True, "model_count": 3}
 
 
-async def _fake_verify_rejected(api_key):
+async def _fake_verify_rejected(api_key, provider="openai"):
     raise byok.ByokError("The provider rejected this key.")
 
 

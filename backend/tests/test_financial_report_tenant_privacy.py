@@ -262,7 +262,7 @@ def test_payroll_expense_visibility_is_scoped_to_its_business_across_reports_and
     # A denied cross-tenant request must stop before any configured AI provider call.
     provider_calls = []
 
-    async def unexpected_provider_post(_client, *, headers, payload):
+    async def unexpected_provider_post(_client, *, headers, payload, url=None):
         provider_calls.append(payload)
         raise AssertionError("Denied cross-tenant assistant requests must not call the provider.")
 
@@ -368,7 +368,7 @@ def test_payroll_expense_visibility_is_scoped_to_its_business_across_reports_and
                 }]
             }
 
-    async def fake_provider_post(_client, *, headers, payload):
+    async def fake_provider_post(_client, *, headers, payload, url=None):
         captured["headers"] = headers
         captured["payload"] = payload
         return FakeProviderResponse()
