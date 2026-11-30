@@ -1,15 +1,25 @@
-"""Repair of products.reorder_point on a database that diverged from the
-migration chain (live incident 2026-11-30: GET /products -> 500 on
-production because the column is missing there).
+"""Repair of products.reorder_point on a database behind the migration
+chain (live incident 2026-11-30: production's schema was stuck at
+migration 0022, so GET /products and 7 more endpoints returned 500;
+the fix is migrations 0023-0029 + ``alembic upgrade head``).
 
 Why this test exists: every other test builds its schema with
-``Base.metadata.create_all`` from the models, so a database whose schema
-diverged from the migration chain is invisible to the suite — that is
-exactly how production ended up with a missing column while CI stayed
+``Base.metadata.create_all`` from the models, so a database whose
+schema lags the migration chain is invisible to the suite — that is
+exactly how production ended up six migrations behind while CI stayed
 green. These tests build the schema ONLY by running the Alembic
-migrations on a scratch PostgreSQL database, then reproduce the live
-symptom (drop the column -> 500) and prove migration 0029 repairs it
-(-> 200) idempotently.
+migrations on a scratch PostgreSQL database, then:
+
+- prove the catch-up path works: a database at 0022 upgraded to head
+  gains every object 0023-0029 adds (including
+  ``products.reorder_point``, which 0024 adds) and lands on 0029;
+- reproduce the diverged-database symptom (drop the column on a
+  database stamped at the old head -> 500) and prove migration 0029
+  repairs it (-> 200) idempotently — 0029 is still needed for the
+  check constraint no migration ever created, and for any database
+  stamped at/above 0024 without the column;
+- guard the whole migrated schema against the models (the drift
+  check CI's ``alembic check`` failed to provide).
 
 Needs a PostgreSQL server: skipped when ``DATABASE_URL`` is unset (CI
 always sets it for the backend job). The scratch database is created
@@ -146,7 +156,7 @@ def test_products_list_500_without_column_then_200_after_repair(api_env):
     assert listed.status_code == 200, listed.text
     assert listed.json()[0]["reorder_point"] is None
 
-    # Reproduce the live production state: the column is gone, so the
+    # Reproduce the diverged-database state: the column is gone, so the
     # list endpoint (which selects every mapped Product column) 500s.
     # Upgrading to the then-head (0028) on this database is a no-op —
     # Alembic already believes it is there — which is why the column
@@ -220,5 +230,104 @@ def test_no_other_model_migration_drift(migrated_db):
                         f"{tname} check constraint missing from migrated "
                         f"schema: {constraint.name}"
                     )
+    finally:
+        engine.dispose()
+
+
+# Objects added by the gap migrations 0023-0029. A database stuck at
+# 0022 (the live production state, 2026-11-30) is missing all of them;
+# that is what made 8 endpoints return 500.
+_GAP_TABLES = (
+    "customer_orders",
+    "customer_order_lines",
+    "stock_count_sessions",
+    "stock_count_lines",
+    "stock_transfers",
+    "durable_runs",
+    "model_routing_policies",
+    "model_lifecycle_policies",
+    "byok_keys",
+    "model_tier_models",
+    "ledger_accounts",
+    "journal_entries",
+    "journal_lines",
+)
+_GAP_COLUMNS = (
+    ("products", "reorder_point"),
+    ("notifications", "read_at"),
+    ("notifications", "payload"),
+    ("durable_runs", "key_id"),
+    ("durable_runs", "cost_basis"),
+)
+
+
+@pytest.fixture
+def empty_db():
+    """Empty scratch PostgreSQL database (no migrations run yet)."""
+    scratch = f"aiba_catchup_{uuid.uuid4().hex[:12]}"
+    server = create_engine(_server_url(), isolation_level="AUTOCOMMIT")
+    with server.connect() as conn:
+        conn.execute(text(f'CREATE DATABASE "{scratch}"'))
+    try:
+        yield _scratch_url(scratch)
+    finally:
+        with server.connect() as conn:
+            conn.execute(
+                text(
+                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                    "WHERE datname = :db AND pid <> pg_backend_pid()"
+                ),
+                {"db": scratch},
+            )
+            conn.execute(text(f'DROP DATABASE IF EXISTS "{scratch}"'))
+        server.dispose()
+
+
+def _missing_gap_objects(database_url: str) -> list[str]:
+    engine = create_engine(database_url)
+    try:
+        insp = inspect(engine)
+        tables = set(insp.get_table_names(schema="public"))
+        missing = [t for t in _GAP_TABLES if t not in tables]
+        for table, column in _GAP_COLUMNS:
+            if table in tables:
+                cols = {c["name"] for c in insp.get_columns(table, schema="public")}
+            else:
+                cols = set()
+            if column not in cols:
+                missing.append(f"{table}.{column}")
+        return missing
+    finally:
+        engine.dispose()
+
+
+def test_upgrade_from_0022_to_head_restores_gap_objects(empty_db):
+    """The live catch-up remedy, proven end to end: a database at 0022
+    (production, 2026-11-30) is missing every 0023-0029 object;
+    ``alembic upgrade head`` restores all of them and lands on 0029.
+    ``products.reorder_point`` comes back via 0024 — migration 0029 is
+    still required for the check constraint (and for any database
+    stamped at/above 0024 without the column)."""
+    upgraded = _alembic("upgrade", "0022_payroll_payments", database_url=empty_db)
+    assert upgraded.returncode == 0, upgraded.stdout + upgraded.stderr
+    current = _alembic("current", database_url=empty_db)
+    assert "0022_payroll_payments" in current.stdout, current.stdout
+
+    missing_at_0022 = _missing_gap_objects(empty_db)
+    assert missing_at_0022 == [
+        *_GAP_TABLES,
+        *[f"{t}.{c}" for t, c in _GAP_COLUMNS],
+    ], missing_at_0022
+
+    upgraded = _alembic("upgrade", "head", database_url=empty_db)
+    assert upgraded.returncode == 0, upgraded.stdout + upgraded.stderr
+    current = _alembic("current", database_url=empty_db)
+    assert REPAIR_REVISION in current.stdout, current.stdout
+    assert _missing_gap_objects(empty_db) == []
+
+    engine = create_engine(empty_db)
+    try:
+        checks = {c["name"] for c in inspect(engine).get_check_constraints("products")}
+        assert "ck_products_reorder_point_nonnegative" in checks
     finally:
         engine.dispose()
