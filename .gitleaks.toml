@@ -12,6 +12,17 @@
 # #424 config had exactly that flaw, caught by the re-derivation's planted-
 # secret trial (a planted GitHub token passed the #424 config undetected
 # and is caught with the extend block in place). Never remove it.
+#
+# VERSION PIN (2026-12-01): CI must run gitleaks 8.30.1 — pinned via
+# GITLEAKS_VERSION in .github/workflows/ci.yml (the action defaults to
+# 8.24.3). Proven by direct experiment on the same history + config:
+# 8.24.3 reports 17 leaks (it ignores these top-level allowlists),
+# 8.30.1 reports 0; with the allowlists stripped 8.30.1 reports exactly
+# the 13 baseline findings. The 4 extra aws-access-token findings under
+# 8.24.3 come from the Slack-failure test's fake strings and do not fire
+# under 8.30.1 — no allowlist needed for them. The planted-secret trial
+# still passes under 8.30.1 (a planted GitHub PAT is caught). Never
+# change the pinned version without re-running both proofs.
 
 title = "AIBA gitleaks configuration"
 
