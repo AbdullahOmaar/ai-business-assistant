@@ -45,6 +45,16 @@ contract: ``purchase.order`` has NO ``done`` state in Odoo 19
 carries no ``amount_total_signed`` (the unsigned ``amount_total``
 is the only money Hasso stores, the 3A-3 rule). Product lines
 carry ``display_type = False``, not ``'product'``.
+
+The HR entries (``hr.employee`` / ``hr.version``) come from
+the 3B-4 field scan (``3b4-hr-field-scan.md``) — live
+``fields_get`` reads on the same demo instance after installing
+``hr``. Three findings from that scan shape the contract:
+``hr.employee`` carries NO salary field at all (the wage lives
+on ``hr.version.wage`` via ``current_version_id``); there is
+no ``hr_contract`` addon in Odoo 19 (the contract IS
+``hr.version``); and ``wage`` is gated to the HR Manager group,
+so the API user needs ``hr.group_hr_manager`` to read it.
 """
 from __future__ import annotations
 
@@ -253,6 +263,41 @@ MODEL_CONTRACTS: dict[str, dict[str, str]] = {
         "price_unit": "float",
         "discount": "float",
         "product_uom_id": "many2one",
+    },
+    # Employees (3B-4 scan, `3b4-hr-field-scan.md` — live
+    # fields_get after installing hr on the demo instance,
+    # Odoo 19): 72 live fields on hr.employee, 77 on
+    # hr.version; only the fields the sync reads are pinned.
+    # `current_version_id` is the employee's current contract
+    # version — the wage is read from that version row, never
+    # from the employee row (hr.employee has no salary field).
+    # `currency_id` on the version is pinned because the sync
+    # reads it — it is intentionally NOT mapped (Employee
+    # carries no salary currency; the wage syncs as the number
+    # it is). `hr.job` / `hr.department` are NOT pinned: the
+    # sync reads job/department names only through the
+    # employee row's many2one display names.
+    # `job_id` is pinned only as the `job_title` fallback (the
+    # stored `job_title` char is empty on some demo rows).
+    "hr.employee": {
+        "id": "integer",
+        "name": "char",
+        "work_email": "char",
+        "work_phone": "char",
+        "mobile_phone": "char",
+        "department_id": "many2one",
+        "job_id": "many2one",
+        "job_title": "char",
+        "active": "boolean",
+        "current_version_id": "many2one",
+        "write_date": "datetime",
+    },
+    "hr.version": {
+        "id": "integer",
+        "employee_id": "many2one",
+        "wage": "monetary",
+        "currency_id": "many2one",
+        "write_date": "datetime",
     },
 }
 
