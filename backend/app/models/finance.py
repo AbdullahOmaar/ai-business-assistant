@@ -23,7 +23,7 @@ from sqlalchemy import (
     Uuid,
     func,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
 
@@ -153,6 +153,9 @@ class PurchaseOrder(Base):
     total: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=Decimal(0))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    lines: Mapped[list["PurchaseOrderLine"]] = relationship(
+        back_populates="order", cascade="all, delete-orphan"
     )
 
 
@@ -285,4 +288,5 @@ class PurchaseOrderLine(Base):
     received_quantity: Mapped[Decimal] = mapped_column(
         Numeric(14, 3), nullable=False, default=Decimal(0)
     )
+    order: Mapped["PurchaseOrder"] = relationship(back_populates="lines")
 

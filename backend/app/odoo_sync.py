@@ -113,6 +113,35 @@ Sync semantics (all documented decisions):
   never auto-fixed. ``reordering_min_qty`` is not synced (the
   API user cannot read it — orderpoint model, scan §4), so
   Hasso ``reorder_point`` stays Hasso-managed.
+- Suppliers + purchase orders (3B-3, scan report
+  ``3b3-purchase-field-scan.md``): the same contract, two more
+  entities. ``res.partner`` rows with ``supplier_rank > 0``
+  become Hasso Suppliers (name / email / phone / composed
+  address; a partner that is also a customer syncs in both
+  streams — separate tables, no conflict); a supplier's child
+  contacts are skipped + counted (``Supplier`` has no notes
+  field to fold them into). ``purchase.order`` rows become
+  Hasso PurchaseOrders with PurchaseOrderLines (state map
+  draft / sent / to approve -> draft, purchase + receipt
+  pending (or False) -> approved, purchase + partial ->
+  partially_received, purchase + full -> received, cancel ->
+  cancelled — verified live; there is NO ``done`` purchase
+  state in Odoo 19). The header total is the UNSIGNED
+  ``amount_total`` in the order's own currency (3A-3 rule —
+  ``purchase.order`` carries no signed total); ``invoice_status``
+  is read but not mapped. Lines convert into the product's
+  default UoM through the 3B-2 UoM resolver (quantities by the
+  factor ratio, unit prices by the INVERSE ratio after folding
+  the discount in — the effective price); ``qty_received``
+  converts the same way into ``received_quantity``. Lines with
+  ``qty <= 0`` or a ``display_type`` (section / note) are
+  skipped and counted; a line whose product is not a synced
+  product is skipped and counted. Vendor bills (``in_invoice``
+  / ``in_refund``) are COUNTED live and reported as seen, never
+  imported — Hasso has no vendor-bill model and the
+  customer-invoice stream must stay clean (the plan's
+  "structurally separate" point); the credit-note decision stays
+  owner-frozen.
 """
 from __future__ import annotations
 
@@ -134,7 +163,10 @@ from app.models import (
     InvoiceLine,
     OdooLink,
     Product,
+    PurchaseOrder,
+    PurchaseOrderLine,
     StockMovement,
+    Supplier,
 )
 from app.odoo_client import OdooClient
 from app.odoo_money import partition_customer_moves
@@ -150,6 +182,7 @@ from app.odoo_policies import (
     OdooPolicyError,
     classify_stock_move,
     compose_address,
+    convert_unit_price,
     convert_uom_quantity,
     currency_code,
     line_discount_amount,
@@ -157,6 +190,7 @@ from app.odoo_policies import (
     many2one_name,
     map_invoice_state,
     map_pos_order_state,
+    map_purchase_order_state,
     money_decimal,
     odoo_date_to_datetime,
     odoo_datetime_to_datetime,
@@ -192,6 +226,23 @@ PRODUCT_DOMAIN: list = []
 #: while the stock is still on the shelf — 3B-2 scan §3), and a
 #: cancelled move is out of scope.
 STOCK_MOVE_DOMAIN: list = [("state", "=", "done")]
+#: Suppliers: partners with a supplier rank. A child contact's
+#: rank is 0 (ranks are computed from the partner's own orders),
+#: so children never enter this domain — the child-contact skip
+#: rule in `_sync_suppliers` is unit-test-only on live data.
+SUPPLIER_DOMAIN: list = [("supplier_rank", ">", 0)]
+#: Purchase orders: the whole company scope the API user can
+#: see — same reasoning as POS_DOMAIN (3B-3 scan §7: an
+#: explicit company-2 domain returns 0).
+PURCHASE_DOMAIN: list = []
+#: Vendor bills: counted live and reported as seen, never
+#: imported (3B-3 scan §4 — Hasso has no vendor-bill model).
+#: They are account.move rows, NOT purchase.order rows, so they
+#: never enter the purchase-order count reconciliation — the
+#: live count is reported on the purchase counts as `bills_seen`.
+PURCHASE_BILL_DOMAIN: list = [
+    ("move_type", "in", ["in_invoice", "in_refund"])
+]
 
 #: Read page size (the study's pagination pattern).
 PAGE_SIZE = 100
@@ -207,6 +258,8 @@ ENTITY_CUSTOMER_CONTACT = "customer_contact"
 ENTITY_POS_ORDER = "pos_order"
 ENTITY_PRODUCT = "product"
 ENTITY_STOCK_MOVE = "stock_move"
+ENTITY_SUPPLIER = "supplier"
+ENTITY_PURCHASE_ORDER = "purchase_order"
 
 #: Contact-line marker: "[Odoo #<id>]" makes a folded line
 #: findable and replaceable on later changes.
@@ -255,6 +308,12 @@ class EntityCounts:
     folded: int = 0
     skipped: int = 0
     refunds_seen: int = 0
+    #: Vendor bills seen, never imported (purchase orders only):
+    #: the live count of `in_invoice` + `in_refund` moves. They
+    #: are account.move rows, not purchase.order rows, so this
+    #: count never enters the `matched` equality — it is reported
+    #: so the bills are accounted for, not silently dropped.
+    bills_seen: int = 0
     linked_total: int = 0
     folded_total: int = 0
     skipped_total: int = 0
@@ -294,6 +353,7 @@ class EntityCounts:
             "folded": self.folded,
             "skipped": self.skipped,
             "refunds_seen": self.refunds_seen,
+            "bills_seen": self.bills_seen,
             "linked_total": self.linked_total,
             "folded_total": self.folded_total,
             "skipped_total": self.skipped_total,
@@ -333,6 +393,8 @@ class SyncReport:
     pos_orders: EntityCounts = field(default_factory=EntityCounts)
     products: EntityCounts = field(default_factory=EntityCounts)
     stock_moves: EntityCounts = field(default_factory=EntityCounts)
+    suppliers: EntityCounts = field(default_factory=EntityCounts)
+    purchase_orders: EntityCounts = field(default_factory=EntityCounts)
     #: Products whose balance check ran (linked products with a
     #: live `qty_available` read-back).
     balances_checked: int = 0
@@ -355,6 +417,8 @@ class SyncReport:
             and self.pos_orders.matched
             and self.products.matched
             and self.stock_moves.matched
+            and self.suppliers.matched
+            and self.purchase_orders.matched
             and self.balances_matched
         )
 
@@ -369,6 +433,8 @@ class SyncReport:
             "pos_orders": self.pos_orders.as_dict(),
             "products": self.products.as_dict(),
             "stock_moves": self.stock_moves.as_dict(),
+            "suppliers": self.suppliers.as_dict(),
+            "purchase_orders": self.purchase_orders.as_dict(),
             "balances_checked": self.balances_checked,
             "balances_matched": self.balances_matched,
             "balance_mismatches": [
@@ -493,17 +559,19 @@ def _create_link(
     hasso_id: UUID,
 ) -> OdooLink:
     """Insert a link row. For the 1:1 types (customer, invoice,
-    pos_order, product, stock_move) the reverse direction is
-    enforced here too: a Hasso id already mapped to a DIFFERENT
-    Odoo id is a loud refusal, not a silent second row.
-    ``customer_contact`` rows are exempt by design — several
-    children fold under one parent."""
+    pos_order, product, stock_move, supplier, purchase_order) the
+    reverse direction is enforced here too: a Hasso id already
+    mapped to a DIFFERENT Odoo id is a loud refusal, not a
+    silent second row. ``customer_contact`` rows are exempt by
+    design — several children fold under one parent."""
     if entity_type in (
         ENTITY_CUSTOMER,
         ENTITY_INVOICE,
         ENTITY_POS_ORDER,
         ENTITY_PRODUCT,
         ENTITY_STOCK_MOVE,
+        ENTITY_SUPPLIER,
+        ENTITY_PURCHASE_ORDER,
     ):
         clash = session.scalar(
             select(OdooLink).where(
@@ -603,6 +671,19 @@ def _save_summary(
             "skipped_total": report.stock_moves.skipped_total,
             "missing_links": len(report.stock_moves.missing_links),
             "matched": report.stock_moves.matched,
+        },
+        "suppliers": {
+            "linked_total": report.suppliers.linked_total,
+            "skipped_total": report.suppliers.skipped_total,
+            "missing_links": len(report.suppliers.missing_links),
+            "matched": report.suppliers.matched,
+        },
+        "purchase_orders": {
+            "linked_total": report.purchase_orders.linked_total,
+            "skipped_total": report.purchase_orders.skipped_total,
+            "bills_seen_total": report.purchase_orders.bills_seen,
+            "missing_links": len(report.purchase_orders.missing_links),
+            "matched": report.purchase_orders.matched,
         },
         "balances": {
             "checked": report.balances_checked,
@@ -990,6 +1071,186 @@ def _move_skip_detail(row: dict) -> str:
     )
 
 
+def _supplier_fields(row: dict) -> tuple[dict, list[str]]:
+    """Map one res.partner row to Supplier fields. Returns
+    (fields, truncation notes). Same caps and address rule as
+    customers (3A-2); there is no notes field on Supplier, so
+    the partner comment is not mapped at all."""
+    name, name_truncated = truncate_text(
+        (row.get("name") or "").strip(), CUSTOMER_NAME_CAP
+    )
+    address, address_truncated = compose_address(row)
+    truncations: list[str] = []
+    if name_truncated:
+        truncations.append("name cut at 160 chars")
+    if address_truncated:
+        truncations.append("address cut at 500 chars")
+    phone = (row.get("phone") or "").strip() or None
+    if phone and len(phone) > 32:
+        phone, _ = truncate_text(phone, 32)
+        truncations.append("phone cut at 32 chars")
+    email = (row.get("email") or "").strip() or None
+    return {
+        "name": name,
+        "email": email,
+        "phone": phone,
+        "address": address,
+        "is_active": bool(row.get("active", True)),
+    }, truncations
+
+
+def _purchase_order_fields(row: dict, *, supplier_id: UUID) -> dict:
+    """Map one purchase.order row to PurchaseOrder fields.
+    Raises OdooPolicyError on unmappable money, currency or
+    state — loudly, never guessed. The header total is the
+    UNSIGNED `amount_total` in the order's own currency (the
+    3A-3 rule — `purchase.order` carries no signed total);
+    `invoice_status` is read by the caller but intentionally NOT
+    mapped (billing is derived from Hasso's own vendor bills,
+    which are not imported)."""
+    status = map_purchase_order_state(
+        row.get("state"), row.get("receipt_status")
+    )
+    code = currency_code(row.get("currency_id"))
+    total = money_decimal(row.get("amount_total"))
+    return {
+        "supplier_id": supplier_id,
+        "order_number": (row.get("name") or "").strip(),
+        "status": status,
+        "currency_code": code,
+        "total": total,
+        "created_at": odoo_datetime_to_datetime(row.get("date_order")),
+    }
+
+
+def _purchase_order_line_fields(
+    line: dict,
+    *,
+    product_id: UUID,
+    resolver: UomResolver,
+    product_uom_id: int,
+) -> dict | None:
+    """Map one purchase.order.line row to PurchaseOrderLine
+    fields.
+
+    Returns the field dict, or None when the line changes
+    nothing Hasso can observe (a quantity that is zero, or that
+    converts to zero at 3dp) — the caller skips it + counts it.
+    Raises OdooPolicyError on an unmappable quantity, price or
+    UoM — loudly, never guessed. Quantities convert into the
+    product's default UoM through the 3B-2 resolver (factor
+    ratio, same family only); the unit cost is the EFFECTIVE
+    price — the discount folded in first
+    (``price_unit * (1 - discount/100)``) — converted by the
+    INVERSE ratio (3B-3 scan §6: a price per Dozen becomes a
+    price per Unit by dividing by 12). `qty_received` converts
+    the same way as the ordered quantity."""
+    odoo_id = line.get("id")
+    raw_qty = line.get("product_qty")
+    if raw_qty is None:
+        raise OdooPolicyError(
+            f"purchase order line {odoo_id} carries no quantity; "
+            "refusing to guess one"
+        )
+    try:
+        raw = float(raw_qty)
+    except (TypeError, ValueError) as exc:
+        raise OdooPolicyError(
+            f"purchase order line {odoo_id} has an unreadable "
+            f"quantity {raw_qty!r}"
+        ) from exc
+    if raw < 0:
+        raise OdooPolicyError(
+            f"purchase order line {odoo_id} has a negative quantity "
+            f"{raw}; refusing to guess a direction"
+        )
+    if raw == 0:
+        return None
+    line_uom_id = many2one_id(line.get("product_uom_id"))
+    if line_uom_id is None:
+        raise OdooPolicyError(
+            f"purchase order line {odoo_id} carries no UoM; "
+            "refusing to convert without one"
+        )
+    quantity = resolver.convert(
+        raw, from_uom_id=line_uom_id, to_uom_id=product_uom_id
+    )
+    if quantity == 0:
+        # A conversion that rounds to zero (a sub-milliunit
+        # quantity) changes nothing and would violate the
+        # quantity > 0 CHECK.
+        return None
+    try:
+        price_number = Decimal(str(line.get("price_unit")))
+        discount_number = Decimal(str(line.get("discount") or 0))
+    except (ArithmeticError, ValueError, TypeError) as exc:
+        raise OdooPolicyError(
+            f"purchase order line {odoo_id} has an unreadable "
+            f"price/discount "
+            f"({line.get('price_unit')!r} / {line.get('discount')!r})"
+        ) from exc
+    effective_price = price_number * (
+        Decimal(100) - discount_number
+    ) / Decimal(100)
+    if effective_price < 0:
+        raise OdooPolicyError(
+            f"purchase order line {odoo_id} has a negative "
+            f"effective price {effective_price} (price "
+            f"{price_number}, discount {discount_number}%); "
+            "refusing to sync a negative cost"
+        )
+    unit_cost = resolver.convert_price(
+        effective_price,
+        from_uom_id=line_uom_id,
+        to_uom_id=product_uom_id,
+    )
+    received_raw = line.get("qty_received")
+    if received_raw is None:
+        raise OdooPolicyError(
+            f"purchase order line {odoo_id} carries no received "
+            "quantity; refusing to guess one"
+        )
+    try:
+        received_number = float(received_raw)
+    except (TypeError, ValueError) as exc:
+        raise OdooPolicyError(
+            f"purchase order line {odoo_id} has an unreadable "
+            f"received quantity {received_raw!r}"
+        ) from exc
+    if received_number < 0:
+        raise OdooPolicyError(
+            f"purchase order line {odoo_id} has a negative received "
+            f"quantity {received_number}; refusing to guess"
+        )
+    received = resolver.convert(
+        received_number,
+        from_uom_id=line_uom_id,
+        to_uom_id=product_uom_id,
+    )
+    return {
+        "product_id": product_id,
+        "quantity": quantity,
+        "unit_cost": unit_cost,
+        "received_quantity": received,
+    }
+
+
+def _resolve_purchase_supplier(
+    session: Session, *, business_id: UUID, partner_odoo_id: int | None
+) -> UUID | None:
+    """The Hasso Supplier for a purchase order's Odoo partner.
+    None when the partner is not a synced supplier."""
+    if partner_odoo_id is None:
+        return None
+    link = _find_link(
+        session,
+        business_id=business_id,
+        entity_type=ENTITY_SUPPLIER,
+        odoo_id=partner_odoo_id,
+    )
+    return link.hasso_id if link is not None else None
+
+
 # ---------------------------------------------------------------------------
 # Paged reading
 # ---------------------------------------------------------------------------
@@ -1105,6 +1366,33 @@ class UomResolver:
         raise OdooPolicyError(
             f"UoM chain for {uom_id} does not terminate within 20 "
             "links; refusing to convert without a family reference"
+        )
+
+    def convert_price(
+        self, price: object, *, from_uom_id: int, to_uom_id: int
+    ) -> Decimal:
+        """A unit price from one UoM into another of the same
+        family — the INVERSE ratio of `convert` (3B-3 scan §6:
+        a price per Dozen becomes a price per Unit by dividing
+        by the factor ratio). Same UoM in/out is a no-op (no
+        factor read). A different family refuses loudly — the
+        sync never guesses a conversion. The caller folds the
+        line discount into the price first."""
+        if from_uom_id == to_uom_id:
+            return money_decimal(price)
+        from_row = self._row(from_uom_id)
+        to_row = self._row(to_uom_id)
+        if self._reference_id(from_uom_id) != self._reference_id(to_uom_id):
+            raise OdooPolicyError(
+                f"UoM {from_uom_id} ({from_row.get('name')}) and "
+                f"UoM {to_uom_id} ({to_row.get('name')}) are in "
+                "different families; refusing to convert between "
+                "them (map closed in 3B-2)"
+            )
+        return convert_unit_price(
+            price,
+            from_factor=from_row.get("factor"),
+            to_factor=to_row.get("factor"),
         )
 
     def convert(
@@ -2387,6 +2675,524 @@ def _resolve_invoice_customer(
     return folded.hasso_id if folded is not None else None
 
 
+def _sync_suppliers(
+    session: Session,
+    *,
+    business_id: UUID,
+    client: OdooClient,
+    report: SyncReport,
+) -> str | None:
+    """Sync suppliers (3B-3) on the customer sync's contract:
+    explicit pinned fields, ``order="id"``, ``search_count``
+    before reading, incremental ``write_date`` watermark + count
+    matching + diff report, and the per-row existence check
+    (3A-3). Read-only: no Odoo write method is ever called.
+
+    The watermark key is ``res.partner.supplier`` — NOT the
+    customers' ``res.partner`` key. Both streams read the same
+    model under different domains; sharing the key would let
+    one stream's watermark hide the other's rows (a supplier-only
+    change never moves the customer domain's watermark). A
+    partner that is both customer and supplier syncs in both
+    streams — separate tables, no conflict. A supplier's child
+    contacts are skipped + counted: ``Supplier`` has no notes
+    field to fold them into (the customer fold policy does not
+    apply here)."""
+    from app.odoo_contracts import MODEL_CONTRACTS
+
+    watermark = _get_watermark(
+        session, business_id=business_id, model="res.partner.supplier"
+    )
+    domain = list(SUPPLIER_DOMAIN)
+    if watermark:
+        domain.append(("write_date", ">", watermark))
+    total = client.execute_kw(
+        "res.partner", "search_count", [SUPPLIER_DOMAIN], {}
+    )
+    report.suppliers.odoo_total = int(total)
+    rows = _read_pages(
+        client,
+        model="res.partner",
+        domain=domain,
+        fields=list(MODEL_CONTRACTS["res.partner"].keys()),
+    )
+    new_watermark = _max_write_date(rows, watermark)
+    for row in rows:
+        odoo_id = int(row["id"])
+        if many2one_id(row.get("parent_id")) is not None:
+            report.suppliers.skipped += 1
+            report.diffs.append(
+                SyncDiff(
+                    entity="supplier",
+                    odoo_id=odoo_id,
+                    action="skipped",
+                    detail=(
+                        "child contact of a supplier — Supplier "
+                        "has no notes field to fold it into"
+                    ),
+                )
+            )
+            continue
+        fields, truncations = _supplier_fields(row)
+        link = _find_link(
+            session,
+            business_id=business_id,
+            entity_type=ENTITY_SUPPLIER,
+            odoo_id=odoo_id,
+        )
+        if link is None:
+            supplier = Supplier(business_id=business_id, **fields)
+            session.add(supplier)
+            session.flush()
+            _create_link(
+                session,
+                business_id=business_id,
+                entity_type=ENTITY_SUPPLIER,
+                odoo_id=odoo_id,
+                hasso_id=supplier.id,
+            )
+            report.suppliers.created += 1
+            detail = f"supplier {fields['name']!r} created"
+            if truncations:
+                detail += f" ({'; '.join(truncations)})"
+            report.diffs.append(
+                SyncDiff(
+                    entity="supplier",
+                    odoo_id=odoo_id,
+                    action="created",
+                    detail=detail,
+                )
+            )
+            continue
+        supplier = session.get(Supplier, link.hasso_id)
+        if supplier is None or supplier.business_id != business_id:
+            raise OdooSyncError(
+                f"link for Odoo partner {odoo_id} points at a missing "
+                "or foreign Supplier; refusing to recreate silently"
+            )
+        changed = [
+            key
+            for key, value in fields.items()
+            if getattr(supplier, key) != value
+        ]
+        if changed:
+            for key, value in fields.items():
+                setattr(supplier, key, value)
+            session.flush()
+            report.suppliers.updated += 1
+            report.diffs.append(
+                SyncDiff(
+                    entity="supplier",
+                    odoo_id=odoo_id,
+                    action="updated",
+                    detail=f"fields changed: {', '.join(sorted(changed))}",
+                )
+            )
+    report.suppliers.linked_total = _link_count(
+        session, business_id=business_id, entity_type=ENTITY_SUPPLIER
+    )
+    # Current-state reconciliation (same reason as customers):
+    # a row can move from skipped to linked (a child contact's
+    # parent gains a supplier rank), so the totals are derived
+    # from what Hasso holds NOW against the live domain.
+    report.suppliers.skipped_total = (
+        report.suppliers.odoo_total - report.suppliers.linked_total
+    )
+    # Per-row existence check (3A-3): same hole as customers.
+    _report_missing_links(
+        report.suppliers,
+        entity="supplier",
+        missing=_missing_link_ids(
+            client,
+            model="res.partner",
+            domain=SUPPLIER_DOMAIN,
+            linked_ids=_link_ids(
+                session, business_id=business_id, entity_type=ENTITY_SUPPLIER
+            ),
+        ),
+        report=report,
+    )
+    return new_watermark
+
+
+def _sync_purchase_orders(
+    session: Session,
+    *,
+    business_id: UUID,
+    client: OdooClient,
+    report: SyncReport,
+) -> tuple[str | None, str | None]:
+    """Sync purchase orders (3B-3) on the invoice sync's
+    contract: explicit pinned fields, ``order="id"``,
+    ``search_count`` before reading, lines in one batched read,
+    incremental ``write_date`` watermark + count matching + diff
+    report, and the per-row existence check (3A-3). Read-only:
+    no Odoo write method is ever called.
+
+    Returns ``(purchase_order_watermark, vendor_bill_watermark)``
+    — the vendor bills are a second stream inside this function
+    (their own watermark key, ``account.move.purchase_bills``),
+    because they are account.move rows read on their own domain
+    and must not share the invoice stream's ``account.move`` key.
+
+    Vendor bills (``in_invoice`` / ``in_refund``) are counted
+    live and reported as ``vendor_bill_seen`` diffs, never
+    imported — Hasso has no vendor-bill model and the
+    customer-invoice stream must stay clean. The live bill count
+    is reported on the purchase counts as ``bills_seen``; it
+    never enters the purchase-order count reconciliation (bills
+    are account.move rows, not purchase.order rows)."""
+    from app.odoo_contracts import MODEL_CONTRACTS
+
+    watermark = _get_watermark(
+        session, business_id=business_id, model="purchase.order"
+    )
+    domain = list(PURCHASE_DOMAIN)
+    if watermark:
+        domain.append(("write_date", ">", watermark))
+    total = client.execute_kw(
+        "purchase.order", "search_count", [PURCHASE_DOMAIN], {}
+    )
+    report.purchase_orders.odoo_total = int(total)
+    rows = _read_pages(
+        client,
+        model="purchase.order",
+        domain=domain,
+        fields=list(MODEL_CONTRACTS["purchase.order"].keys()),
+    )
+    new_watermark = _max_write_date(rows, watermark)
+    # Vendor bills, incremental on their own watermark: only
+    # newly seen / changed bills get a diff entry, so the second
+    # run stays empty — the live count below is authoritative.
+    bill_watermark = _get_watermark(
+        session, business_id=business_id, model="account.move.purchase_bills"
+    )
+    bill_domain = list(PURCHASE_BILL_DOMAIN)
+    if bill_watermark:
+        bill_domain.append(("write_date", ">", bill_watermark))
+    bill_rows = _read_pages(
+        client,
+        model="account.move",
+        domain=bill_domain,
+        fields=["id", "name", "move_type", "amount_total_signed", "write_date"],
+    )
+    new_bill_watermark = _max_write_date(bill_rows, bill_watermark)
+    for bill in bill_rows:
+        report.diffs.append(
+            SyncDiff(
+                entity="purchase_order",
+                odoo_id=int(bill["id"]),
+                action="vendor_bill_seen",
+                detail=(
+                    f"{bill.get('move_type')} {bill.get('name')} seen, "
+                    "NOT imported — Hasso has no vendor-bill model; "
+                    f"signed total {bill.get('amount_total_signed')}"
+                ),
+            )
+        )
+    report.purchase_orders.bills_seen = int(
+        client.execute_kw(
+            "account.move", "search_count", [PURCHASE_BILL_DOMAIN], {}
+        )
+    )
+    # One batched read for every order line on this page (the
+    # invoice pattern: ids collected from the header rows).
+    line_ids: list[int] = []
+    for row in rows:
+        value = row.get("order_line") or []
+        line_ids.extend(int(line_id) for line_id in value)
+    lines_by_order: dict[int, list[dict]] = {}
+    if line_ids:
+        all_lines = client.execute_kw(
+            "purchase.order.line",
+            "read",
+            [line_ids],
+            {"fields": list(MODEL_CONTRACTS["purchase.order.line"].keys())},
+        )
+        for line in all_lines:
+            order_id = many2one_id(line.get("order_id"))
+            if order_id is None:
+                continue
+            lines_by_order.setdefault(order_id, []).append(line)
+    # One batched read for the products these lines touch — the
+    # resolver needs each product's default UoM id (the line's
+    # product_uom may differ from it, 3B-2 scan §5).
+    product_ids = {
+        many2one_id(line.get("product_id"))
+        for lines in lines_by_order.values()
+        for line in lines
+    }
+    product_ids.discard(None)
+    product_uoms: dict[int, int | None] = {}
+    if product_ids:
+        product_rows = client.execute_kw(
+            "product.product",
+            "read",
+            [sorted(product_ids)],
+            {"fields": ["id", "uom_id"]},
+        )
+        for product_row in product_rows:
+            product_uoms[int(product_row["id"])] = many2one_id(
+                product_row.get("uom_id")
+            )
+    resolver = UomResolver(client)
+    for row in rows:
+        odoo_id = int(row["id"])
+        if not row.get("name") or row.get("name") == "/":
+            # POs are numbered at creation, so a nameless row is
+            # defensive only (same rule as invoice drafts, 3A-2):
+            # Hasso's order_number is unique per business, so an
+            # unnamed order has no number to sync under.
+            report.purchase_orders.skipped += 1
+            report.diffs.append(
+                SyncDiff(
+                    entity="purchase_order",
+                    odoo_id=odoo_id,
+                    action="skipped",
+                    detail=(
+                        "unnamed purchase order — no order number "
+                        "yet; syncs when numbered"
+                    ),
+                )
+            )
+            continue
+        partner_odoo_id = many2one_id(row.get("partner_id"))
+        if partner_odoo_id is None:
+            report.purchase_orders.skipped += 1
+            report.diffs.append(
+                SyncDiff(
+                    entity="purchase_order",
+                    odoo_id=odoo_id,
+                    action="skipped",
+                    detail=(
+                        f"{row.get('name')}: no supplier partner — "
+                        "the Hasso supplier FK cannot be satisfied"
+                    ),
+                )
+            )
+            continue
+        supplier_id = _resolve_purchase_supplier(
+            session, business_id=business_id, partner_odoo_id=partner_odoo_id
+        )
+        if supplier_id is None:
+            report.purchase_orders.skipped += 1
+            report.diffs.append(
+                SyncDiff(
+                    entity="purchase_order",
+                    odoo_id=odoo_id,
+                    action="skipped",
+                    detail=(
+                        f"{row.get('name')}: partner Odoo "
+                        f"#{partner_odoo_id} is not a synced supplier"
+                    ),
+                )
+            )
+            continue
+        line_dicts: list[dict] = []
+        for line in lines_by_order.get(odoo_id, []):
+            if line.get("display_type"):
+                # Section / subsection / note: no product, no
+                # quantity Hasso can hold — skipped, counted.
+                report.lines_filtered += 1
+                continue
+            product_odoo_id = many2one_id(line.get("product_id"))
+            if product_odoo_id is None:
+                report.lines_filtered += 1
+                continue
+            product_link = _find_link(
+                session,
+                business_id=business_id,
+                entity_type=ENTITY_PRODUCT,
+                odoo_id=product_odoo_id,
+            )
+            if product_link is None:
+                report.lines_filtered += 1
+                report.diffs.append(
+                    SyncDiff(
+                        entity="purchase_order",
+                        odoo_id=odoo_id,
+                        action="line_skipped",
+                        detail=(
+                            f"line {line.get('id')}: product Odoo "
+                            f"#{product_odoo_id} is not a synced "
+                            "product"
+                        ),
+                    )
+                )
+                continue
+            if product_odoo_id not in product_uoms:
+                report.lines_filtered += 1
+                report.diffs.append(
+                    SyncDiff(
+                        entity="purchase_order",
+                        odoo_id=odoo_id,
+                        action="line_skipped",
+                        detail=(
+                            f"line {line.get('id')}: product Odoo "
+                            f"#{product_odoo_id} is not readable in "
+                            "Odoo (archived?) — the line cannot be "
+                            "converted without its default UoM"
+                        ),
+                    )
+                )
+                continue
+            product_uom_id = product_uoms[product_odoo_id]
+            if product_uom_id is None:
+                report.lines_filtered += 1
+                report.diffs.append(
+                    SyncDiff(
+                        entity="purchase_order",
+                        odoo_id=odoo_id,
+                        action="line_skipped",
+                        detail=(
+                            f"line {line.get('id')}: product Odoo "
+                            f"#{product_odoo_id} carries no default "
+                            "UoM — the line cannot be converted"
+                        ),
+                    )
+                )
+                continue
+            fields = _purchase_order_line_fields(
+                line,
+                product_id=product_link.hasso_id,
+                resolver=resolver,
+                product_uom_id=product_uom_id,
+            )
+            if fields is None:
+                # Zero quantity (or converts to zero at 3dp):
+                # legal in Odoo, illegal in Hasso (quantity > 0
+                # CHECK) — skipped, counted, never silently.
+                report.lines_filtered += 1
+                continue
+            line_dicts.append(fields)
+        header = _purchase_order_fields(row, supplier_id=supplier_id)
+        link = _find_link(
+            session,
+            business_id=business_id,
+            entity_type=ENTITY_PURCHASE_ORDER,
+            odoo_id=odoo_id,
+        )
+        if link is None:
+            order = PurchaseOrder(business_id=business_id, **header)
+            session.add(order)
+            session.flush()
+            for line_fields in line_dicts:
+                session.add(
+                    PurchaseOrderLine(
+                        business_id=business_id,
+                        purchase_order_id=order.id,
+                        **line_fields,
+                    )
+                )
+            session.flush()
+            _create_link(
+                session,
+                business_id=business_id,
+                entity_type=ENTITY_PURCHASE_ORDER,
+                odoo_id=odoo_id,
+                hasso_id=order.id,
+            )
+            report.purchase_orders.created += 1
+            report.diffs.append(
+                SyncDiff(
+                    entity="purchase_order",
+                    odoo_id=odoo_id,
+                    action="created",
+                    detail=(
+                        f"purchase order {header['order_number']} "
+                        f"created ({len(line_dicts)} lines)"
+                    ),
+                )
+            )
+            continue
+        order = session.get(PurchaseOrder, link.hasso_id)
+        if order is None or order.business_id != business_id:
+            raise OdooSyncError(
+                f"link for Odoo purchase order {odoo_id} points at a "
+                "missing or foreign PurchaseOrder; refusing to "
+                "recreate silently"
+            )
+        changed = [
+            key
+            for key, value in header.items()
+            if _field_changed(getattr(order, key), value)
+        ]
+        current_lines = [
+            {
+                "product_id": line.product_id,
+                "quantity": line.quantity,
+                "unit_cost": line.unit_cost,
+                "received_quantity": line.received_quantity,
+            }
+            for line in order.lines
+        ]
+        new_lines = [
+            {
+                "product_id": line_fields["product_id"],
+                "quantity": line_fields["quantity"],
+                "unit_cost": line_fields["unit_cost"],
+                "received_quantity": line_fields["received_quantity"],
+            }
+            for line_fields in line_dicts
+        ]
+        if changed or current_lines != new_lines:
+            for key, value in header.items():
+                setattr(order, key, value)
+            order.lines.clear()
+            for line_fields in line_dicts:
+                session.add(
+                    PurchaseOrderLine(
+                        business_id=business_id,
+                        purchase_order_id=order.id,
+                        **line_fields,
+                    )
+                )
+            session.flush()
+            report.purchase_orders.updated += 1
+            detail = "purchase order updated"
+            if changed:
+                detail += f" (header: {', '.join(sorted(changed))})"
+            if current_lines != new_lines:
+                detail += f" ({len(new_lines)} lines replaced)"
+            report.diffs.append(
+                SyncDiff(
+                    entity="purchase_order",
+                    odoo_id=odoo_id,
+                    action="updated",
+                    detail=detail,
+                )
+            )
+    report.purchase_orders.linked_total = _link_count(
+        session, business_id=business_id, entity_type=ENTITY_PURCHASE_ORDER
+    )
+    # Current-state reconciliation (same reason as invoices):
+    # vendor bills are NOT part of this equality — they are
+    # account.move rows, counted live as `bills_seen` above.
+    report.purchase_orders.skipped_total = (
+        report.purchase_orders.odoo_total
+        - report.purchase_orders.linked_total
+    )
+    # Per-row existence check (3A-3): same hole as invoices — a
+    # deletion absorbed by existing skip-slack is invisible to
+    # the remainder, so the missing id is checked directly.
+    _report_missing_links(
+        report.purchase_orders,
+        entity="purchase_order",
+        missing=_missing_link_ids(
+            client,
+            model="purchase.order",
+            domain=PURCHASE_DOMAIN,
+            linked_ids=_link_ids(
+                session,
+                business_id=business_id,
+                entity_type=ENTITY_PURCHASE_ORDER,
+            ),
+        ),
+        report=report,
+    )
+    return new_watermark, new_bill_watermark
+
+
 # ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
@@ -2428,6 +3234,12 @@ def sync_business(
         client=client,
         report=report,
     )
+    supplier_watermark = _sync_suppliers(
+        session,
+        business_id=business_id,
+        client=client,
+        report=report,
+    )
     invoice_watermark = _sync_invoices(
         session,
         business_id=business_id,
@@ -2452,6 +3264,14 @@ def sync_business(
         client=client,
         report=report,
     )
+    purchase_order_watermark, purchase_bill_watermark = (
+        _sync_purchase_orders(
+            session,
+            business_id=business_id,
+            client=client,
+            report=report,
+        )
+    )
     _check_stock_balances(
         session,
         business_id=business_id,
@@ -2464,6 +3284,13 @@ def sync_business(
             business_id=business_id,
             model="res.partner",
             value=customer_watermark,
+        )
+    if supplier_watermark is not None:
+        _set_watermark(
+            session,
+            business_id=business_id,
+            model="res.partner.supplier",
+            value=supplier_watermark,
         )
     if invoice_watermark is not None:
         _set_watermark(
@@ -2492,6 +3319,20 @@ def sync_business(
             business_id=business_id,
             model="stock.move",
             value=stock_move_watermark,
+        )
+    if purchase_order_watermark is not None:
+        _set_watermark(
+            session,
+            business_id=business_id,
+            model="purchase.order",
+            value=purchase_order_watermark,
+        )
+    if purchase_bill_watermark is not None:
+        _set_watermark(
+            session,
+            business_id=business_id,
+            model="account.move.purchase_bills",
+            value=purchase_bill_watermark,
         )
     _save_summary(session, business_id=business_id, report=report)
     session.flush()

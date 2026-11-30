@@ -32,6 +32,19 @@ and no ``uom_type`` field in Odoo 19 (the UoM family is the
 ``relative_uom_id`` chain), and ``product.product`` is pinned
 without ``reordering_min_qty`` (the API user cannot read it —
 it needs the orderpoint model).
+
+The purchase entries (``purchase.order`` /
+``purchase.order.line``) come from the 3B-3 field scan
+(``3b3-purchase-field-scan.md``) — live ``fields_get`` reads on
+the same demo instance after installing ``purchase`` (+
+``purchase_stock``). Two findings from that scan shape the
+contract: ``purchase.order`` has NO ``done`` state in Odoo 19
+(the plan's assumed ``done`` does not exist — the state map is
+``draft`` / ``sent`` / ``to approve`` / ``purchase`` /
+``cancel`` plus ``receipt_status``), and ``purchase.order``
+carries no ``amount_total_signed`` (the unsigned ``amount_total``
+is the only money Hasso stores, the 3A-3 rule). Product lines
+carry ``display_type = False``, not ``'product'``.
 """
 from __future__ import annotations
 
@@ -203,6 +216,43 @@ MODEL_CONTRACTS: dict[str, dict[str, str]] = {
         "factor": "float",
         "relative_factor": "float",
         "relative_uom_id": "many2one",
+    },
+    # Purchase orders (3B-3 scan, `3b3-purchase-field-scan.md` —
+    # live fields_get after installing purchase on the demo
+    # instance, Odoo 19): 85 live fields on purchase.order, 60
+    # on purchase.order.line; only the fields the sync reads are
+    # pinned. `order_line` is the one2many the sync reads for the
+    # batched line fetch (the invoice pattern). `invoice_status`
+    # is pinned because the sync reads it — it is intentionally
+    # NOT mapped (billing is derived from Hasso's own vendor
+    # bills, which are not imported). `receipt_status` drives
+    # the received / partially_received Hasso statuses; it is
+    # False on some confirmed demo orders and the map treats
+    # False as pending (scan §5).
+    "purchase.order": {
+        "id": "integer",
+        "name": "char",
+        "state": "selection",
+        "receipt_status": "selection",
+        "invoice_status": "selection",
+        "date_order": "datetime",
+        "partner_id": "many2one",
+        "currency_id": "many2one",
+        "amount_total": "monetary",
+        "order_line": "one2many",
+        "company_id": "many2one",
+        "write_date": "datetime",
+    },
+    "purchase.order.line": {
+        "id": "integer",
+        "order_id": "many2one",
+        "product_id": "many2one",
+        "display_type": "selection",
+        "product_qty": "float",
+        "qty_received": "float",
+        "price_unit": "float",
+        "discount": "float",
+        "product_uom_id": "many2one",
     },
 }
 

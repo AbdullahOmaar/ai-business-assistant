@@ -13,13 +13,16 @@ import pytest
 from app.odoo_policies import (
     KNOWN_LOCATION_USAGES,
     KNOWN_PAYMENT_STATES,
+    KNOWN_RECEIPT_STATUSES,
     OdooPolicyError,
     classify_stock_move,
+    convert_unit_price,
     convert_uom_quantity,
     currency_code,
     line_discount_amount,
     map_invoice_state,
     map_pos_order_state,
+    map_purchase_order_state,
     money_decimal,
     odoo_datetime_to_datetime,
     pos_order_line_description,
@@ -123,6 +126,72 @@ def test_pos_unknown_state_refuses_instead_of_guessing():
     for bad in ("invoiced", "posted", "open", "", None, 42):
         with pytest.raises(OdooPolicyError):
             map_pos_order_state(bad)
+
+
+# ---------------------------------------------------------------------------
+# Purchase order state map (3B-3): draft/sent/to approve -> draft,
+# purchase + receipt -> approved/partially_received/received,
+# cancel -> cancelled. There is NO "done" purchase state in Odoo
+# 19, and invoice_status is deliberately NOT an input.
+# ---------------------------------------------------------------------------
+
+
+def test_purchase_state_map_is_closed():
+    assert map_purchase_order_state("draft") == "draft"
+    assert map_purchase_order_state("sent") == "draft"
+    assert map_purchase_order_state("to approve") == "draft"
+    assert map_purchase_order_state("cancel") == "cancelled"
+    # A confirmed order maps by its receipt roll-up; False (live
+    # on demo orders) counts as pending.
+    assert map_purchase_order_state("purchase") == "approved"
+    assert map_purchase_order_state("purchase", False) == "approved"
+    assert map_purchase_order_state("purchase", "pending") == "approved"
+    assert (
+        map_purchase_order_state("purchase", "partial")
+        == "partially_received"
+    )
+    assert map_purchase_order_state("purchase", "full") == "received"
+
+
+def test_purchase_unknown_state_or_receipt_refuses():
+    for bad in ("done", "posted", "open", "", None, 42):
+        with pytest.raises(OdooPolicyError):
+            map_purchase_order_state(bad)
+    for bad_receipt in ("weird", "done", "", 42):
+        with pytest.raises(OdooPolicyError):
+            map_purchase_order_state("purchase", bad_receipt)
+
+
+def test_known_receipt_statuses_are_documented():
+    assert KNOWN_RECEIPT_STATUSES == {"pending", "partial", "full"}
+
+
+def test_convert_unit_price_uses_the_inverse_factor_ratio():
+    # The scan §6 worked example: 10 Dozens @ 250.50 -> 120 Units
+    # @ 20.88 (250.50 / 12 = 20.875 -> 20.88, ROUND_HALF_UP).
+    assert convert_unit_price(
+        "250.50", from_factor=12.0, to_factor=1.0
+    ) == Decimal("20.88")
+    assert convert_unit_price(
+        "240", from_factor=12.0, to_factor=1.0
+    ) == Decimal("20.00")
+    # Same UoM in/out: the price is already per that UoM.
+    assert convert_unit_price(
+        "100", from_factor=1.0, to_factor=1.0
+    ) == Decimal("100.00")
+    # kg -> g divides by 1000 the other way: a price per kg of
+    # 5000 becomes 5.00 per gram.
+    assert convert_unit_price(
+        "5000", from_factor=1000.0, to_factor=1.0
+    ) == Decimal("5.00")
+
+
+def test_convert_unit_price_refuses_a_non_positive_factor():
+    for bad in (0, -12.0, None, "x"):
+        with pytest.raises(OdooPolicyError):
+            convert_unit_price("10", from_factor=bad, to_factor=1.0)
+        with pytest.raises(OdooPolicyError):
+            convert_unit_price("10", from_factor=1.0, to_factor=bad)
 
 
 # ---------------------------------------------------------------------------
