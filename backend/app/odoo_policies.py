@@ -1,0 +1,191 @@
+"""Odoo -> Hasso field policies (Phase 3 task 3A-2).
+
+Pure functions only — no transport, no database. Every rule here
+comes from the D4 study (``d4-odoo-study.md``) or the Phase 3 plan:
+
+- Address composition: Odoo's address is split (street/street2/
+  city/zip/state/country); Hasso keeps one text field.
+- HTML stripping: Odoo ``comment``/``narration`` are HTML; Hasso
+  notes are plain text.
+- Truncation: Hasso caps are hard (Customer.name 160, address 500,
+  notes 1000; Invoice.notes 2000; InvoiceLine.description 300).
+  The rule is a hard cut at the cap — no ellipsis, no guessing —
+  and the caller records every truncation in the sync diff report.
+- State map (PROVISIONAL — 3A-3 closes it with synthetic data):
+  draft -> draft, posted -> issued, cancel -> void. An unknown
+  state fails loudly; the sync never guesses a status.
+- Money: Odoo floats -> Decimal with ROUND_HALF_UP (2dp money,
+  3dp quantity). The invoice ``discount_total`` has no header field
+  in Odoo — it is computed from the lines (quantity x unit price x
+  discount %) and is informational only: the discount is already
+  inside ``price_subtotal``/``amount_untaxed``.
+- Dates: Odoo dates ("2026-11-28") become datetimes at midnight
+  UTC. (Business-timezone midnight is a later refinement; the
+  study records midnight in the business timezone as the target.)
+- Currency: ``currency_id`` arrives as [id, "USD"] — the name IS
+  the ISO code. A missing currency fails loudly; money is never
+  synced without its currency.
+"""
+from __future__ import annotations
+
+import html as html_module
+from datetime import UTC, datetime
+from decimal import ROUND_HALF_UP, Decimal
+from html.parser import HTMLParser
+
+#: Hasso field caps the policies must respect (mirrors the models).
+CUSTOMER_NAME_CAP = 160
+CUSTOMER_ADDRESS_CAP = 500
+CUSTOMER_NOTES_CAP = 1000
+INVOICE_NOTES_CAP = 2000
+LINE_DESCRIPTION_CAP = 300
+
+#: Provisional Odoo state -> Hasso Invoice.status map (3A-3 closes it).
+INVOICE_STATE_MAP = {"draft": "draft", "posted": "issued", "cancel": "void"}
+
+
+class OdooPolicyError(ValueError):
+    """A mapping refusal: unknown state, missing currency, or a
+    value that cannot be represented in Hasso. Designed, never a
+    silent default."""
+
+
+class _TextExtractor(HTMLParser):
+    """Collects visible text from an HTML fragment."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self._parts: list[str] = []
+
+    def handle_data(self, data: str) -> None:
+        self._parts.append(data)
+
+    def text(self) -> str:
+        return "".join(self._parts)
+
+
+def strip_html(value: object) -> str:
+    """HTML fragment -> plain text: tags removed, entities
+    unescaped, whitespace collapsed. ``False``/``None``/empty ->
+    empty string."""
+    if not value or not isinstance(value, str):
+        return ""
+    text = _TextExtractor()
+    text.feed(value)
+    text.close()
+    collapsed = " ".join(text.text().split())
+    return html_module.unescape(collapsed)
+
+
+def truncate_text(value: str, cap: int) -> tuple[str, bool]:
+    """Hard cut at ``cap`` characters. Returns (value, truncated).
+    No ellipsis — the full text still lives in Odoo."""
+    if len(value) <= cap:
+        return value, False
+    return value[:cap], True
+
+
+def many2one_name(value: object) -> str | None:
+    """Odoo many2one [id, "Name"] -> "Name"; ``False`` -> None."""
+    if isinstance(value, (list, tuple)) and len(value) == 2:
+        return str(value[1]) if value[1] else None
+    return None
+
+
+def many2one_id(value: object) -> int | None:
+    """Odoo many2one [id, "Name"] -> id; ``False`` -> None."""
+    if isinstance(value, (list, tuple)) and len(value) == 2:
+        try:
+            return int(value[0])
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+def compose_address(row: dict) -> tuple[str | None, bool]:
+    """Compose Hasso's single address text from Odoo's split
+    fields: street, street2, city, state name, zip, country name —
+    in that order, skipping empties. Returns (address, truncated).
+    ``None`` when every part is empty."""
+    parts: list[str] = []
+    for key in ("street", "street2", "city"):
+        value = row.get(key)
+        if isinstance(value, str) and value.strip():
+            parts.append(value.strip())
+    state = many2one_name(row.get("state_id"))
+    if state:
+        parts.append(state)
+    zip_code = row.get("zip")
+    if isinstance(zip_code, str) and zip_code.strip():
+        parts.append(zip_code.strip())
+    country = many2one_name(row.get("country_id"))
+    if country:
+        parts.append(country)
+    if not parts:
+        return None, False
+    return truncate_text(", ".join(parts), CUSTOMER_ADDRESS_CAP)
+
+
+def map_invoice_state(state: object) -> str:
+    """Odoo account.move.state -> Hasso Invoice.status. Unknown
+    states fail loudly (3A-3 closes the map with synthetic data)."""
+    if isinstance(state, str) and state in INVOICE_STATE_MAP:
+        return INVOICE_STATE_MAP[state]
+    raise OdooPolicyError(
+        f"unknown Odoo invoice state '{state}'; refusing to guess a "
+        "Hasso status (3A-3 closes this map)"
+    )
+
+
+def currency_code(value: object) -> str:
+    """Odoo currency many2one [id, "USD"] -> "USD". The name IS the
+    ISO code (study section 3). Missing/invalid -> loud refusal."""
+    code = many2one_name(value)
+    if code and len(code) == 3:
+        return code
+    raise OdooPolicyError(
+        f"cannot determine a 3-letter currency code from {value!r}; "
+        "money is never synced without its currency"
+    )
+
+
+def money_decimal(value: object) -> Decimal:
+    """Odoo float -> Decimal(14,2), ROUND_HALF_UP."""
+    return Decimal(str(value)).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+
+
+def quantity_decimal(value: object) -> Decimal:
+    """Odoo float quantity -> Decimal(14,3), ROUND_HALF_UP."""
+    return Decimal(str(value)).quantize(
+        Decimal("0.001"), rounding=ROUND_HALF_UP
+    )
+
+
+def line_discount_amount(
+    quantity: object, unit_price: object, discount_pct: object
+) -> Decimal:
+    """One line's discount amount: quantity x unit price x pct,
+    rounded to 2dp. Odoo folds the discount into price_subtotal,
+    so this is the informational discount_total component."""
+    qty = Decimal(str(quantity))
+    price = Decimal(str(unit_price))
+    pct = Decimal(str(discount_pct or 0))
+    return (qty * price * pct / Decimal(100)).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+
+
+def odoo_date_to_datetime(value: object) -> datetime | None:
+    """Odoo date "2026-11-28" -> midnight UTC datetime.
+    ``False``/``None``/empty -> None."""
+    if not value or not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.strptime(value.strip(), "%Y-%m-%d")
+    except ValueError as exc:
+        raise OdooPolicyError(
+            f"cannot parse Odoo date {value!r} as YYYY-MM-DD"
+        ) from exc
+    return parsed.replace(tzinfo=UTC)

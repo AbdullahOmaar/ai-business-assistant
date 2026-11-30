@@ -49,6 +49,7 @@ from app.models.identity import (
     Team,
 )
 from app.models.ledger import JournalEntry, JournalLine, LedgerAccount
+from app.models.odoo import OdooLink
 from app.models.people import (
     AttendanceLink,
     AttendanceRecord,
@@ -116,6 +117,7 @@ __all__ = [
     "ModelRoutingPolicy",
     "ModelTierModel",
     "Notification",
+    "OdooLink",
     "Payment",
     "PaymentAllocation",
     "PayrollPayment",
