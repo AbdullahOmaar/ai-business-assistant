@@ -12,7 +12,8 @@ migrations on a scratch PostgreSQL database, then:
 
 - prove the catch-up path works: a database at 0022 upgraded to head
   gains every object 0023-0029 adds (including
-  ``products.reorder_point``, which 0024 adds) and lands on 0029;
+  ``products.reorder_point``, which 0024 adds) and lands on the current
+  head (pinned in exactly one place: test_ledger_schema.py);
 - reproduce the diverged-database symptom (drop the column on a
   database stamped at the old head -> 500) and prove migration 0029
   repairs it (-> 200) idempotently — 0029 is still needed for the
@@ -317,7 +318,9 @@ def _missing_gap_objects(database_url: str) -> list[str]:
 def test_upgrade_from_0022_to_head_restores_gap_objects(empty_db):
     """The live catch-up remedy, proven end to end: a database at 0022
     (production, 2026-11-30) is missing every 0023-0029 object;
-    ``alembic upgrade head`` restores all of them and lands on 0029.
+    ``alembic upgrade head`` restores all of them and lands on the
+    current head (this test asserts the catch-up, not the head number —
+    the head is pinned in test_ledger_schema.py only).
     ``products.reorder_point`` comes back via 0024 — migration 0029 is
     still required for the check constraint (and for any database
     stamped at/above 0024 without the column)."""
@@ -335,7 +338,12 @@ def test_upgrade_from_0022_to_head_restores_gap_objects(empty_db):
     upgraded = _alembic("upgrade", "head", database_url=empty_db)
     assert upgraded.returncode == 0, upgraded.stdout + upgraded.stderr
     current = _alembic("current", database_url=empty_db)
-    assert REPAIR_REVISION in current.stdout, current.stdout
+    # Head-agnostic by design (manager decision #60): the migration head
+    # is pinned in exactly one place — test_ledger_schema.py — so this
+    # catch-up test asserts the restored objects, not the head number.
+    # (0029 stays the repair revision: the check constraint it adds is
+    # asserted below.)
+    assert "(head)" in current.stdout, current.stdout
     assert _missing_gap_objects(empty_db) == []
 
     engine = create_engine(empty_db)
