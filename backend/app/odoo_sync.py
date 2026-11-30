@@ -69,6 +69,28 @@ Sync semantics (all documented decisions):
   handshake passes (``connect_business``), and only then does any
   data read happen. Flush-only persistence: the caller owns the
   transaction.
+- POS orders (3B-1, scan report ``3b1-pos-field-scan.md``): the
+  same contract as invoices, one more entity. Only non-refund
+  ``pos.order`` rows become Hasso CustomerOrders (state map
+  draft -> draft, paid -> confirmed, done -> fulfilled, cancel
+  -> cancelled, verified live). ``is_refund`` rows are COUNTED
+  and reported as seen-not-imported — a refund carries a
+  negative header total and negative quantities, which would
+  violate Hasso's nonnegative-totals and quantity CHECKs; no
+  refund ever enters a total (same frozen credit-note decision
+  as invoices). Unnamed drafts (name ``'/'``) are skipped and
+  counted, like invoice drafts. A POS order has no
+  ``amount_untaxed`` header field, so the subtotal is derived
+  as the sum of the imported lines' ``price_subtotal``; the
+  line description is ``full_product_name`` with fallback to
+  the product display name. Lines with ``qty <= 0`` are skipped
+  and counted (a zero-qty line is legal in Odoo, illegal in
+  Hasso). Walk-in orders (no partner) sync with
+  ``customer_id=None``; an order whose partner is not a synced
+  customer is skipped. A POS order invoiced in Odoo also
+  appears as an Invoice through the invoice stream (the
+  double-stream is documented, not deduplicated — the two
+  streams count their own domains).
 """
 from __future__ import annotations
 
@@ -81,7 +103,15 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.models import BusinessSetting, Customer, Invoice, InvoiceLine, OdooLink
+from app.models import (
+    BusinessSetting,
+    Customer,
+    CustomerOrder,
+    CustomerOrderLine,
+    Invoice,
+    InvoiceLine,
+    OdooLink,
+)
 from app.odoo_client import OdooClient
 from app.odoo_money import partition_customer_moves
 from app.odoo_policies import (
@@ -94,8 +124,11 @@ from app.odoo_policies import (
     line_discount_amount,
     many2one_id,
     map_invoice_state,
+    map_pos_order_state,
     money_decimal,
     odoo_date_to_datetime,
+    odoo_datetime_to_datetime,
+    pos_order_line_description,
     quantity_decimal,
     strip_html,
     truncate_text,
@@ -108,6 +141,14 @@ CUSTOMER_DOMAIN: list = [("customer_rank", ">", 0)]
 MOVE_DOMAIN: list = [("move_type", "in", ["out_invoice", "out_refund"])]
 # The refund slice of MOVE_DOMAIN, counted live for reconciliation.
 REFUND_DOMAIN: list = [("move_type", "=", "out_refund")]
+#: POS orders: the whole company scope the API user can see —
+#: company isolation is enforced server-side by the API user's
+#: record rules (3B-1 scan: an explicit company-2 domain returns
+#: 0 for the single-company API user), so no company filter is
+#: applied here; adding one would hide a scope regression.
+POS_DOMAIN: list = []
+# The refund slice of POS_DOMAIN, counted live for reconciliation.
+REFUND_POS_DOMAIN: list = [("is_refund", "=", True)]
 
 #: Read page size (the study's pagination pattern).
 PAGE_SIZE = 100
@@ -120,6 +161,7 @@ LAST_SYNC_REPORT_KEY = "odoo.last_sync_report"
 ENTITY_CUSTOMER = "customer"
 ENTITY_INVOICE = "invoice"
 ENTITY_CUSTOMER_CONTACT = "customer_contact"
+ENTITY_POS_ORDER = "pos_order"
 
 #: Contact-line marker: "[Odoo #<id>]" makes a folded line
 #: findable and replaceable on later changes.
@@ -225,12 +267,17 @@ class SyncReport:
     ran_at: str
     customers: EntityCounts = field(default_factory=EntityCounts)
     invoices: EntityCounts = field(default_factory=EntityCounts)
+    pos_orders: EntityCounts = field(default_factory=EntityCounts)
     diffs: list[SyncDiff] = field(default_factory=list)
     lines_filtered: int = 0
 
     @property
     def matched(self) -> bool:
-        return self.customers.matched and self.invoices.matched
+        return (
+            self.customers.matched
+            and self.invoices.matched
+            and self.pos_orders.matched
+        )
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -240,6 +287,7 @@ class SyncReport:
             "ran_at": self.ran_at,
             "customers": self.customers.as_dict(),
             "invoices": self.invoices.as_dict(),
+            "pos_orders": self.pos_orders.as_dict(),
             "matched": self.matched,
             "lines_filtered": self.lines_filtered,
             "diffs": [d.as_dict() for d in self.diffs],
@@ -358,12 +406,13 @@ def _create_link(
     odoo_id: int,
     hasso_id: UUID,
 ) -> OdooLink:
-    """Insert a link row. For the two 1:1 types (customer, invoice)
-    the reverse direction is enforced here too: a Hasso id already
-    mapped to a DIFFERENT Odoo id is a loud refusal, not a silent
-    second row. ``customer_contact`` rows are exempt by design —
-    several children fold under one parent."""
-    if entity_type in (ENTITY_CUSTOMER, ENTITY_INVOICE):
+    """Insert a link row. For the 1:1 types (customer, invoice,
+    pos_order) the reverse direction is enforced here too: a
+    Hasso id already mapped to a DIFFERENT Odoo id is a loud
+    refusal, not a silent second row. ``customer_contact`` rows
+    are exempt by design — several children fold under one
+    parent."""
+    if entity_type in (ENTITY_CUSTOMER, ENTITY_INVOICE, ENTITY_POS_ORDER):
         clash = session.scalar(
             select(OdooLink).where(
                 OdooLink.business_id == business_id,
@@ -443,6 +492,13 @@ def _save_summary(
             "skipped_total": report.invoices.skipped_total,
             "missing_links": len(report.invoices.missing_links),
             "matched": report.invoices.matched,
+        },
+        "pos_orders": {
+            "linked_total": report.pos_orders.linked_total,
+            "refunds_seen_total": report.pos_orders.refunds_seen,
+            "skipped_total": report.pos_orders.skipped_total,
+            "missing_links": len(report.pos_orders.missing_links),
+            "matched": report.pos_orders.matched,
         },
         "matched": report.matched,
     }
@@ -613,6 +669,71 @@ def _invoice_fields(
     return header, line_dicts, truncations
 
 
+def _pos_order_fields(
+    row: dict, *, customer_id: UUID | None, lines: list[dict]
+) -> tuple[dict, list[dict], list[str]]:
+    """Map one pos.order row (+ its product lines) to
+    CustomerOrder fields and CustomerOrderLine field dicts.
+    Returns (header, lines, truncation notes). Raises
+    OdooPolicyError on unmappable money, currency or state —
+    loudly, never guessed.
+
+    Money (3B-1 scan): a POS order has no ``amount_untaxed``
+    header field, so the subtotal is derived as the sum of the
+    imported lines' ``price_subtotal``; ``tax_total`` and
+    ``total`` come from the UNSIGNED header fields (the order's
+    own currency — the same rule as invoices, 3A-3). The
+    discount_total is computed from the lines and is
+    informational only: the discount is already inside
+    ``price_subtotal``. Lines with ``qty <= 0`` never reach
+    here — the caller skips them (a zero-qty line is legal in
+    Odoo and would violate Hasso's quantity CHECK). Refund
+    orders never reach here either (seen, never imported)."""
+    status = map_pos_order_state(row.get("state"))
+    code = currency_code(row.get("currency_id"))
+    tax_total = money_decimal(row.get("amount_tax"))
+    total = money_decimal(row.get("amount_total"))
+    subtotal = Decimal("0.00")
+    discount_total = Decimal("0.00")
+    line_dicts: list[dict] = []
+    truncations: list[str] = []
+    for line in lines:
+        description, truncated = truncate_text(
+            pos_order_line_description(line), LINE_DESCRIPTION_CAP
+        )
+        if truncated:
+            truncations.append(
+                f"line {line.get('id')} description cut at 300 chars"
+            )
+        discount_total += line_discount_amount(
+            line.get("qty"), line.get("price_unit"), line.get("discount")
+        )
+        line_total = money_decimal(line.get("price_subtotal"))
+        subtotal += line_total
+        line_dicts.append(
+            {
+                "description": description,
+                "quantity": quantity_decimal(line.get("qty")),
+                "unit_price": money_decimal(line.get("price_unit")),
+                "line_total": line_total,
+                "odoo_line_id": line.get("id"),
+            }
+        )
+    header = {
+        "customer_id": customer_id,
+        "order_number": (row.get("name") or "").strip(),
+        "status": status,
+        "currency_code": code,
+        "created_at": odoo_datetime_to_datetime(row.get("date_order")),
+        "subtotal": subtotal,
+        "tax_total": tax_total,
+        "discount_total": discount_total,
+        "total": total,
+        "notes": None,
+    }
+    return header, line_dicts, truncations
+
+
 # ---------------------------------------------------------------------------
 # Paged reading
 # ---------------------------------------------------------------------------
@@ -657,6 +778,21 @@ def _max_write_date(rows: list[dict], current: str | None) -> str | None:
         if isinstance(value, str) and value and (best is None or value > best):
             best = value
     return best
+
+
+def _field_changed(current: object, new: object) -> bool:
+    """Header comparison that treats datetimes as equal when their
+    wall-clock values match: sqlite strips tzinfo on read-back
+    (PostgreSQL keeps it), so a naive stored value and an aware
+    new value for the same instant must not count as a change —
+    otherwise every re-fetch of a changed row reports a spurious
+    'updated' diff on sqlite-backed runs (the operator script's
+    default database is sqlite). Odoo always sends UTC and the
+    policies always attach UTC, so wall-clock equality IS
+    semantic equality here."""
+    if isinstance(current, datetime) and isinstance(new, datetime):
+        return current.replace(tzinfo=None) != new.replace(tzinfo=None)
+    return current != new
 
 
 # ---------------------------------------------------------------------------
@@ -1052,7 +1188,7 @@ def _sync_invoices(
         changed = [
             key
             for key, value in header.items()
-            if getattr(invoice, key) != value
+            if _field_changed(getattr(invoice, key), value)
         ]
         current_lines = [
             {
@@ -1138,6 +1274,266 @@ def _sync_invoices(
     return new_watermark
 
 
+def _sync_pos_orders(
+    session: Session,
+    *,
+    business_id: UUID,
+    client: OdooClient,
+    report: SyncReport,
+) -> str | None:
+    """Sync POS orders (3B-1) on the invoice sync's contract:
+    explicit pinned fields, ``order="id"``, ``search_count``
+    before reading, lines in one batched read, incremental
+    ``write_date`` watermark + count matching + diff report, and
+    the per-row existence check (3A-3). Read-only: no Odoo
+    write method is ever called."""
+    from app.odoo_contracts import MODEL_CONTRACTS
+
+    watermark = _get_watermark(session, business_id=business_id, model="pos.order")
+    domain = list(POS_DOMAIN)
+    if watermark:
+        domain.append(("write_date", ">", watermark))
+    total = client.execute_kw(
+        "pos.order", "search_count", [POS_DOMAIN], {}
+    )
+    report.pos_orders.odoo_total = int(total)
+    rows = _read_pages(
+        client,
+        model="pos.order",
+        domain=domain,
+        fields=list(MODEL_CONTRACTS["pos.order"].keys()),
+    )
+    new_watermark = _max_write_date(rows, watermark)
+    refunds = [row for row in rows if row.get("is_refund")]
+    orders = [row for row in rows if not row.get("is_refund")]
+    for row in refunds:
+        report.diffs.append(
+            SyncDiff(
+                entity="pos_order",
+                odoo_id=int(row["id"]),
+                action="refund_seen",
+                detail=(
+                    f"{row.get('name')} (is_refund) seen, NOT imported "
+                    "— a refund carries a negative header total and "
+                    "negative quantities, which would violate Hasso's "
+                    "nonnegative-totals and quantity CHECKs; signed "
+                    f"total {row.get('amount_total')}"
+                ),
+            )
+        )
+    # One batched read for every order line on this page (the
+    # invoice pattern: ids collected from the header rows).
+    line_ids: list[int] = []
+    for row in orders:
+        value = row.get("lines") or []
+        line_ids.extend(int(line_id) for line_id in value)
+    lines_by_order: dict[int, list[dict]] = {}
+    if line_ids:
+        all_lines = client.execute_kw(
+            "pos.order.line",
+            "read",
+            [line_ids],
+            {"fields": list(MODEL_CONTRACTS["pos.order.line"].keys())},
+        )
+        for line in all_lines:
+            # A zero/negative-qty line is legal in Odoo (the 3B-1
+            # spike shaped one: qty 0, subtotal 0) and illegal in
+            # Hasso (quantity > 0 CHECK) — skip it, counted, never
+            # silently. A zero-qty line contributes 0 to the
+            # subtotal, so skipping it cannot diverge the totals.
+            qty = line.get("qty")
+            if qty is None or float(qty) <= 0:
+                report.lines_filtered += 1
+                continue
+            order_id = many2one_id(line.get("order_id"))
+            if order_id is None:
+                continue
+            lines_by_order.setdefault(order_id, []).append(line)
+    for row in orders:
+        odoo_id = int(row["id"])
+        if not row.get("name") or row.get("name") == "/":
+            # Drafts carry name '/' until Odoo assigns the sequence
+            # on pay — and no number may be invented (Hasso's
+            # order_number is unique per business, so unnamed
+            # drafts would collide on ''). Skip it, counted:
+            # paying moves its write_date, so the incremental run
+            # picks it up with its real number. (Same rule as
+            # invoice drafts, 3A-2.)
+            report.pos_orders.skipped += 1
+            report.diffs.append(
+                SyncDiff(
+                    entity="pos_order",
+                    odoo_id=odoo_id,
+                    action="skipped",
+                    detail=(
+                        "unnamed draft — no order number yet; "
+                        "syncs when paid"
+                    ),
+                )
+            )
+            continue
+        partner_odoo_id = many2one_id(row.get("partner_id"))
+        customer_id = _resolve_invoice_customer(
+            session, business_id=business_id, partner_odoo_id=partner_odoo_id
+        ) if partner_odoo_id is not None else None
+        if partner_odoo_id is not None and customer_id is None:
+            report.pos_orders.skipped += 1
+            report.diffs.append(
+                SyncDiff(
+                    entity="pos_order",
+                    odoo_id=odoo_id,
+                    action="skipped",
+                    detail=(
+                        f"{row.get('name')}: partner Odoo "
+                        f"#{partner_odoo_id} is not a synced customer"
+                    ),
+                )
+            )
+            continue
+        header, line_dicts, truncations = _pos_order_fields(
+            row,
+            customer_id=customer_id,
+            lines=lines_by_order.get(odoo_id, []),
+        )
+        link = _find_link(
+            session,
+            business_id=business_id,
+            entity_type=ENTITY_POS_ORDER,
+            odoo_id=odoo_id,
+        )
+        if link is None:
+            order = CustomerOrder(business_id=business_id, **header)
+            session.add(order)
+            session.flush()
+            for line_fields in line_dicts:
+                line_fields.pop("odoo_line_id", None)
+                session.add(
+                    CustomerOrderLine(
+                        business_id=business_id,
+                        order_id=order.id,
+                        **line_fields,
+                    )
+                )
+            session.flush()
+            _create_link(
+                session,
+                business_id=business_id,
+                entity_type=ENTITY_POS_ORDER,
+                odoo_id=odoo_id,
+                hasso_id=order.id,
+            )
+            report.pos_orders.created += 1
+            detail = (
+                f"POS order {header['order_number']} created "
+                f"({len(line_dicts)} lines)"
+            )
+            if truncations:
+                detail += f" ({'; '.join(truncations)})"
+            report.diffs.append(
+                SyncDiff(
+                    entity="pos_order",
+                    odoo_id=odoo_id,
+                    action="created",
+                    detail=detail,
+                )
+            )
+            continue
+        order = session.get(CustomerOrder, link.hasso_id)
+        if order is None or order.business_id != business_id:
+            raise OdooSyncError(
+                f"link for Odoo POS order {odoo_id} points at a "
+                "missing or foreign CustomerOrder; refusing to "
+                "recreate silently"
+            )
+        changed = [
+            key
+            for key, value in header.items()
+            if _field_changed(getattr(order, key), value)
+        ]
+        current_lines = [
+            {
+                "description": line.description,
+                "quantity": line.quantity,
+                "unit_price": line.unit_price,
+                "line_total": line.line_total,
+            }
+            for line in order.lines
+        ]
+        new_lines = [
+            {
+                "description": line_fields["description"],
+                "quantity": line_fields["quantity"],
+                "unit_price": line_fields["unit_price"],
+                "line_total": line_fields["line_total"],
+            }
+            for line_fields in line_dicts
+        ]
+        if changed or current_lines != new_lines:
+            for key, value in header.items():
+                setattr(order, key, value)
+            order.lines.clear()
+            for line_fields in line_dicts:
+                line_fields.pop("odoo_line_id", None)
+                session.add(
+                    CustomerOrderLine(
+                        business_id=business_id,
+                        order_id=order.id,
+                        **line_fields,
+                    )
+                )
+            session.flush()
+            report.pos_orders.updated += 1
+            detail = "POS order updated"
+            if changed:
+                detail += f" (header: {', '.join(sorted(changed))})"
+            if current_lines != new_lines:
+                detail += f" ({len(new_lines)} lines replaced)"
+            if truncations:
+                detail += f" ({'; '.join(truncations)})"
+            report.diffs.append(
+                SyncDiff(
+                    entity="pos_order",
+                    odoo_id=odoo_id,
+                    action="updated",
+                    detail=detail,
+                )
+            )
+    report.pos_orders.linked_total = _link_count(
+        session, business_id=business_id, entity_type=ENTITY_POS_ORDER
+    )
+    # Current-state reconciliation (same reason as invoices):
+    # refunds are counted live from Odoo — a refund never becomes
+    # an order, so the live refund count is the reconciled one.
+    refunds_now = int(
+        client.execute_kw(
+            "pos.order", "search_count", [REFUND_POS_DOMAIN], {}
+        )
+    )
+    report.pos_orders.refunds_seen = refunds_now
+    report.pos_orders.skipped_total = (
+        report.pos_orders.odoo_total
+        - report.pos_orders.linked_total
+        - refunds_now
+    )
+    # Per-row existence check (3A-3): same hole as invoices — a
+    # deletion absorbed by existing skip-slack is invisible to the
+    # remainder, so the missing id is checked directly.
+    _report_missing_links(
+        report.pos_orders,
+        entity="pos_order",
+        missing=_missing_link_ids(
+            client,
+            model="pos.order",
+            domain=POS_DOMAIN,
+            linked_ids=_link_ids(
+                session, business_id=business_id, entity_type=ENTITY_POS_ORDER
+            ),
+        ),
+        report=report,
+    )
+    return new_watermark
+
+
 def _resolve_invoice_customer(
     session: Session, *, business_id: UUID, partner_odoo_id: int | None
 ) -> UUID | None:
@@ -1211,6 +1607,12 @@ def sync_business(
         client=client,
         report=report,
     )
+    pos_order_watermark = _sync_pos_orders(
+        session,
+        business_id=business_id,
+        client=client,
+        report=report,
+    )
     if customer_watermark is not None:
         _set_watermark(
             session,
@@ -1224,6 +1626,13 @@ def sync_business(
             business_id=business_id,
             model="account.move",
             value=invoice_watermark,
+        )
+    if pos_order_watermark is not None:
+        _set_watermark(
+            session,
+            business_id=business_id,
+            model="pos.order",
+            value=pos_order_watermark,
         )
     _save_summary(session, business_id=business_id, report=report)
     session.flush()
