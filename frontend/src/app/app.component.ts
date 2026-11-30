@@ -88,7 +88,8 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
       }
       @if (attendanceToken) {
         <aba-attendance-page [token]="attendanceToken" [language]="language" />
-      } @else if (!initialized || startupFailed || setupNeeded || !signedIn) {
+      } @else {
+        @if (!initialized || startupFailed || setupNeeded || !signedIn) {
         @if (experienceCenterOpen) {
           <aba-experience-center
             [loading]="loading"
@@ -126,7 +127,7 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
           (toggleLanguageRequest)="toggleLanguage()"
           (installRequest)="installApp()" />
         }
-      } @else {
+        } @else {
         <aside class="sidebar" role="navigation" [attr.aria-label]="t('ui.m_9jbcg2')">
           <a class="brand" href="#" (click)="$event.preventDefault(); setTab('overview')"><span class="brand-mark small">A</span><span>{{ t('common.app_title') }}</span></a>
           <nav class="sidebar-nav-scroll" [attr.aria-label]="t('ui.m_criw1m')">
@@ -965,6 +966,7 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
           <footer>{{ t('ui.m_1ajyrpz') }} <span>{{ t('ui.m_1f5dk3e') }}</span></footer>
           }
         </main>
+        }
       }
       @if (pendingInvoiceVoid) {
         @defer (when pendingInvoiceVoid) {
