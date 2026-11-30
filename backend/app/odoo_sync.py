@@ -42,9 +42,18 @@ Sync semantics (all documented decisions):
   side). The totals are reconciled from current state every run
   — never accumulated — because a row can move from skipped to
   linked (an unnamed draft gets posted, a skipped child gains a
-  synced parent). A mismatch is reported, never auto-fixed; a
-  negative skipped total means Hasso holds links for rows Odoo
-  no longer returns (deletes), and fails the check by design.
+  synced parent). A mismatch is reported, never auto-fixed. The
+  check has two parts: the equality AND non-negative remainders
+  (``skipped_total >= 0`` and ``refunds_seen >= 0``) — the
+  remainder is derived, so the equality alone is an arithmetic
+  identity (QA CR on #522: a deleted synced row left ``matched``
+  True). A negative skipped total means Hasso holds links for
+  rows Odoo no longer returns (deletes), and fails the check.
+  Residual limitation: a deletion absorbed by existing skip-slack
+  (the remainder stays >= 0 because a previously skipped row
+  also left the domain) is not visible to remainder accounting —
+  only a per-row existence check would catch it (a 3A-3
+  follow-up candidate, not done here).
 - The diff report lists every material change of the run; an
   unchanged second run has an EMPTY diff (the plan's acceptance).
 - Preconditions, in order: the ``odoo.link`` switch is ON, the
@@ -157,14 +166,23 @@ class EntityCounts:
     @property
     def matched(self) -> bool:
         """Live domain total == everything accounted for (refunds
-        are counted on the invoice side: seen, never imported)."""
+        are counted on the invoice side: seen, never imported) —
+        AND every derived remainder is non-negative. The remainder
+        (``skipped_total``) is derived, so the equality alone is an
+        arithmetic identity: a synced row deleted in Odoo drives
+        the remainder negative while the equality still holds
+        (QA CR on #522). A negative remainder means Hasso holds
+        links for rows Odoo no longer returns (deletes), and fails
+        the check. Residual limitation, documented in the module
+        docstring: a deletion absorbed by existing skip-slack
+        (remainder stays >= 0) is not visible to this check."""
         return (
             self.odoo_total
             == self.linked_total
             + self.folded_total
             + self.skipped_total
             + self.refunds_seen
-        )
+        ) and self.skipped_total >= 0 and self.refunds_seen >= 0
 
     def as_dict(self) -> dict[str, object]:
         return {

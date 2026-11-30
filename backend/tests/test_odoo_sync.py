@@ -672,6 +672,61 @@ def test_invoice_with_unlinked_partner_is_skipped_and_counted(tmp_path):
 
 
 # ---------------------------------------------------------------------------
+# Count reconciliation (QA CR on #522)
+# ---------------------------------------------------------------------------
+
+
+def test_deleted_synced_customer_fails_the_count_check(tmp_path):
+    # skipped_total is a derived remainder, so the equality in
+    # matched was an arithmetic identity: a synced row deleted in
+    # Odoo left matched True. A negative remainder means Hasso
+    # holds links for rows Odoo no longer returns, and the check
+    # must fail. The demo fake carries one skipped orphan child
+    # (slack 1), so remove it before run 1: run 1 then has zero
+    # slack, and deleting one synced customer between runs drives
+    # the remainder to -1.
+    session = _make_session(tmp_path)
+    business = _business(session)
+    fake = _demo_fake()
+    del fake.partners[21]  # orphan child — the only skipped row
+    first = sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+    assert first.matched
+    assert first.customers.odoo_total == 5
+    assert first.customers.skipped_total == 0
+    del fake.partners[15]  # Azure Interior — synced in run 1
+    second = sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+    assert second.customers.odoo_total == 4
+    assert second.customers.linked_total == 4
+    assert second.customers.skipped_total == -1
+    assert second.customers.matched is False
+    assert second.matched is False
+
+
+def test_deleted_synced_invoice_fails_the_count_check(tmp_path):
+    # Same identity bug, invoice side: the invoice slack is 0 in
+    # the demo fake, so deleting one synced invoice between runs
+    # drives the remainder to -1.
+    session = _make_session(tmp_path)
+    business = _business(session)
+    fake = _demo_fake()
+    first = sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+    assert first.matched
+    assert first.invoices.odoo_total == 4
+    assert first.invoices.skipped_total == 0
+    del fake.moves[2]  # INV/2026/00002 — synced in run 1
+    second = sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+    assert second.invoices.odoo_total == 3
+    assert second.invoices.linked_total == 3
+    assert second.invoices.skipped_total == -1
+    assert second.invoices.matched is False
+    assert second.matched is False
+
+
+# ---------------------------------------------------------------------------
 # State persistence
 # ---------------------------------------------------------------------------
 
