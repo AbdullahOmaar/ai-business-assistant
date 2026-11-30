@@ -5,10 +5,16 @@
 // (21 annual days + 7 carryover days by default; the sick cap is
 // unset = uncapped-but-tracked until the owner sets one).
 //
+// D7: the HR DISPLAY decision no longer lives here — it comes from
+// the resolved feature states (GET /api/v1/businesses/{id}/features,
+// which already applies tier default + override + kill switch).
+// This module now only reads the stored rows the panel still writes
+// directly (the size tier + the leave numbers); `hr.enabled` stays
+// exported because the settings panel still writes that override
+// key through the generic PUT /settings/{key} endpoint.
 // The backend resolver stays authoritative — every HR endpoint
-// enforces it. These helpers only decide what the UI renders,
-// exactly like transport-settings.ts: OFF means the HR pieces are
-// not rendered at all (the owner's simplicity principle).
+// enforces it. OFF means the HR pieces are not rendered at all
+// (the owner's simplicity principle).
 import type { BusinessSettingItem } from './api.service';
 import { settingsValue } from './assistant-persistence';
 
@@ -21,11 +27,6 @@ export const LEAVE_SICK_DAYS_SETTING_KEY = 'hr.leave_sick_days';
 export const SIZE_TIERS = ['small', 'medium', 'large'] as const;
 export const DEFAULT_ANNUAL_LEAVE_DAYS = 21;
 export const DEFAULT_CARRYOVER_DAYS = 7;
-
-/** Only an explicit "true" enables HR — absence means off. */
-export function hrEnabledFromSettings(settings: readonly BusinessSettingItem[]): boolean {
-  return settingsValue([...settings], HR_ENABLED_SETTING_KEY, 'false').trim().toLowerCase() === 'true';
-}
 
 /** The stored size tier, or "small" — the backend resolver's fallback. */
 export function sizeTierFromSettings(settings: readonly BusinessSettingItem[]): string {

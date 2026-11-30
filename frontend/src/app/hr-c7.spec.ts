@@ -1,10 +1,11 @@
 // C7 (3A-257 + T51 3A-260) — the HR employee lifecycle frontend:
-// pins the seams of the general feature-switch helper, the API
-// surface (incl. the UNAUTHENTICATED public attendance calls), the
-// payroll workspace's HR pane + sole-owner confirmation flow, the
-// public attendance page, the app shell's /attendance/<token>
-// routing, the settings panel block, and ar/en parity for every
-// new catalog key. Behavior against the real API is covered by
+// pins the seams of the resolved feature states (D7: GET
+// /api/v1/businesses/{id}/features), the API surface (incl. the
+// UNAUTHENTICATED public attendance calls), the payroll workspace's
+// HR pane + sole-owner confirmation flow, the public attendance
+// page, the app shell's /attendance/<token> routing, the settings
+// panel block, and ar/en parity for every new catalog key.
+// Behavior against the real API is covered by
 // backend/tests/test_hr_api.py + test_feature_switches.py.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -26,23 +27,34 @@ const arabic = JSON.parse(readFileSync(resolve(publicDirectory, 'ar.json'), 'utf
 const english = JSON.parse(readFileSync(resolve(publicDirectory, 'en.json'), 'utf8'));
 
 test('feature-switch helper mirrors the backend resolver contract', () => {
-  // Same seam style as transport-settings: the helper is a thin
-  // mirror of app.feature_switches (whose behavior is unit-tested
-  // in backend/tests/test_feature_switches.py) — pin its exact
-  // keys and expressions here.
+  // D7: the HR display decision moved OUT of this module — it comes
+  // from the resolved feature states (GET .../features), which the
+  // backend resolver computes (tier default + override + kill
+  // switch). This module now only reads the stored rows (tier +
+  // leave numbers); pin its exact keys and expressions here, and
+  // pin the new seam in the components.
   assert.ok(hrSettings.includes("HR_ENABLED_SETTING_KEY = 'hr.enabled'"));
   assert.ok(hrSettings.includes("COMPANY_SIZE_TIER_SETTING_KEY = 'company.size_tier'"));
   assert.ok(hrSettings.includes("LEAVE_ANNUAL_DAYS_SETTING_KEY = 'hr.leave_annual_days'"));
   assert.ok(hrSettings.includes("LEAVE_CARRYOVER_DAYS_SETTING_KEY = 'hr.leave_carryover_days'"));
   assert.ok(hrSettings.includes("LEAVE_SICK_DAYS_SETTING_KEY = 'hr.leave_sick_days'"));
-  // Only an explicit "true" enables HR — absence means off.
-  assert.ok(hrSettings.includes("settingsValue([...settings], HR_ENABLED_SETTING_KEY, 'false')"));
-  assert.ok(hrSettings.includes(".trim().toLowerCase() === 'true'"));
+  // The settings-row mirror is GONE — no component may decide HR
+  // from the stored row anymore.
+  assert.ok(!hrSettings.includes('hrEnabledFromSettings'), 'the settings-row mirror must be deleted');
   // The tier falls back to small on anything unrecognized.
   assert.ok(hrSettings.includes("SIZE_TIERS = ['small', 'medium', 'large']"));
   assert.ok(hrSettings.includes("? stored : 'small'"));
   // Leave days: blank/invalid -> null (the backend default applies).
   assert.ok(hrSettings.includes('parsed >= 0 && parsed <= 366 ? parsed : null'));
+  // The new seam: the api service exposes the resolved states, and
+  // both components read hr.enabled (and the kill flag) from it.
+  assert.ok(apiService.includes('features(businessId: string)'));
+  assert.ok(apiService.includes('/features'));
+  assert.ok(payrollComponent.includes('this.api.features(businessId)'));
+  assert.ok(payrollComponent.includes('featureStates.features.hr.enabled'));
+  assert.ok(assistantWorkspace.includes('this.api.features(requestContext.workspaceId)'));
+  assert.ok(assistantWorkspace.includes('features.features.hr.enabled'));
+  assert.ok(assistantWorkspace.includes('features.features.hr.killed'));
 });
 
 test('api service exposes the HR surface and the payroll self-approval body', () => {
@@ -50,7 +62,7 @@ test('api service exposes the HR surface and the payroll self-approval body', ()
     'hrShift(', 'updateHrShift(', 'hrAttendance(', 'approveHrAttendance(',
     'rejectHrAttendance(', 'recordHrAbsence(', 'hrAbsenceSummary(', 'hrQr(',
     'regenerateHrQr(', 'hrLeave(', 'createHrLeave(', 'approveHrLeave(',
-    'rejectHrLeave(', 'hrLeaveBalances(',
+    'rejectHrLeave(', 'hrLeaveBalances(', 'features(',
   ]) {
     assert.ok(apiService.includes(method), `missing api method: ${method}`);
   }
@@ -77,7 +89,11 @@ test('public attendance calls never go through the signed-in request path', () =
 test('payroll workspace renders the HR pane only while the feature is on', () => {
   assert.ok(payrollComponent.includes('@if (hrEnabled)'));
   assert.ok(payrollComponent.includes('data-mobile-pane="hr"'));
-  assert.ok(payrollComponent.includes('hrEnabledFromSettings(settings)'));
+  // D7: the pane's switch comes from the resolved feature states,
+  // never from the stored settings row.
+  assert.ok(payrollComponent.includes('this.api.features(businessId)'));
+  assert.ok(payrollComponent.includes('featureStates.features.hr.enabled'));
+  assert.ok(!payrollComponent.includes('hrEnabledFromSettings'), 'the settings-row mirror must not be used');
   assert.ok(payrollComponent.includes('loadHr(businessId)'));
   // The pane carries the shift form, the QR link, today's attendance
   // with decisions, absence recording and the leave surface.
@@ -121,6 +137,10 @@ test('settings panel carries the HR switch, the size tier and the leave numbers'
     'changeLeaveDays(leaveAnnualDaysKey', 'changeLeaveDays(leaveCarryoverDaysKey',
     'changeLeaveDays(leaveSickDaysKey', 'HR_ENABLED_SETTING_KEY',
     'COMPANY_SIZE_TIER_SETTING_KEY',
+    // D7: the killed flag + its designed note; the toggle re-reads
+    // the resolved states after the PUT instead of trusting the
+    // checkbox.
+    'hrKilled', "t('hrCenter.settings.killedHint')", 'featureStates.features.hr.enabled',
   ]) {
     assert.ok(assistantWorkspace.includes(seam), `missing settings seam: ${seam}`);
   }

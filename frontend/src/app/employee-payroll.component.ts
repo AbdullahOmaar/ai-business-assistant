@@ -7,7 +7,6 @@ import { AbaFilterBarComponent } from './shared/ui/aba-filter-bar.component';
 import { AbaSearchFieldComponent } from './shared/ui/aba-search-field.component';
 import { ApiService, DriverTripRow, EmployeePayrollRecord, EmployeeRecord, HrAbsenceSummary, HrAttendanceRecord, HrLeaveBalance, HrLeaveRequest, HrShift, TransportEntitlement } from './api.service';
 import { DEFAULT_DAILY_DIVISOR, dailyDivisorFromSettings, transportEnabledFromSettings } from './transport-settings';
-import { hrEnabledFromSettings } from './hr-settings';
 
 @Component({
   selector: 'aba-employee-payroll',
@@ -807,10 +806,11 @@ export class EmployeePayrollComponent implements OnChanges {
     this.busy = true;
     this.error = '';
     try {
-      const [employees, payrollRecords, settings] = await Promise.all([
+      const [employees, payrollRecords, settings, featureStates] = await Promise.all([
         this.api.employees(businessId),
         this.api.payroll(businessId, this.payrollFilterPeriod || undefined),
         this.api.listSettings(businessId),
+        this.api.features(businessId),
       ]);
       if (sequence !== this.loadSequence || this.businessId !== businessId) return;
       this.employees = employees;
@@ -819,9 +819,12 @@ export class EmployeePayrollComponent implements OnChanges {
       // read, no new endpoint.
       this.transportEnabled = transportEnabledFromSettings(settings);
       this.dailyDivisor = dailyDivisorFromSettings(settings);
-      // C7: the HR block loads only while the feature is on; while
-      // off the pane is not rendered and no HR endpoint is called.
-      this.hrEnabled = hrEnabledFromSettings(settings);
+      // C7 + D7: the HR display decision comes from the resolved
+      // feature states (GET .../features), not from the stored
+      // settings row — the resolver (tier default + override +
+      // kill switch) is the single source of truth. While off the
+      // pane is not rendered and no HR endpoint is called.
+      this.hrEnabled = featureStates.features.hr.enabled;
       if (this.hrEnabled) {
         await this.loadHr(businessId);
         if (sequence !== this.loadSequence || this.businessId !== businessId) return;

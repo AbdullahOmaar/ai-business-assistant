@@ -16,33 +16,27 @@ Rules:
 - Turning the switch off after use is safe by construction: entry
   rows stay stored (this module only reads) and already-posted
   entries keep their state; only *new* postings are refused.
+- D7 (2026-11-30): the read resolves through the general registry
+  (``app.feature_switches``) — the tier default is OFF at every
+  tier, so the "explicit true only" rule above still holds exactly,
+  and the operator kill switch (``FEATURE_LEDGER_KILL``) now beats
+  a per-business ``true`` as well. The key contract is unchanged.
 """
 from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import BusinessSetting
+from app.feature_switches import is_feature_enabled
 
 # Configuration key (a BusinessSetting row, per business).
 LEDGER_ENABLED_KEY = "ledger.enabled"
 
-_TRUE_VALUES = ("true", "1", "yes", "on")
-
-
-def _setting(session: Session, *, business_id: UUID, key: str) -> str | None:
-    return session.scalar(
-        select(BusinessSetting.setting_value).where(
-            BusinessSetting.business_id == business_id,
-            BusinessSetting.setting_key == key,
-        )
-    )
-
 
 def ledger_enabled(session: Session, *, business_id: UUID) -> bool:
     """The per-business ledger switch. DEFAULT OFF: only an explicit
-    true value enables posting for the business."""
-    value = _setting(session, business_id=business_id, key=LEDGER_ENABLED_KEY)
-    return (value or "").strip().lower() in _TRUE_VALUES
+    true value enables posting for the business. Resolves through
+    the general feature registry (D7) — see its docstring for the
+    kill-switch rule."""
+    return is_feature_enabled(session, business_id=business_id, feature_key="ledger")

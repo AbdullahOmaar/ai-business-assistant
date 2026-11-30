@@ -31,6 +31,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.feature_switches import is_feature_enabled
 from app.models import BusinessSetting
 
 # Configuration keys (BusinessSetting rows, per business).
@@ -56,9 +57,6 @@ DEFAULT_TRANSPORT_UNIT_NAME = "توصيلة"
 # stretching the UI (the PUT endpoint itself caps values at 1000).
 MAX_TRANSPORT_UNIT_NAME_LENGTH = 40
 
-_TRUE_VALUES = ("true", "1", "yes", "on")
-
-
 def _setting(session: Session, *, business_id: UUID, key: str) -> str | None:
     return session.scalar(
         select(BusinessSetting.setting_value).where(
@@ -70,9 +68,12 @@ def _setting(session: Session, *, business_id: UUID, key: str) -> str | None:
 
 def transport_enabled(session: Session, *, business_id: UUID) -> bool:
     """The per-business master switch. DEFAULT OFF: only an explicit
-    true value enables the transport capability."""
-    value = _setting(session, business_id=business_id, key=TRANSPORT_ENABLED_KEY)
-    return (value or "").strip().lower() in _TRUE_VALUES
+    true value enables the transport capability. Resolves through
+    the general feature registry (D7) — the tier default is OFF at
+    every tier, so the rule still holds exactly, and the operator
+    kill switch (``FEATURE_TRANSPORT_KILL``) now beats a
+    per-business ``true`` as well."""
+    return is_feature_enabled(session, business_id=business_id, feature_key="transport")
 
 
 def transport_unit_name(session: Session, *, business_id: UUID) -> str:
