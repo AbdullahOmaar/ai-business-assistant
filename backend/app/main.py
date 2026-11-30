@@ -20,6 +20,8 @@ from app.durable_runs_api import router as durable_runs_router
 from app.employee_payroll_api import router as employee_payroll_router
 from app.extended_api import router as extended_business_router
 from app.firebase_auth import configure_firebase_auth
+from app.hr_api import public_router as attendance_public_router
+from app.hr_api import router as hr_router
 from app.inventory_api import router as inventory_router
 from app.monitoring import configure_sentry
 from app.orders_api import router as orders_router
@@ -98,6 +100,8 @@ app.include_router(inventory_router)
 app.include_router(summaries_router)
 app.include_router(durable_runs_router)
 app.include_router(byok_keys_router)
+app.include_router(hr_router)
+app.include_router(attendance_public_router)
 app.include_router(org_router)
 app.include_router(demo_auth_router)
 app.include_router(bulk_router)

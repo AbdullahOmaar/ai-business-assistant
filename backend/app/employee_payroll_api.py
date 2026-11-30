@@ -21,6 +21,7 @@ from app.dependencies import get_principal, get_session
 from app.models import (
     AuditEvent,
     Business,
+    BusinessMembership,
     Customer,
     Employee,
     Expense,
@@ -585,10 +586,22 @@ def update_payroll(
     return _payroll_dict(record, employee_name)
 
 
+class PayrollApprove(BaseModel):
+    """The approve request body. ``confirm_self_approval`` is the
+    explicit second confirmation the sole-owner exception (T51,
+    decision 6) demands — it is meaningful ONLY when the business
+    has exactly one owner and the approver created the record."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    confirm_self_approval: bool = False
+
+
 @router.post("/payroll/{payroll_id}/approve")
 def approve_payroll(
     business_id: UUID,
     payroll_id: UUID,
+    body: PayrollApprove | None = None,
     session: Session = Depends(get_session),
     principal: AuthenticatedPrincipal = Depends(get_principal),
 ):
@@ -603,17 +616,36 @@ def approve_payroll(
             raise HTTPException(status_code=404, detail="Payroll record not found")
         if record.status != "draft":
             raise HTTPException(status_code=409, detail="Only draft payroll can be approved.")
+        self_approval = False
         if record.created_by_subject == principal.subject:
-            raise HTTPException(
-                status_code=409,
-                detail="Payroll must be approved by a different owner than its creator.",
-            )
+            # Four-eyes stays strict while the business has a second
+            # owner (decision 6). The sole-owner exception: exactly
+            # ONE owner membership AND the explicit confirmation in
+            # the request body — otherwise the same 409 as today.
+            owner_count = session.scalar(
+                select(func.count()).select_from(BusinessMembership).where(
+                    BusinessMembership.business_id == business_id,
+                    BusinessMembership.role == MembershipRole.OWNER,
+                )
+            ) or 0
+            if owner_count != 1 or not (body and body.confirm_self_approval):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Payroll must be approved by a different owner than its creator.",
+                )
+            self_approval = True
         record.status = "approved"
         record.approved_by_subject = principal.subject
         record.approved_at = datetime.now(UTC)
         session.flush()
-        _audit(session, business_id, principal.subject, "payroll.approved", "payroll", record.id,
-               f"Payroll for {record.period} approved.")
+        if self_approval:
+            _audit(session, business_id, principal.subject, "payroll.self_approved",
+                   "payroll", record.id,
+                   f"Payroll for {record.period} approved by its creator under the"
+                   " sole-owner exception (explicit second confirmation).")
+        else:
+            _audit(session, business_id, principal.subject, "payroll.approved", "payroll", record.id,
+                   f"Payroll for {record.period} approved.")
         employee_name = session.scalar(select(Employee.name).where(
             Employee.id == record.employee_id, Employee.business_id == business_id
         )) or "Employee"
