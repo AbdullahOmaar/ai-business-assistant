@@ -23,6 +23,7 @@ from app.firebase_auth import configure_firebase_auth
 from app.hr_api import public_router as attendance_public_router
 from app.hr_api import router as hr_router
 from app.inventory_api import router as inventory_router
+from app.mcp_api import router as mcp_router
 from app.monitoring import configure_sentry
 from app.orders_api import router as orders_router
 from app.org_api import router as org_router
@@ -97,6 +98,7 @@ app.include_router(platform_admin_router)
 app.include_router(employee_payroll_router)
 app.include_router(orders_router)
 app.include_router(inventory_router)
+app.include_router(mcp_router)
 app.include_router(summaries_router)
 app.include_router(durable_runs_router)
 app.include_router(byok_keys_router)

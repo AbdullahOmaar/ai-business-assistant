@@ -215,9 +215,12 @@ jobs:
                           or p in (
                               "backend/tests/test_answer_eval.py",
                               "backend/scripts/run_answer_eval.py",
+                              "backend/tests/test_mcp_eval.py",
+                              "backend/scripts/run_mcp_eval.py",
                           )
                           or p.startswith("backend/app/assistant_")
                           or p.startswith("backend/app/assistant/")
+                          or p.startswith("backend/app/mcp_")
                           for p in backend_paths
                       ):
                           keys["answer_eval"] = "true"
@@ -455,6 +458,9 @@ jobs:
       - name: Run the answer-quality golden set
         working-directory: backend
         run: python scripts/run_answer_eval.py --threshold 100
+      - name: Run the MCP golden set (EVL-043)
+        working-directory: backend
+        run: python scripts/run_mcp_eval.py --threshold 100
 
   frontend-unit-tests:
     name: frontend-unit-tests

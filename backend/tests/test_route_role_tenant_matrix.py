@@ -41,6 +41,7 @@ from app import (
     extended_api,
     hr_api,
     inventory_api,
+    mcp_api,
     orders_api,
     org_api,
     platform_admin_api,
@@ -266,6 +267,12 @@ MATRIX = [
     ("POST", "/api/v1/businesses/{business_id}/byok-keys/{key_id}/verify", "deny"),
     ("POST", "/api/v1/businesses/{business_id}/byok-keys/{key_id}/rotate", "deny"),
     ("POST", "/api/v1/businesses/{business_id}/byok-keys/{key_id}/revoke", "deny"),
+    # D4: the MCP endpoint — membership suffices at the HTTP layer
+    # (member-level reads); the JSON-RPC guards (master switch,
+    # per-tool role, rate) live inside the dispatch and are covered
+    # by test_mcp_server.py. The matrix fires it with an empty body:
+    # a designed JSON-RPC invalid-request error in an HTTP 200.
+    ("POST", "/api/v1/businesses/{business_id}/mcp", "allow"),
     # 3A-257 C7: HR — the shift, QR link management, attendance
     # decisions, absence recording and the whole leave surface are
     # owner-only (decisions are the owner's; staff never see HR
@@ -366,6 +373,7 @@ def _live_route_table() -> set[tuple[str, str]]:
         summaries_api.router,
         durable_runs_api.router,
         byok_keys_api.router,
+        mcp_api.router,
         hr_api.router,
         hr_api.public_router,
         whatsapp_api.router,

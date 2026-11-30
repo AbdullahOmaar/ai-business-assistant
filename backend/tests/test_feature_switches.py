@@ -79,9 +79,12 @@ def test_hr_is_off_at_every_tier_by_default(session):
 def test_registered_existing_features_keep_their_current_defaults(session):
     # Documentation-completeness registration only (D7 continues
     # here): ledger / byok / durable_engine stay OFF at every tier,
-    # exactly as their own settings modules resolve today.
-    assert set(FEATURE_DEFAULTS) == {"hr", "ledger", "byok", "durable_engine"}
-    for feature_key in ("ledger", "byok", "durable_engine"):
+    # exactly as their own settings modules resolve today. D4 added
+    # "mcp" (OFF at every tier, gated through the resolver).
+    assert set(FEATURE_DEFAULTS) == {
+        "hr", "ledger", "byok", "durable_engine", "mcp",
+    }
+    for feature_key in ("ledger", "byok", "durable_engine", "mcp"):
         business_id = _business(session)
         _set(session, business_id, "company.size_tier", "large")
         assert is_feature_enabled(
