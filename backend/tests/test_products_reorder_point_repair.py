@@ -49,19 +49,32 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 OWNER = "reorder-point-repair-test-owner"
 REPAIR_REVISION = "0029_reorder_point_repair"
 
+# Captured at import time: an earlier test file in the full run
+# (test_byok_keys.py) pops DATABASE_URL from the process environment
+# in its teardown, so re-reading os.environ inside the fixtures
+# raises KeyError even though the variable was set at collection.
+_DATABASE_URL = os.environ.get("DATABASE_URL")
+
 pytestmark = pytest.mark.skipif(
-    "DATABASE_URL" not in os.environ,
+    _DATABASE_URL is None,
     reason="needs a PostgreSQL server (CI sets DATABASE_URL)",
 )
 
 
 def _server_url():
-    url = make_url(os.environ["DATABASE_URL"])
+    url = make_url(_DATABASE_URL)
     return url.set(database="postgres")
 
 
 def _scratch_url(name: str):
-    return str(make_url(os.environ["DATABASE_URL"]).set(database=name))
+    # render_as_string(hide_password=False): str(URL) masks the
+    # password as "***", which breaks password auth in the alembic
+    # subprocess. (Invisible until now: the builder's local proof used
+    # a passwordless peer-auth URL, and in CI the KeyError above fired
+    # first.)
+    return make_url(_DATABASE_URL).set(database=name).render_as_string(
+        hide_password=False
+    )
 
 
 def _alembic(*args: str, database_url: str) -> subprocess.CompletedProcess[str]:
