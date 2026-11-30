@@ -6,7 +6,9 @@ flatten/fold policy, the study policies (address, HTML, 300-char
 cut), refund handling (seen, never imported), and the loud
 refusals. The fake serves synthetic rows shaped like the live
 demo instance (study counts 40/4/13 are the live acceptance,
-recorded in TASKS.md — not asserted here).
+recorded in TASKS.md — not asserted here). 3B-1 adds POS orders,
+3B-2 adds products + stock moves, 3B-3 adds suppliers +
+purchase orders (vendor bills seen, never imported).
 """
 from __future__ import annotations
 
@@ -29,7 +31,10 @@ from app.models import (
     InvoiceLine,
     OdooLink,
     Product,
+    PurchaseOrder,
+    PurchaseOrderLine,
     StockMovement,
+    Supplier,
 )
 from app.odoo_client import OdooContractError, ScanReport
 from app.odoo_money import OdooMoneyError
@@ -50,6 +55,7 @@ def _partner(
     name,
     *,
     rank=1,
+    supplier_rank=0,
     parent=None,
     active=True,
     write_date="2026-11-28 10:00:00",
@@ -82,7 +88,7 @@ def _partner(
         "type": "contact",
         "ref": False,
         "customer_rank": rank,
-        "supplier_rank": 0,
+        "supplier_rank": supplier_rank,
         "is_company": parent is None,
         "company_type": "company" if parent is None else "person",
         "create_date": "2026-11-28 09:00:00",
@@ -172,6 +178,8 @@ class FakeOdoo:
         products=None,
         stock_moves=None,
         uoms=None,
+        purchase_orders=None,
+        purchase_lines=None,
     ):
         self.partners = {row["id"]: row for row in partners}
         self.moves = {row["id"]: row for row in moves}
@@ -181,6 +189,12 @@ class FakeOdoo:
         self.products = {row["id"]: row for row in (products or [])}
         self.stock_moves = {row["id"]: row for row in (stock_moves or [])}
         self.uoms = {row["id"]: row for row in (uoms or [])}
+        self.purchase_orders = {
+            row["id"]: row for row in (purchase_orders or [])
+        }
+        self.purchase_lines = {
+            row["id"]: row for row in (purchase_lines or [])
+        }
         self.log: list = []
         self.handshake_error: Exception | None = None
 
@@ -221,6 +235,8 @@ class FakeOdoo:
             "product.product": self.products,
             "stock.move": self.stock_moves,
             "uom.uom": self.uoms,
+            "purchase.order": self.purchase_orders,
+            "purchase.order.line": self.purchase_lines,
         }[model]
         if method == "search_count":
             return len(self._apply_domain(list(table.values()), args[0]))
@@ -370,6 +386,9 @@ def _make_session(tmp_path: Path):
             CustomerOrderLine.__table__,
             Product.__table__,
             StockMovement.__table__,
+            Supplier.__table__,
+            PurchaseOrder.__table__,
+            PurchaseOrderLine.__table__,
             OdooLink.__table__,
         ],
     )
@@ -1822,3 +1841,521 @@ def test_stock_watermark_and_summary_persist(tmp_path):
     assert summary["stock_moves"]["linked_total"] == 6
     assert summary["balances"]["checked"] == 6
     assert summary["balances"]["matched"] is True
+
+# ---------------------------------------------------------------------------
+# 3B-3 — Suppliers + purchase orders (scan report
+# 3b3-purchase-field-scan.md)
+# ---------------------------------------------------------------------------
+
+
+def _purchase_order(
+    odoo_id,
+    name,
+    partner_id,
+    *,
+    state="draft",
+    receipt_status=False,
+    currency="USD",
+    total="0",
+    line_ids=None,
+    write_date="2026-11-30 08:30:44",
+):
+    # Only the pinned contract fields.
+    return {
+        "id": odoo_id,
+        "name": name,
+        "state": state,
+        "receipt_status": receipt_status,
+        "invoice_status": "no",
+        "date_order": "2026-11-30 08:30:56",
+        "partner_id": [partner_id, f"Partner {partner_id}"],
+        "currency_id": [1, currency],
+        "amount_total": float(total),
+        "order_line": line_ids or [],
+        "company_id": [1, "My Company (San Francisco)"],
+        "write_date": write_date,
+    }
+
+
+def _purchase_line(
+    line_id,
+    order_id,
+    *,
+    product_id=False,
+    display_type=False,
+    qty=1,
+    received=0,
+    price="0",
+    discount=0,
+    uom=1,
+    uom_name="Units",
+):
+    # Only the pinned contract fields.
+    return {
+        "id": line_id,
+        "order_id": [order_id, f"Order {order_id}"],
+        "product_id": product_id,
+        "display_type": display_type,
+        "product_qty": float(qty),
+        "qty_received": float(received),
+        "price_unit": float(price),
+        "discount": float(discount),
+        "product_uom_id": [uom, uom_name],
+    }
+
+
+def _demo_purchase_fake() -> FakeOdoo:
+    """Purchase fake shaped like the live 3B-3 shaped data: one
+    order per state (draft / sent / to approve / purchase-pending
+    / purchase-partial / purchase-full / cancel), an EGP order, a
+    Dozens line, a zero-qty line, a section line, a discount line,
+    an order for an unlinked partner, a line for an unlinked
+    product, a supplier child contact, and three vendor bills
+    (seen, never imported)."""
+    partners = [
+        _partner(10, "Gemini Furniture", rank=0, supplier_rank=2),
+        _partner(11, "Ready Mat", rank=0, supplier_rank=4),
+        _partner(8, "Wood Corner", rank=0),
+        _partner(9, "Acme Corporation", rank=14),
+        _partner(
+            22,
+            "Gemini Contact",
+            rank=0,
+            supplier_rank=1,
+            parent=[10, "Gemini Furniture"],
+            phone="01022222222",
+        ),
+    ]
+    products = [
+        _product(6, "Office Lamp", code="FURN_8888", price="40.00",
+                 qty_available=0.0),
+        _product(31, "Office Chair Black", code="FURN_0269",
+                 price="150.00", qty_available=0.0),
+    ]
+    uoms = [
+        _uom(1, "Units", 1.0),
+        _uom(3, "Dozens", 12.0, relative=1),
+    ]
+    moves = [
+        {
+            "id": 8,
+            "name": "BILL/2026/11/0001",
+            "move_type": "in_invoice",
+            "amount_total_signed": -30.0,
+            "write_date": "2026-11-30 08:30:44",
+        },
+        {
+            "id": 9,
+            "name": "BILL/2026/11/0002",
+            "move_type": "in_invoice",
+            "amount_total_signed": -622.27,
+            "write_date": "2026-11-30 08:30:44",
+        },
+        {
+            "id": 14,
+            "name": "RBILL/2026/11/0001",
+            "move_type": "in_refund",
+            "amount_total_signed": 30.0,
+            "write_date": "2026-11-30 08:30:44",
+        },
+    ]
+    purchase_orders = [
+        _purchase_order(
+            16, "P00016", 10, total="200", line_ids=[401, 402]
+        ),
+        _purchase_order(
+            17, "P00017", 10, state="purchase", receipt_status="pending",
+            total="300", line_ids=[403],
+        ),
+        _purchase_order(
+            18, "P00018", 11, state="purchase", receipt_status="full",
+            total="360", line_ids=[404, 405],
+        ),
+        _purchase_order(
+            12, "P00012", 11, state="purchase", receipt_status="partial",
+            total="800", line_ids=[406, 407],
+        ),
+        _purchase_order(13, "P00013", 10, state="sent", total="10",
+                        line_ids=[408]),
+        _purchase_order(14, "P00014", 10, state="to approve", total="10",
+                        line_ids=[409]),
+        _purchase_order(15, "P00015", 10, state="cancel", total="10",
+                        line_ids=[410]),
+        _purchase_order(
+            19, "P00019", 10, currency="EGP", total="1000",
+            line_ids=[411],
+        ),
+        _purchase_order(20, "P00020", 11, total="480", line_ids=[412]),
+        _purchase_order(
+            21, "P00021", 10, total="150", line_ids=[413, 414]
+        ),
+        _purchase_order(
+            23, "P00023", 11, total="40", line_ids=[415, 416]
+        ),
+        _purchase_order(
+            24, "P00024", 10, total="360", line_ids=[417]
+        ),
+        _purchase_order(1, "P00001", 8, total="40", line_ids=[418]),
+    ]
+    purchase_lines = [
+        _purchase_line(401, 16, product_id=[6, "Office Lamp"],
+                       qty=5, price="40"),
+        # A line for a product that is not synced: skipped,
+        # counted, never guessed.
+        _purchase_line(402, 16, product_id=[999, "Ghost Product"],
+                       qty=1, price="10"),
+        _purchase_line(403, 17, product_id=[31, "Office Chair Black"],
+                       qty=2, price="150"),
+        _purchase_line(404, 18, product_id=[6, "Office Lamp"],
+                       qty=3, received=3, price="40"),
+        _purchase_line(405, 18, product_id=[31, "Office Chair Black"],
+                       qty=2, received=2, price="120"),
+        _purchase_line(406, 12, product_id=[6, "Office Lamp"],
+                       qty=10, received=5, price="40"),
+        _purchase_line(407, 12, product_id=[31, "Office Chair Black"],
+                       qty=4, received=4, price="100"),
+        _purchase_line(408, 13, product_id=[6, "Office Lamp"],
+                       qty=1, price="10"),
+        _purchase_line(409, 14, product_id=[6, "Office Lamp"],
+                       qty=1, price="10"),
+        _purchase_line(410, 15, product_id=[6, "Office Lamp"],
+                       qty=1, price="10"),
+        _purchase_line(411, 19, product_id=[6, "Office Lamp"],
+                       qty=2, price="500"),
+        # 2 Dozens @ 240 -> 24.000 Units @ 20.00.
+        _purchase_line(412, 20, product_id=[31, "Office Chair Black"],
+                       qty=2, price="240", uom=3, uom_name="Dozens"),
+        _purchase_line(413, 21, product_id=[6, "Office Lamp"],
+                       qty=0, price="40"),
+        _purchase_line(414, 21, product_id=[31, "Office Chair Black"],
+                       qty=1, price="150"),
+        _purchase_line(415, 23, display_type="line_section", qty=0),
+        _purchase_line(416, 23, product_id=[6, "Office Lamp"],
+                       qty=1, price="40"),
+        # 4 @ 100 with discount 10 -> effective unit cost 90.00.
+        _purchase_line(417, 24, product_id=[31, "Office Chair Black"],
+                       qty=4, price="100", discount=10),
+        _purchase_line(418, 1, product_id=[6, "Office Lamp"],
+                       qty=1, price="40"),
+    ]
+    return FakeOdoo(
+        partners,
+        moves,
+        [],
+        products=products,
+        uoms=uoms,
+        purchase_orders=purchase_orders,
+        purchase_lines=purchase_lines,
+    )
+
+
+def _suppliers(session, business_id):
+    return {
+        supplier.name: supplier
+        for supplier in session.scalars(
+            select(Supplier).where(Supplier.business_id == business_id)
+        )
+    }
+
+
+def _purchase_orders(session, business_id):
+    return {
+        order.order_number: order
+        for order in session.scalars(
+            select(PurchaseOrder).where(
+                PurchaseOrder.business_id == business_id
+            )
+        )
+    }
+
+
+def test_purchase_full_sync_creates_suppliers_orders_and_matches_counts(
+    tmp_path,
+):
+    session = _make_session(tmp_path)
+    business = _business(session)
+    fake = _demo_purchase_fake()
+    report = sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+
+    assert report.matched
+    # Suppliers: 2 real suppliers + 1 child contact (skipped).
+    assert report.suppliers.odoo_total == 3
+    assert report.suppliers.created == 2
+    assert report.suppliers.skipped == 1
+    assert report.suppliers.linked_total == 2
+    assert report.suppliers.skipped_total == 1
+    # Purchase orders: 13 total, 12 linked, 1 skipped (Wood
+    # Corner is not a supplier); 3 vendor bills seen.
+    assert report.purchase_orders.odoo_total == 13
+    assert report.purchase_orders.created == 12
+    assert report.purchase_orders.skipped == 1
+    assert report.purchase_orders.bills_seen == 3
+    assert report.purchase_orders.linked_total == 12
+    assert report.purchase_orders.skipped_total == 1
+    # Filtered lines: zero-qty + section + unlinked product.
+    assert report.lines_filtered == 3
+    assert report.balances_checked == 2
+    assert report.balances_matched
+
+    suppliers = _suppliers(session, business.id)
+    assert sorted(suppliers) == ["Gemini Furniture", "Ready Mat"]
+    assert suppliers["Gemini Furniture"].is_active is True
+    # Acme is a customer, not a supplier — the two streams are
+    # separate tables, so no Supplier row exists for it.
+    assert "Acme Corporation" not in suppliers
+    assert (
+        session.scalar(
+            select(Customer).where(
+                Customer.business_id == business.id,
+                Customer.name == "Acme Corporation",
+            )
+        )
+        is not None
+    )
+
+    orders = _purchase_orders(session, business.id)
+    assert sorted(orders) == [
+        "P00012",
+        "P00013",
+        "P00014",
+        "P00015",
+        "P00016",
+        "P00017",
+        "P00018",
+        "P00019",
+        "P00020",
+        "P00021",
+        "P00023",
+        "P00024",
+    ]
+    assert "P00001" not in orders  # Wood Corner: not a supplier
+
+    draft = orders["P00016"]
+    assert draft.status == "draft"
+    assert draft.total == Decimal("200.00")
+    assert draft.currency_code == "USD"
+    assert draft.supplier_id == suppliers["Gemini Furniture"].id
+    assert draft.created_at.replace(tzinfo=None) == datetime(
+        2026, 11, 30, 8, 30, 56
+    )
+    # The unlinked-product line was filtered; the lamp line kept.
+    assert len(draft.lines) == 1
+    assert draft.lines[0].quantity == Decimal("5.000")
+    assert draft.lines[0].unit_cost == Decimal("40.00")
+    assert draft.lines[0].received_quantity == Decimal("0.000")
+
+    # The closed state map, every branch.
+    assert orders["P00013"].status == "draft"  # sent
+    assert orders["P00014"].status == "draft"  # to approve
+    assert orders["P00017"].status == "approved"  # purchase/pending
+    assert orders["P00012"].status == "partially_received"
+    assert orders["P00018"].status == "received"
+    assert orders["P00015"].status == "cancelled"
+    # A cancelled order keeps its lines (same as void invoices).
+    assert len(orders["P00015"].lines) == 1
+
+    # Partial receipt: Odoo's own roll-up, not a line sum. Lines
+    # are compared by quantity (relationship order is unordered).
+    partial = orders["P00012"]
+    partial_lines = sorted(
+        partial.lines, key=lambda line: line.quantity, reverse=True
+    )
+    assert partial_lines[0].quantity == Decimal("10.000")
+    assert partial_lines[0].received_quantity == Decimal("5.000")
+    assert partial_lines[1].received_quantity == Decimal("4.000")
+    full = orders["P00018"]
+    assert full.lines[0].received_quantity == Decimal("3.000")
+
+    # EGP: the order's own currency, no conversion.
+    egp = orders["P00019"]
+    assert egp.currency_code == "EGP"
+    assert egp.total == Decimal("1000.00")
+
+    # Dozens: 2 @ 240 -> 24.000 Units @ 20.00.
+    dozens = orders["P00020"]
+    assert len(dozens.lines) == 1
+    assert dozens.lines[0].quantity == Decimal("24.000")
+    assert dozens.lines[0].unit_cost == Decimal("20.00")
+
+    # Zero-qty line filtered; the other line kept.
+    zero = orders["P00021"]
+    assert len(zero.lines) == 1
+    assert zero.lines[0].quantity == Decimal("1.000")
+
+    # Section line filtered; the product line kept.
+    section = orders["P00023"]
+    assert len(section.lines) == 1
+    assert section.lines[0].quantity == Decimal("1.000")
+
+    # Discount folds into the effective unit cost: 4 @ 100 -10%.
+    discount = orders["P00024"]
+    assert len(discount.lines) == 1
+    assert discount.lines[0].unit_cost == Decimal("90.00")
+
+    # Vendor bills are seen, never imported — no Hasso row
+    # carries them, and no negative total ever reaches Hasso.
+    assert (
+        session.scalar(
+            select(Invoice).where(
+                Invoice.business_id == business.id,
+            )
+        )
+        is None
+    )
+    assert (
+        session.scalar(
+            select(PurchaseOrder).where(
+                PurchaseOrder.business_id == business.id,
+                PurchaseOrder.total < 0,
+            )
+        )
+        is None
+    )
+    actions = {(d.entity, d.action) for d in report.diffs}
+    assert ("purchase_order", "vendor_bill_seen") in actions
+    assert ("purchase_order", "line_skipped") in actions
+    assert (
+        session.scalar(
+            select(func.count())
+            .select_from(OdooLink)
+            .where(
+                OdooLink.business_id == business.id,
+                OdooLink.entity_type == "purchase_order",
+            )
+        )
+        == 12
+    )
+    assert (
+        session.scalar(
+            select(func.count())
+            .select_from(OdooLink)
+            .where(
+                OdooLink.business_id == business.id,
+                OdooLink.entity_type == "supplier",
+            )
+        )
+        == 2
+    )
+
+
+def test_purchase_second_run_has_empty_diff_and_no_duplicates(tmp_path):
+    session = _make_session(tmp_path)
+    business = _business(session)
+    fake = _demo_purchase_fake()
+    first = sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+    assert first.matched and first.diffs
+    second = sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+    assert second.matched
+    assert second.diffs == []
+    assert second.purchase_orders.created == 0
+    assert second.suppliers.created == 0
+    assert second.purchase_orders.bills_seen == 3
+    assert len(_purchase_orders(session, business.id)) == 12
+    assert len(_suppliers(session, business.id)) == 2
+
+
+def test_purchase_incremental_status_change_syncs(tmp_path):
+    # A draft confirmed in Odoo moves write_date, so run 2 links
+    # the change; a supplier phone edit updates in place.
+    session = _make_session(tmp_path)
+    business = _business(session)
+    fake = _demo_purchase_fake()
+    first = sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+    assert first.matched
+    fake.purchase_orders[16]["state"] = "purchase"
+    fake.purchase_orders[16]["receipt_status"] = "pending"
+    fake.purchase_orders[16]["write_date"] = "2026-11-30 09:00:00"
+    fake.partners[10]["phone"] = "01099999999"
+    fake.partners[10]["write_date"] = "2026-11-30 09:00:00"
+    second = sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+    assert second.matched
+    assert second.purchase_orders.updated == 1
+    assert second.suppliers.updated == 1
+    orders = _purchase_orders(session, business.id)
+    assert orders["P00016"].status == "approved"
+    suppliers = _suppliers(session, business.id)
+    assert suppliers["Gemini Furniture"].phone == "01099999999"
+
+
+def test_purchase_unknown_state_refuses_loudly(tmp_path):
+    session = _make_session(tmp_path)
+    business = _business(session)
+    fake = _demo_purchase_fake()
+    fake.purchase_orders[16]["state"] = "done"
+    with pytest.raises(OdooPolicyError):
+        sync_business(session, business_id=business.id, client=fake)
+
+
+def test_purchase_unknown_receipt_status_refuses_loudly(tmp_path):
+    session = _make_session(tmp_path)
+    business = _business(session)
+    fake = _demo_purchase_fake()
+    fake.purchase_orders[17]["receipt_status"] = "weird"
+    with pytest.raises(OdooPolicyError):
+        sync_business(session, business_id=business.id, client=fake)
+
+
+def test_purchase_deletion_absorbed_by_skip_slack_is_detected(tmp_path):
+    # Same hole as invoices (AB-T-ODO-015): run 1 has one skipped
+    # row (slack 1), so deleting one synced order between runs
+    # leaves the remainder >= 0 — the per-row existence check
+    # must fail the run and name the missing id.
+    session = _make_session(tmp_path)
+    business = _business(session)
+    fake = _demo_purchase_fake()
+    first = sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+    assert first.matched
+    assert first.purchase_orders.skipped_total == 1
+    assert first.purchase_orders.missing_links == ()
+    del fake.purchase_orders[17]  # P00017 — synced in run 1
+    second = sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+    assert second.purchase_orders.odoo_total == 12
+    assert second.purchase_orders.linked_total == 12
+    assert second.purchase_orders.skipped_total == 0
+    assert second.purchase_orders.missing_links == (17,)
+    assert second.purchase_orders.matched is False
+    assert second.matched is False
+    assert any(
+        diff.action == "link_missing" and diff.odoo_id == 17
+        for diff in second.diffs
+    )
+
+
+def test_purchase_watermark_and_summary_persist(tmp_path):
+    session = _make_session(tmp_path)
+    business = _business(session)
+    fake = _demo_purchase_fake()
+    sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+    values = {
+        row.setting_key: row.setting_value
+        for row in session.scalars(
+            select(BusinessSetting).where(
+                BusinessSetting.business_id == business.id
+            )
+        )
+    }
+    assert values["odoo.watermark.purchase.order"] == "2026-11-30 08:30:44"
+    # The fake suppliers carry the default partner write_date.
+    assert (
+        values["odoo.watermark.res.partner.supplier"]
+        == "2026-11-28 10:00:00"
+    )
+    assert (
+        values["odoo.watermark.account.move.purchase_bills"]
+        == "2026-11-30 08:30:44"
+    )
+    import json
+
+    summary = json.loads(values["odoo.last_sync_report"])
+    assert summary["matched"] is True
+    assert summary["suppliers"]["linked_total"] == 2
+    assert summary["purchase_orders"]["linked_total"] == 12
+    assert summary["purchase_orders"]["bills_seen_total"] == 3

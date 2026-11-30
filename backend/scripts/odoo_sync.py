@@ -47,7 +47,10 @@ from app.models import (
     OdooLink,
     PayrollRecord,
     Product,
+    PurchaseOrder,
+    PurchaseOrderLine,
     StockMovement,
+    Supplier,
     Team,
 )
 from app.odoo_client import OdooError
@@ -72,8 +75,17 @@ _SYNC_TABLES = [
     InvoiceLine.__table__,
     CustomerOrder.__table__,
     CustomerOrderLine.__table__,
+    Supplier.__table__,
+    PurchaseOrder.__table__,
+    PurchaseOrderLine.__table__,
     OdooLink.__table__,
 ]
+# NOTE (3B-3): Supplier/PurchaseOrder/PurchaseOrderLine are sync
+# tables (the 3B-3 streams write them) — Supplier before
+# PurchaseOrder (the composite FK (supplier_id, business_id) ->
+# suppliers), PurchaseOrder before PurchaseOrderLine (the
+# composite FK (purchase_order_id, business_id) -> purchase_orders
+# and (product_id, business_id) -> products).
 # NOTE (3B-1): Department/Team/Employee/Expense/PayrollRecord/Product
 # are here only as the FK closure of the sync tables — migration 0030
 # (C7) added invoices.driver_employee_id -> employees and

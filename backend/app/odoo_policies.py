@@ -41,6 +41,21 @@ comes from the D4 study (``d4-odoo-study.md``) or the Phase 3 plan:
   ``price_subtotal``; the line description is
   ``full_product_name`` with fallback to the product display
   name (the line ``name`` is only the line number).
+- Purchase order map (3B-3, scan report `3b3-purchase-field-scan.md`
+  §5): draft / sent / to approve -> draft, purchase + receipt
+  pending (or False) -> approved, purchase + partial ->
+  partially_received, purchase + full -> received, cancel ->
+  cancelled — verified live with synthetic orders. There is NO
+  `done` purchase state in Odoo 19. Vendor bills (`in_invoice` /
+  `in_refund`) are seen, never imported (Hasso has no vendor-bill
+  model; the customer-invoice stream must stay clean); lines with
+  `qty <= 0` or a `display_type` are skipped (a zero-qty line is
+  legal in Odoo and would violate Hasso's quantity CHECK). A PO
+  line's quantities convert to the product's default UoM through
+  the 3B-2 UoM resolver; its unit price converts by the inverse
+  ratio (`convert_unit_price`) after folding the discount in
+  (effective price first) — e.g. 10 Dozens @ 250.50 -> 120 Units @
+  20.88. `invoice_status` is read but intentionally NOT mapped.
 - Stock map (3B-2, scan report `3b2-stock-field-scan.md`):
   products sync at variant granularity (`product.product` — 146
   variants over 77 templates; templates are never Hasso rows);
@@ -136,6 +151,32 @@ POS_ORDER_STATE_MAP = {
     "done": "fulfilled",
     "cancel": "cancelled",
 }
+
+#: Odoo purchase order state -> Hasso PurchaseOrder.status map.
+#: 3B-3 (scan report ``3b3-purchase-field-scan.md`` §5): draft /
+#: sent / to approve -> draft (an RFQ in any of its three
+#: pre-confirmation states is still not a confirmed order —
+#: Hasso has no `sent` / `to approve`); a confirmed order
+#: (`purchase`) maps by its `receipt_status` — pending (or
+#: False, which live demo orders carry) -> approved, partial ->
+#: partially_received, full -> received; cancel -> cancelled.
+#: There is NO ``done`` purchase state in Odoo 19, so no such
+#: value is mapped here. The Hasso CHECK accepts only draft /
+#: approved / partially_received / received / cancelled.
+#: ``invoice_status`` is deliberately NOT an input: billing is
+#: derived from Hasso's own vendor bills, which are not
+#: imported (same rule as `payment_state` on invoices, 3A-3).
+PURCHASE_ORDER_STATE_MAP = {
+    "draft": "draft",
+    "sent": "draft",
+    "to approve": "draft",
+    "cancel": "cancelled",
+}
+
+#: Odoo `purchase.order.receipt_status` values observed live
+#: (3B-3 scan §3): pending / partial / full — plus False on
+#: confirmed demo orders, which the map treats as pending.
+KNOWN_RECEIPT_STATUSES = frozenset({"pending", "partial", "full"})
 
 #: Odoo stock location usages observed live (3B-2 scan §3).
 #: The selection is fixed in Odoo 19 — a value outside this set
@@ -276,6 +317,47 @@ def map_pos_order_state(state: object) -> str:
     )
 
 
+def map_purchase_order_state(
+    state: object, receipt_status: object = None
+) -> str:
+    """Odoo ``purchase.order.state`` (+ ``receipt_status``) ->
+    Hasso PurchaseOrder.status.
+
+    3B-3: draft / sent / to approve -> draft, cancel ->
+    cancelled, and a confirmed order (`purchase`) maps by its
+    receipt roll-up — pending (or False, which live demo orders
+    carry) -> approved, partial -> partially_received, full ->
+    received — verified live on the demo instance with synthetic
+    orders. An unknown state or receipt status raises instead of
+    guessing. The Hasso CHECK accepts only draft / approved /
+    partially_received / received / cancelled. ``invoice_status``
+    is deliberately NOT an input here (see the map comment above).
+    """
+    if isinstance(state, str) and state in PURCHASE_ORDER_STATE_MAP:
+        return PURCHASE_ORDER_STATE_MAP[state]
+    if state == "purchase":
+        if receipt_status is None or receipt_status is False:
+            # Live demo orders carry False — treated as pending.
+            receipt = "pending"
+        elif receipt_status in KNOWN_RECEIPT_STATUSES:
+            receipt = receipt_status
+        else:
+            raise OdooPolicyError(
+                f"unknown Odoo purchase receipt_status "
+                f"{receipt_status!r} on a confirmed order; refusing "
+                "to guess a Hasso status (map closed in 3B-3)"
+            )
+        if receipt == "pending":
+            return "approved"
+        if receipt == "partial":
+            return "partially_received"
+        return "received"
+    raise OdooPolicyError(
+        f"unknown Odoo purchase order state '{state}'; refusing to "
+        "guess a Hasso status (map closed in 3B-3)"
+    )
+
+
 def classify_stock_move(row: dict) -> tuple[str, int] | None:
     """Classify one done `stock.move` row into a Hasso movement.
 
@@ -359,6 +441,42 @@ def convert_uom_quantity(
         )
     return (qty * factor_from / factor_to).quantize(
         Decimal("0.001"), rounding=ROUND_HALF_UP
+    )
+
+
+def convert_unit_price(
+    price: object, *, from_factor: object, to_factor: object
+) -> Decimal:
+    """Convert a unit price between two UoMs of the same family:
+    ``price * factor_to / factor_from`` — the INVERSE ratio of
+    `convert_uom_quantity` (3B-3 scan §6: a price per Dozen
+    becomes a price per Unit by dividing by 12, because the
+    quantity in Units is 12x larger). The result is rounded to
+    Hasso's 2dp money cap (ROUND_HALF_UP). A zero or missing
+    factor refuses loudly. Callers must prove same-family first
+    (the `relative_uom_id` chain); this function is pure
+    arithmetic and cannot check that. The caller folds the line
+    discount into the price first (effective price =
+    ``price_unit * (1 - discount/100)``) — Odoo folds the
+    discount into ``price_subtotal``, so the effective price is
+    the one consistent with the header total."""
+    try:
+        factor_from = Decimal(str(from_factor))
+        factor_to = Decimal(str(to_factor))
+        amount = Decimal(str(price))
+    except (ArithmeticError, ValueError, TypeError) as exc:
+        raise OdooPolicyError(
+            "cannot convert unit price "
+            f"{price!r} with factors {from_factor!r} / "
+            f"{to_factor!r}"
+        ) from exc
+    if factor_from <= 0 or factor_to <= 0:
+        raise OdooPolicyError(
+            "cannot convert a unit price with a non-positive UoM "
+            f"factor ({from_factor!r} / {to_factor!r})"
+        )
+    return (amount * factor_to / factor_from).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
     )
 
 
