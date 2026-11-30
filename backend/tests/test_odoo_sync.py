@@ -28,6 +28,8 @@ from app.models import (
     Invoice,
     InvoiceLine,
     OdooLink,
+    Product,
+    StockMovement,
 )
 from app.odoo_client import OdooContractError, ScanReport
 from app.odoo_money import OdooMoneyError
@@ -160,12 +162,25 @@ def _line(
 class FakeOdoo:
     """In-memory Odoo serving search_count/search_read/read."""
 
-    def __init__(self, partners, moves, lines, orders=None, pos_lines=None):
+    def __init__(
+        self,
+        partners,
+        moves,
+        lines,
+        orders=None,
+        pos_lines=None,
+        products=None,
+        stock_moves=None,
+        uoms=None,
+    ):
         self.partners = {row["id"]: row for row in partners}
         self.moves = {row["id"]: row for row in moves}
         self.lines = {row["id"]: row for row in lines}
         self.orders = {row["id"]: row for row in (orders or [])}
         self.pos_lines = {row["id"]: row for row in (pos_lines or [])}
+        self.products = {row["id"]: row for row in (products or [])}
+        self.stock_moves = {row["id"]: row for row in (stock_moves or [])}
+        self.uoms = {row["id"]: row for row in (uoms or [])}
         self.log: list = []
         self.handshake_error: Exception | None = None
 
@@ -203,6 +218,9 @@ class FakeOdoo:
             "account.move.line": self.lines,
             "pos.order": self.orders,
             "pos.order.line": self.pos_lines,
+            "product.product": self.products,
+            "stock.move": self.stock_moves,
+            "uom.uom": self.uoms,
         }[model]
         if method == "search_count":
             return len(self._apply_domain(list(table.values()), args[0]))
@@ -350,6 +368,8 @@ def _make_session(tmp_path: Path):
             InvoiceLine.__table__,
             CustomerOrder.__table__,
             CustomerOrderLine.__table__,
+            Product.__table__,
+            StockMovement.__table__,
             OdooLink.__table__,
         ],
     )
@@ -1357,3 +1377,448 @@ def test_pos_watermark_and_summary_persist(tmp_path):
     assert summary["matched"] is True
     assert summary["pos_orders"]["linked_total"] == 4
     assert summary["pos_orders"]["refunds_seen_total"] == 1
+
+
+# ---------------------------------------------------------------------------
+# 3B-2 — Products + stock moves (scan report 3b2-stock-field-scan.md)
+# ---------------------------------------------------------------------------
+
+
+def _product(
+    odoo_id,
+    name,
+    *,
+    code=False,
+    storable=True,
+    uom=1,
+    uom_name="Units",
+    price="0",
+    description=False,
+    active=True,
+    qty_available=0,
+    write_date="2026-11-30 08:30:44",
+):
+    # Only the pinned contract fields (the sync never reads
+    # `type`, `standard_price` or `reordering_min_qty`).
+    return {
+        "id": odoo_id,
+        "name": name,
+        "default_code": code,
+        "is_storable": storable,
+        "uom_id": [uom, uom_name],
+        "list_price": float(price),
+        "description_sale": description,
+        "active": active,
+        "company_id": [1, "My Company (San Francisco)"],
+        "qty_available": float(qty_available),
+        "write_date": write_date,
+    }
+
+
+def _stock_move(
+    odoo_id,
+    product_id,
+    *,
+    src="inventory",
+    dst="internal",
+    qty=1,
+    uom=1,
+    uom_name="Units",
+    state="done",
+    is_inventory=False,
+    returned=False,
+    picking=False,
+    date="2026-11-30 08:00:00",
+    write_date="2026-11-30 08:30:44",
+):
+    return {
+        "id": odoo_id,
+        "product_id": [product_id, f"Product {product_id}"],
+        "product_uom": [uom, uom_name],
+        "quantity": float(qty),
+        "state": state,
+        "date": date,
+        "location_usage": src,
+        "location_dest_usage": dst,
+        "picking_code": picking,
+        "is_inventory": is_inventory,
+        "origin_returned_move_id": (
+            [returned, f"Move {returned}"] if returned else False
+        ),
+        "company_id": [1, "My Company (San Francisco)"],
+        "write_date": write_date,
+    }
+
+
+def _uom(uom_id, name, factor, *, relative=False, relative_factor=None):
+    return {
+        "id": uom_id,
+        "name": name,
+        "factor": float(factor),
+        "relative_factor": float(
+            relative_factor if relative_factor is not None else factor
+        ),
+        "relative_uom_id": [relative, ""] if relative else False,
+    }
+
+
+def _demo_stock_fake() -> FakeOdoo:
+    """Stock fake shaped like the live 3B-2 spike data: one
+    product per mapping case (storable / service / long name /
+    duplicate SKU / second-UoM products) and one move per
+    classification case (adjustment / receipt / sale / return /
+    transfer / dropship / zero-qty / unresolved product / non-done
+    states). `qty_available` on each product equals the signed
+    sum of its done moves — the live 16/16 proof of scan §6."""
+    products = [
+        _product(
+            101,
+            "Widget A",
+            code="W-A",
+            price="10.00",
+            description="A widget",
+            qty_available=16.0,
+        ),
+        _product(102, "Widget B", price="5.00", qty_available=90.0),
+        _product(
+            103,
+            "Service Hours",
+            storable=False,
+            uom=4,
+            uom_name="Hours",
+            price="50.00",
+            qty_available=0.0,
+        ),
+        _product(
+            104,
+            "Long Name " + "x" * 340,
+            code="LONG-1",
+            price="1.00",
+            qty_available=0.0,
+        ),
+        _product(
+            105, "Dozen Pack", code="DOZ-1", price="2.00", qty_available=24.0
+        ),
+        # Duplicate SKU of product 101 — skipped, never invented.
+        _product(
+            106, "Duplicate SKU", code="W-A", price="3.00", qty_available=0.0
+        ),
+        _product(
+            107,
+            "Kg Product",
+            code="KG-1",
+            uom=16,
+            uom_name="kg",
+            price="3.00",
+            qty_available=5.0,
+        ),
+    ]
+    stock_moves = [
+        # 101: +19 adjustment -4 sale +1 return = 16.
+        _stock_move(201, 101, qty=19, is_inventory=True),
+        _stock_move(
+            202, 101, src="internal", dst="customer", qty=4, picking="outgoing"
+        ),
+        # 102: +90 adjustment; the zero-qty move is skipped.
+        _stock_move(203, 102, qty=90, is_inventory=True),
+        _stock_move(204, 101, src="internal", dst="internal", qty=5,
+                    picking="internal"),
+        _stock_move(
+            205, 102, src="supplier", dst="internal", qty=0,
+            picking="incoming",
+        ),
+        # UoM conversions: 2 Dozens -> 24 Units; 5000 g -> 5 kg.
+        _stock_move(
+            206, 105, qty=2, uom=3, uom_name="Dozens", is_inventory=True
+        ),
+        _stock_move(
+            207, 107, src="supplier", dst="internal", qty=5000,
+            uom=15, uom_name="g", picking="incoming",
+        ),
+        _stock_move(
+            208, 101, src="customer", dst="internal", qty=1,
+            returned=202, picking="incoming",
+        ),
+        # Non-done states are out of the domain entirely.
+        _stock_move(
+            209, 101, src="internal", dst="customer", qty=2,
+            state="draft", picking="outgoing",
+        ),
+        _stock_move(
+            210, 102, src="supplier", dst="internal", qty=7,
+            state="cancel", picking="incoming",
+        ),
+        # Unresolved product + dropship: skipped, counted.
+        _stock_move(
+            211, 999, src="supplier", dst="internal", qty=3,
+            picking="incoming",
+        ),
+        _stock_move(
+            212, 101, src="supplier", dst="customer", qty=3,
+            picking="internal",
+        ),
+    ]
+    uoms = [
+        _uom(1, "Units", 1.0),
+        _uom(3, "Dozens", 12.0, relative=1),
+        _uom(4, "Hours", 1.0),
+        _uom(15, "g", 1.0),
+        _uom(16, "kg", 1000.0, relative=15),
+    ]
+    return FakeOdoo([], [], [], products=products, stock_moves=stock_moves,
+                    uoms=uoms)
+
+
+def _products(session, business_id):
+    return {
+        product.name: product
+        for product in session.scalars(
+            select(Product).where(Product.business_id == business_id)
+        )
+    }
+
+
+def _stock_quantities(session, business_id):
+    """Hasso derived stock per product sku (signed movement sum)."""
+    totals: dict[str, Decimal] = {}
+    for movement in session.scalars(
+        select(StockMovement).where(
+            StockMovement.business_id == business_id
+        )
+    ):
+        product = session.get(Product, movement.product_id)
+        totals[product.sku or product.name] = totals.get(
+            product.sku or product.name, 0
+        ) + movement.quantity_delta
+    return totals
+
+
+def test_stock_full_sync_creates_products_moves_and_matches_balances(
+    tmp_path,
+):
+    session = _make_session(tmp_path)
+    business = _business(session)
+    fake = _demo_stock_fake()
+    report = sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+
+    assert report.matched
+    assert report.balances_checked == 6
+    assert report.balance_mismatches == []
+
+    assert report.products.odoo_total == 7
+    assert report.products.created == 6
+    assert report.products.skipped == 1  # the duplicate SKU
+    assert report.products.linked_total == 6
+    assert report.products.skipped_total == 1
+
+    assert report.stock_moves.odoo_total == 10  # done only
+    assert report.stock_moves.created == 6
+    assert report.stock_moves.skipped == 4  # transfer, zero, unresolved, dropship
+    assert report.stock_moves.linked_total == 6
+    assert report.stock_moves.skipped_total == 4
+
+    products = _products(session, business.id)
+    assert len(products) == 6
+    assert "Duplicate SKU" not in products
+    widget_a = products["Widget A"]
+    assert widget_a.sku == "W-A"
+    assert widget_a.name == "Widget A"
+    assert widget_a.description == "A widget"
+    assert widget_a.unit == "Units"
+    assert widget_a.unit_price == Decimal("10.00")
+    assert widget_a.is_stock_tracked is True
+    assert widget_a.is_active is True
+
+    service = products["Service Hours"]
+    assert service.is_stock_tracked is False
+    assert service.unit == "Hours"
+
+    long_name = products["Long Name " + "x" * 150]
+    assert len(long_name.name) == 160  # cut, not guessed
+
+    quantities = _stock_quantities(session, business.id)
+    assert quantities["W-A"] == Decimal("16.000")
+    assert quantities["DOZ-1"] == Decimal("24.000")
+    assert quantities["KG-1"] == Decimal("5.000")
+    # Widget B: the zero-qty move contributed nothing.
+    assert quantities["Widget B"] == Decimal("90.000")
+
+    # The Dozens move converted (2 x 12) and the grams move
+    # converted (5000 g -> 5 kg) — both in the product's default
+    # UoM, both with a reason citing the Odoo move.
+    movements = list(
+        session.scalars(
+            select(StockMovement).where(
+                StockMovement.business_id == business.id
+            )
+        )
+    )
+    assert len(movements) == 6
+    assert {m.movement_type for m in movements} == {
+        "adjustment",
+        "sale",
+        "receipt",
+        "return",
+    }
+    assert all(m.reference_type == "odoo_stock_move" for m in movements)
+    assert all("Odoo stock.move #" in (m.reason or "") for m in movements)
+    actions = {(d.entity, d.action) for d in report.diffs}
+    assert ("product", "skipped") in actions
+    assert ("stock_move", "skipped") in actions
+    assert (
+        session.scalar(
+            select(func.count())
+            .select_from(OdooLink)
+            .where(
+                OdooLink.business_id == business.id,
+                OdooLink.entity_type == "stock_move",
+            )
+        )
+        == 6
+    )
+
+
+def test_stock_second_run_has_empty_diff_and_no_duplicates(tmp_path):
+    session = _make_session(tmp_path)
+    business = _business(session)
+    fake = _demo_stock_fake()
+    first = sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+    assert first.matched and first.diffs
+    second = sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+    assert second.matched
+    assert second.diffs == []
+    assert second.products.created == 0
+    assert second.stock_moves.created == 0
+    assert len(_products(session, business.id)) == 6
+
+
+def test_stock_incremental_draft_then_done_syncs(tmp_path):
+    # The draft move is out of the domain in run 1; posting it
+    # (state done + newer write_date) links it in run 2 — and the
+    # balance check follows it (Odoo's qty_available moves too).
+    session = _make_session(tmp_path)
+    business = _business(session)
+    fake = _demo_stock_fake()
+    first = sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+    assert first.matched
+    assert first.stock_moves.odoo_total == 10
+    fake.stock_moves[209]["state"] = "done"
+    fake.stock_moves[209]["write_date"] = "2026-11-30 09:00:00"
+    fake.products[101]["qty_available"] = 14.0
+    second = sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+    assert second.matched
+    assert second.stock_moves.created == 1
+    assert second.stock_moves.odoo_total == 11
+    assert second.stock_moves.linked_total == 7
+    assert _stock_quantities(session, business.id)["W-A"] == (
+        Decimal("14.000")
+    )
+
+
+def test_stock_unknown_location_usage_refuses_loudly(tmp_path):
+    session = _make_session(tmp_path)
+    business = _business(session)
+    fake = _demo_stock_fake()
+    fake.stock_moves[201]["location_usage"] = "weird"
+    with pytest.raises(OdooPolicyError):
+        sync_business(session, business_id=business.id, client=fake)
+
+
+def test_stock_inconvertible_uom_refuses_loudly(tmp_path):
+    # A move in Hours for a Units product: different UoM families
+    # (Hours reference vs Units reference) — never guessed.
+    session = _make_session(tmp_path)
+    business = _business(session)
+    fake = _demo_stock_fake()
+    fake.stock_moves[206]["product_uom"] = [4, "Hours"]
+    with pytest.raises(OdooPolicyError):
+        sync_business(session, business_id=business.id, client=fake)
+
+
+def test_stock_deletion_absorbed_by_skip_slack_is_detected(tmp_path):
+    # Same hole as invoices/POS (AB-T-ODO-015): run 1 has four
+    # skipped rows (slack 4), so deleting one synced move between
+    # runs leaves the remainder >= 0 — the per-row existence check
+    # must fail the run and name the missing id.
+    session = _make_session(tmp_path)
+    business = _business(session)
+    fake = _demo_stock_fake()
+    first = sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+    assert first.matched
+    assert first.stock_moves.skipped_total == 4
+    assert first.stock_moves.missing_links == ()
+    del fake.stock_moves[201]  # the +19 adjustment on Widget A
+    second = sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+    assert second.stock_moves.odoo_total == 9
+    assert second.stock_moves.linked_total == 6
+    assert second.stock_moves.skipped_total == 3
+    assert second.stock_moves.missing_links == (201,)
+    assert second.stock_moves.matched is False
+    assert second.matched is False
+    assert any(
+        diff.action == "link_missing" and diff.odoo_id == 201
+        for diff in second.diffs
+    )
+
+
+def test_stock_balance_mismatch_is_reported_not_autofixed(tmp_path):
+    # A quant without a move behind it: Odoo's qty_available
+    # moves, Hasso's derived stock does not — the check reports
+    # the mismatch, fails the run, and keeps the Hasso rows.
+    session = _make_session(tmp_path)
+    business = _business(session)
+    fake = _demo_stock_fake()
+    first = sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+    assert first.matched
+    fake.products[101]["qty_available"] = 17.0
+    second = sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+    assert second.balances_checked == 6
+    assert len(second.balance_mismatches) == 1
+    assert second.balance_mismatches[0].product_odoo_id == 101
+    assert second.balance_mismatches[0].hasso_qty == "16.000"
+    assert second.balance_mismatches[0].odoo_qty == "17.000"
+    assert second.balances_matched is False
+    assert second.matched is False
+    assert any(
+        diff.action == "balance_mismatch" and diff.odoo_id == 101
+        for diff in second.diffs
+    )
+    # Nothing was auto-fixed: the Hasso stock still reads 16.
+    assert _stock_quantities(session, business.id)["W-A"] == (
+        Decimal("16.000")
+    )
+
+
+def test_stock_watermark_and_summary_persist(tmp_path):
+    session = _make_session(tmp_path)
+    business = _business(session)
+    fake = _demo_stock_fake()
+    sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+    values = {
+        row.setting_key: row.setting_value
+        for row in session.scalars(
+            select(BusinessSetting).where(
+                BusinessSetting.business_id == business.id
+            )
+        )
+    }
+    assert values["odoo.watermark.product.product"] == "2026-11-30 08:30:44"
+    assert values["odoo.watermark.stock.move"] == "2026-11-30 08:30:44"
+    import json
+
+    summary = json.loads(values["odoo.last_sync_report"])
+    assert summary["matched"] is True
+    assert summary["products"]["linked_total"] == 6
+    assert summary["stock_moves"]["linked_total"] == 6
+    assert summary["balances"]["checked"] == 6
+    assert summary["balances"]["matched"] is True

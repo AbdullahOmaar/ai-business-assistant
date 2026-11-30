@@ -47,6 +47,7 @@ from app.models import (
     OdooLink,
     PayrollRecord,
     Product,
+    StockMovement,
     Team,
 )
 from app.odoo_client import OdooError
@@ -66,6 +67,7 @@ _SYNC_TABLES = [
     Expense.__table__,
     PayrollRecord.__table__,
     Product.__table__,
+    StockMovement.__table__,
     Invoice.__table__,
     InvoiceLine.__table__,
     CustomerOrder.__table__,
@@ -77,7 +79,10 @@ _SYNC_TABLES = [
 # (C7) added invoices.driver_employee_id -> employees and
 # invoices.transport_entitlement_payroll_id -> payroll_records, and
 # invoice_lines.product_id -> products. The sync itself never reads
-# or writes these tables.
+# or writes these tables. StockMovement (3B-2) is different: it IS
+# a sync table (the stock-move stream writes it), listed right
+# after Product because its composite FK
+# (product_id, business_id) -> products requires Product first.
 
 
 def _read_access_file(path: str) -> dict[str, str]:

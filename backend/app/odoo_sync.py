@@ -91,6 +91,28 @@ Sync semantics (all documented decisions):
   appears as an Invoice through the invoice stream (the
   double-stream is documented, not deduplicated — the two
   streams count their own domains).
+- Products + stock (3B-2, scan report
+  ``3b2-stock-field-scan.md``): the same contract, two more
+  entities. ``product.product`` rows become Hasso Products at
+  variant granularity (templates are never rows); a duplicate
+  ``default_code`` (SKU) is skipped + counted — Hasso's
+  ``uq_products_business_sku`` would collide and no SKU is ever
+  invented. Only ``state = "done"`` ``stock.move`` rows become
+  Hasso StockMovements, classified usage-first (both internal =
+  internal transfer, skipped; neither internal = dropship,
+  skipped; inbound = adjustment / return / receipt; outbound =
+  adjustment / return / sale); only ``quantity`` (the done
+  quantity) is synced, converted into the product's default UoM
+  through the UoM factor ratio (same-family only — a move in a
+  different UoM family refuses loudly). A zero-quantity done
+  move is skipped (Hasso's ``quantity_delta <> 0`` CHECK). No
+  quant row is imported: Hasso stock IS the signed movement
+  sum, and the sync verifies it per product against live
+  ``qty_available`` (the balance check) — a mismatch is
+  reported as a ``balance_mismatch`` diff and fails ``matched``,
+  never auto-fixed. ``reordering_min_qty`` is not synced (the
+  API user cannot read it — orderpoint model, scan §4), so
+  Hasso ``reorder_point`` stays Hasso-managed.
 """
 from __future__ import annotations
 
@@ -111,6 +133,8 @@ from app.models import (
     Invoice,
     InvoiceLine,
     OdooLink,
+    Product,
+    StockMovement,
 )
 from app.odoo_client import OdooClient
 from app.odoo_money import partition_customer_moves
@@ -119,10 +143,18 @@ from app.odoo_policies import (
     CUSTOMER_NOTES_CAP,
     INVOICE_NOTES_CAP,
     LINE_DESCRIPTION_CAP,
+    PRODUCT_DESCRIPTION_CAP,
+    PRODUCT_NAME_CAP,
+    PRODUCT_SKU_CAP,
+    PRODUCT_UNIT_CAP,
+    OdooPolicyError,
+    classify_stock_move,
     compose_address,
+    convert_uom_quantity,
     currency_code,
     line_discount_amount,
     many2one_id,
+    many2one_name,
     map_invoice_state,
     map_pos_order_state,
     money_decimal,
@@ -149,6 +181,17 @@ REFUND_DOMAIN: list = [("move_type", "=", "out_refund")]
 POS_DOMAIN: list = []
 # The refund slice of POS_DOMAIN, counted live for reconciliation.
 REFUND_POS_DOMAIN: list = [("is_refund", "=", True)]
+#: Products: the whole company scope the API user can see —
+#: same reasoning as POS_DOMAIN (3B-2 scan §7: an explicit
+#: company-2 domain returns 0). `search_read` applies the
+#: default active_test, so archived products leave the domain
+#: and are flagged by the per-row existence check.
+PRODUCT_DOMAIN: list = []
+#: Stock moves: done moves only. A non-done move has moved no
+#: stock (an assigned move may already carry `quantity` = demand
+#: while the stock is still on the shelf — 3B-2 scan §3), and a
+#: cancelled move is out of scope.
+STOCK_MOVE_DOMAIN: list = [("state", "=", "done")]
 
 #: Read page size (the study's pagination pattern).
 PAGE_SIZE = 100
@@ -162,6 +205,8 @@ ENTITY_CUSTOMER = "customer"
 ENTITY_INVOICE = "invoice"
 ENTITY_CUSTOMER_CONTACT = "customer_contact"
 ENTITY_POS_ORDER = "pos_order"
+ENTITY_PRODUCT = "product"
+ENTITY_STOCK_MOVE = "stock_move"
 
 #: Contact-line marker: "[Odoo #<id>]" makes a folded line
 #: findable and replaceable on later changes.
@@ -258,6 +303,24 @@ class EntityCounts:
 
 
 @dataclass
+class StockBalanceMismatch:
+    """One product whose Hasso derived stock (Odoo-sourced
+    movements only) does not equal live `qty_available` (3B-2
+    scan §6). Reported, never auto-fixed."""
+
+    product_odoo_id: int
+    hasso_qty: str
+    odoo_qty: str
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "product_odoo_id": self.product_odoo_id,
+            "hasso_qty": self.hasso_qty,
+            "odoo_qty": self.odoo_qty,
+        }
+
+
+@dataclass
 class SyncReport:
     """The complete result of one sync run for one business."""
 
@@ -268,8 +331,21 @@ class SyncReport:
     customers: EntityCounts = field(default_factory=EntityCounts)
     invoices: EntityCounts = field(default_factory=EntityCounts)
     pos_orders: EntityCounts = field(default_factory=EntityCounts)
+    products: EntityCounts = field(default_factory=EntityCounts)
+    stock_moves: EntityCounts = field(default_factory=EntityCounts)
+    #: Products whose balance check ran (linked products with a
+    #: live `qty_available` read-back).
+    balances_checked: int = 0
+    #: Mismatches only — a matching product is counted, not listed.
+    balance_mismatches: list[StockBalanceMismatch] = field(
+        default_factory=list
+    )
     diffs: list[SyncDiff] = field(default_factory=list)
     lines_filtered: int = 0
+
+    @property
+    def balances_matched(self) -> bool:
+        return not self.balance_mismatches
 
     @property
     def matched(self) -> bool:
@@ -277,6 +353,9 @@ class SyncReport:
             self.customers.matched
             and self.invoices.matched
             and self.pos_orders.matched
+            and self.products.matched
+            and self.stock_moves.matched
+            and self.balances_matched
         )
 
     def as_dict(self) -> dict[str, object]:
@@ -288,6 +367,13 @@ class SyncReport:
             "customers": self.customers.as_dict(),
             "invoices": self.invoices.as_dict(),
             "pos_orders": self.pos_orders.as_dict(),
+            "products": self.products.as_dict(),
+            "stock_moves": self.stock_moves.as_dict(),
+            "balances_checked": self.balances_checked,
+            "balances_matched": self.balances_matched,
+            "balance_mismatches": [
+                m.as_dict() for m in self.balance_mismatches
+            ],
             "matched": self.matched,
             "lines_filtered": self.lines_filtered,
             "diffs": [d.as_dict() for d in self.diffs],
@@ -407,12 +493,18 @@ def _create_link(
     hasso_id: UUID,
 ) -> OdooLink:
     """Insert a link row. For the 1:1 types (customer, invoice,
-    pos_order) the reverse direction is enforced here too: a
-    Hasso id already mapped to a DIFFERENT Odoo id is a loud
-    refusal, not a silent second row. ``customer_contact`` rows
-    are exempt by design — several children fold under one
-    parent."""
-    if entity_type in (ENTITY_CUSTOMER, ENTITY_INVOICE, ENTITY_POS_ORDER):
+    pos_order, product, stock_move) the reverse direction is
+    enforced here too: a Hasso id already mapped to a DIFFERENT
+    Odoo id is a loud refusal, not a silent second row.
+    ``customer_contact`` rows are exempt by design — several
+    children fold under one parent."""
+    if entity_type in (
+        ENTITY_CUSTOMER,
+        ENTITY_INVOICE,
+        ENTITY_POS_ORDER,
+        ENTITY_PRODUCT,
+        ENTITY_STOCK_MOVE,
+    ):
         clash = session.scalar(
             select(OdooLink).where(
                 OdooLink.business_id == business_id,
@@ -499,6 +591,23 @@ def _save_summary(
             "skipped_total": report.pos_orders.skipped_total,
             "missing_links": len(report.pos_orders.missing_links),
             "matched": report.pos_orders.matched,
+        },
+        "products": {
+            "linked_total": report.products.linked_total,
+            "skipped_total": report.products.skipped_total,
+            "missing_links": len(report.products.missing_links),
+            "matched": report.products.matched,
+        },
+        "stock_moves": {
+            "linked_total": report.stock_moves.linked_total,
+            "skipped_total": report.stock_moves.skipped_total,
+            "missing_links": len(report.stock_moves.missing_links),
+            "matched": report.stock_moves.matched,
+        },
+        "balances": {
+            "checked": report.balances_checked,
+            "mismatches": len(report.balance_mismatches),
+            "matched": report.balances_matched,
         },
         "matched": report.matched,
     }
@@ -734,6 +843,153 @@ def _pos_order_fields(
     return header, line_dicts, truncations
 
 
+def _product_fields(row: dict) -> tuple[dict, list[str]]:
+    """Map one product.product row to Product fields. Returns
+    (fields, truncation notes). Raises OdooPolicyError on
+    unmappable money — loudly, never guessed.
+
+    Not mapped, deliberately (3B-2 scan §4): `standard_price`
+    (Hasso has no cost field), `reordering_min_qty` (the API user
+    cannot read it — orderpoint model), `second_unit_name` /
+    `conversion_factor` (Hasso-side selling-unit feature),
+    `type` (no Hasso field — `is_storable` is the operative
+    flag). The description comes from `description_sale`
+    (`description` is empty on demo data)."""
+    name, name_truncated = truncate_text(
+        (row.get("name") or "").strip(), PRODUCT_NAME_CAP
+    )
+    sku = (row.get("default_code") or "").strip() or None
+    truncations: list[str] = []
+    if name_truncated:
+        truncations.append("name cut at 160 chars")
+    if sku is not None and len(sku) > PRODUCT_SKU_CAP:
+        sku, _ = truncate_text(sku, PRODUCT_SKU_CAP)
+        truncations.append("sku cut at 80 chars")
+    description, description_truncated = truncate_text(
+        (row.get("description_sale") or "").strip(),
+        PRODUCT_DESCRIPTION_CAP,
+    )
+    if description_truncated:
+        truncations.append("description cut at 1000 chars")
+    unit, unit_truncated = truncate_text(
+        many2one_name(row.get("uom_id")) or "unit", PRODUCT_UNIT_CAP
+    )
+    if unit_truncated:
+        truncations.append("unit cut at 32 chars")
+    list_price = row.get("list_price")
+    try:
+        list_price_number = float(list_price)  # type: ignore[arg-type]
+    except (TypeError, ValueError) as exc:
+        raise OdooPolicyError(
+            f"product {row.get('id')} carries an unreadable "
+            f"list_price {list_price!r}; money is never synced "
+            "without its amount"
+        ) from exc
+    if list_price_number < 0:
+        raise OdooPolicyError(
+            f"product {row.get('id')} carries a negative list_price "
+            f"{list_price_number}; refusing to sync a negative price"
+        )
+    return {
+        "name": name,
+        "sku": sku,
+        "description": description or None,
+        "unit": unit,
+        "unit_price": money_decimal(list_price),
+        "is_stock_tracked": bool(row.get("is_storable", False)),
+        "is_active": bool(row.get("active", True)),
+    }, truncations
+
+
+def _stock_move_fields(
+    row: dict,
+    *,
+    product_id: UUID,
+    movement_type: str,
+    sign: int,
+    resolver: UomResolver,
+    product_uom_id: int,
+) -> dict | None:
+    """Map one done stock.move row to StockMovement fields.
+
+    Returns the field dict, or None when the move changes
+    nothing Hasso can observe (a quantity that is zero, or that
+    converts to zero at 3dp) — the caller skips it + counts it.
+    Raises OdooPolicyError on an unmappable quantity or UoM —
+    loudly, never guessed. The caller has already classified the
+    move (non-None) and resolved its product; `product_uom_id`
+    is the product's default UoM id (from the batched product
+    read — the move's `product_uom` may differ from it, 3B-2
+    scan §5)."""
+    odoo_id = row.get("id")
+    raw_qty = row.get("quantity")
+    if raw_qty is None:
+        raise OdooPolicyError(
+            f"stock move {odoo_id} carries no quantity; refusing "
+            "to guess one"
+        )
+    try:
+        raw = float(raw_qty)
+    except (TypeError, ValueError) as exc:
+        raise OdooPolicyError(
+            f"stock move {odoo_id} has an unreadable quantity "
+            f"{raw_qty!r}"
+        ) from exc
+    if raw < 0:
+        raise OdooPolicyError(
+            f"stock move {odoo_id} has a negative done quantity "
+            f"{raw}; refusing to guess a direction"
+        )
+    if raw == 0:
+        return None
+    move_uom_id = many2one_id(row.get("product_uom"))
+    if move_uom_id is None:
+        raise OdooPolicyError(
+            f"stock move {odoo_id} carries no UoM; refusing to "
+            "convert without one"
+        )
+    converted = resolver.convert(
+        raw, from_uom_id=move_uom_id, to_uom_id=product_uom_id
+    )
+    signed = converted * sign
+    if signed == 0:
+        # A conversion that rounds to zero (a sub-milliunit
+        # quantity) changes nothing and would violate the
+        # quantity_delta <> 0 CHECK.
+        return None
+    picking_code = row.get("picking_code") or (
+        "inventory" if row.get("is_inventory") else "move"
+    )
+    reason = (
+        f"Odoo stock.move #{odoo_id} ({picking_code} "
+        f"{row.get('location_usage')}->"
+        f"{row.get('location_dest_usage')})"
+    )
+    return {
+        "product_id": product_id,
+        "movement_type": movement_type,
+        "quantity_delta": signed,
+        "reason": reason,
+        "reference_type": "odoo_stock_move",
+        "reference_id": None,
+        "created_at": odoo_datetime_to_datetime(row.get("date")),
+    }
+
+
+def _move_skip_detail(row: dict) -> str:
+    """Why a done move was skipped (the classification returned
+    None): internal transfer or a move that never touches own
+    stock."""
+    src = row.get("location_usage")
+    dst = row.get("location_dest_usage")
+    if src == "internal" and dst == "internal":
+        return "internal transfer — net zero; Hasso has no location dimension"
+    return (
+        f"{src}->{dst} — neither side is own stock "
+        "(dropship/transit); no Hasso stock change"
+    )
+
+
 # ---------------------------------------------------------------------------
 # Paged reading
 # ---------------------------------------------------------------------------
@@ -793,6 +1049,87 @@ def _field_changed(current: object, new: object) -> bool:
     if isinstance(current, datetime) and isinstance(new, datetime):
         return current.replace(tzinfo=None) != new.replace(tzinfo=None)
     return current != new
+
+
+class UomResolver:
+    """Resolve UoM factors + family references for one sync run.
+
+    Reads ``uom.uom`` rows **by id** (``read`` ignores the
+    active_test filter, so an inactive UoM like Dozens still
+    resolves — 3B-2 scan §5). Two UoMs convert iff their
+    ``relative_uom_id`` chains reach the same reference UoM
+    (``relative_uom_id`` is False on a family reference). Odoo 19
+    has no UoM category, so the chain IS the grouping mechanism.
+    Rows are cached per run — a sync touches at most a handful
+    of distinct UoMs."""
+
+    def __init__(self, client: OdooClient) -> None:
+        self._client = client
+        self._rows: dict[int, dict] = {}
+
+    def _row(self, uom_id: int) -> dict:
+        if uom_id not in self._rows:
+            from app.odoo_contracts import MODEL_CONTRACTS
+
+            rows = self._client.execute_kw(
+                "uom.uom",
+                "read",
+                [[uom_id]],
+                {"fields": list(MODEL_CONTRACTS["uom.uom"].keys())},
+            )
+            if not rows:
+                raise OdooPolicyError(
+                    f"UoM {uom_id} cannot be read from Odoo; refusing "
+                    "to convert a quantity without its factor"
+                )
+            self._rows[uom_id] = rows[0]
+        return self._rows[uom_id]
+
+    def _reference_id(self, uom_id: int) -> int:
+        """The family reference UoM id: follow `relative_uom_id`
+        until it is False. A cycle or a chain that never
+        terminates refuses loudly."""
+        current = uom_id
+        seen: set[int] = set()
+        for _ in range(20):
+            if current in seen:
+                raise OdooPolicyError(
+                    f"UoM chain for {uom_id} loops; refusing to "
+                    "convert without a family reference"
+                )
+            seen.add(current)
+            relative = many2one_id(self._row(current).get("relative_uom_id"))
+            if relative is None:
+                return current
+            current = relative
+        raise OdooPolicyError(
+            f"UoM chain for {uom_id} does not terminate within 20 "
+            "links; refusing to convert without a family reference"
+        )
+
+    def convert(
+        self, quantity: object, *, from_uom_id: int, to_uom_id: int
+    ) -> Decimal:
+        """A quantity from one UoM into another of the same family,
+        rounded to Hasso's 3dp quantity cap. Same UoM in/out is a
+        no-op (no factor read). A different family refuses loudly
+        — the sync never guesses a conversion."""
+        if from_uom_id == to_uom_id:
+            return quantity_decimal(quantity)
+        from_row = self._row(from_uom_id)
+        to_row = self._row(to_uom_id)
+        if self._reference_id(from_uom_id) != self._reference_id(to_uom_id):
+            raise OdooPolicyError(
+                f"UoM {from_uom_id} ({from_row.get('name')}) and "
+                f"UoM {to_uom_id} ({to_row.get('name')}) are in "
+                "different families; refusing to convert between "
+                "them (map closed in 3B-2)"
+            )
+        return convert_uom_quantity(
+            quantity,
+            from_factor=from_row.get("factor"),
+            to_factor=to_row.get("factor"),
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -1534,6 +1871,496 @@ def _sync_pos_orders(
     return new_watermark
 
 
+def _sync_products(
+    session: Session,
+    *,
+    business_id: UUID,
+    client: OdooClient,
+    report: SyncReport,
+) -> str | None:
+    """Sync products (3B-2) on the customer sync's contract:
+    explicit pinned fields, ``order="id"``, ``search_count``
+    before reading, incremental ``write_date`` watermark + count
+    matching + diff report, and the per-row existence check
+    (3A-3). Read-only: no Odoo write method is ever called.
+
+    Variant granularity: one Hasso Product per `product.product`
+    row (templates are never rows). A duplicate SKU is skipped +
+    counted — Hasso's ``uq_products_business_sku`` would collide
+    and no SKU is ever invented."""
+    from app.odoo_contracts import MODEL_CONTRACTS
+
+    watermark = _get_watermark(
+        session, business_id=business_id, model="product.product"
+    )
+    domain = list(PRODUCT_DOMAIN)
+    if watermark:
+        domain.append(("write_date", ">", watermark))
+    total = client.execute_kw(
+        "product.product", "search_count", [PRODUCT_DOMAIN], {}
+    )
+    report.products.odoo_total = int(total)
+    rows = _read_pages(
+        client,
+        model="product.product",
+        domain=domain,
+        fields=list(MODEL_CONTRACTS["product.product"].keys()),
+    )
+    new_watermark = _max_write_date(rows, watermark)
+    # Existing SKUs of this business (Hasso-side), keyed by sku
+    # so an update of the same row is not mistaken for a
+    # collision.
+    sku_owner: dict[str, UUID] = {}
+    for product_id, sku in session.execute(
+        select(Product.id, Product.sku).where(
+            Product.business_id == business_id,
+            Product.sku.isnot(None),
+        )
+    ):
+        sku_owner[str(sku)] = product_id
+    for row in rows:
+        odoo_id = int(row["id"])
+        fields, truncations = _product_fields(row)
+        sku = fields.get("sku")
+        link = _find_link(
+            session,
+            business_id=business_id,
+            entity_type=ENTITY_PRODUCT,
+            odoo_id=odoo_id,
+        )
+        if link is None:
+            if sku is not None and sku in sku_owner:
+                report.products.skipped += 1
+                report.diffs.append(
+                    SyncDiff(
+                        entity="product",
+                        odoo_id=odoo_id,
+                        action="skipped",
+                        detail=(
+                            f"duplicate SKU {sku!r} — already used by "
+                            "a Hasso product; no SKU is ever invented"
+                        ),
+                    )
+                )
+                continue
+            product = Product(business_id=business_id, **fields)
+            session.add(product)
+            session.flush()
+            _create_link(
+                session,
+                business_id=business_id,
+                entity_type=ENTITY_PRODUCT,
+                odoo_id=odoo_id,
+                hasso_id=product.id,
+            )
+            if sku is not None:
+                sku_owner[sku] = product.id
+            report.products.created += 1
+            detail = f"product {fields['name']!r} created"
+            if truncations:
+                detail += f" ({'; '.join(truncations)})"
+            report.diffs.append(
+                SyncDiff(
+                    entity="product",
+                    odoo_id=odoo_id,
+                    action="created",
+                    detail=detail,
+                )
+            )
+            continue
+        product = session.get(Product, link.hasso_id)
+        if product is None or product.business_id != business_id:
+            raise OdooSyncError(
+                f"link for Odoo product {odoo_id} points at a "
+                "missing or foreign Product; refusing to recreate "
+                "silently"
+            )
+        if sku is not None and sku in sku_owner and sku_owner[sku] != product.id:
+            report.products.skipped += 1
+            report.diffs.append(
+                SyncDiff(
+                    entity="product",
+                    odoo_id=odoo_id,
+                    action="skipped",
+                    detail=(
+                        f"duplicate SKU {sku!r} — already used by "
+                        "another Hasso product; update refused"
+                    ),
+                )
+            )
+            continue
+        changed = [
+            key
+            for key, value in fields.items()
+            if _field_changed(getattr(product, key), value)
+        ]
+        if changed:
+            old_sku = product.sku
+            for key, value in fields.items():
+                setattr(product, key, value)
+            session.flush()
+            if (
+                old_sku is not None
+                and old_sku in sku_owner
+                and sku_owner[old_sku] == product.id
+            ):
+                del sku_owner[old_sku]
+            if sku is not None:
+                sku_owner[sku] = product.id
+            report.products.updated += 1
+            detail = f"fields changed: {', '.join(sorted(changed))}"
+            if truncations:
+                detail += f" ({'; '.join(truncations)})"
+            report.diffs.append(
+                SyncDiff(
+                    entity="product",
+                    odoo_id=odoo_id,
+                    action="updated",
+                    detail=detail,
+                )
+            )
+    report.products.linked_total = _link_count(
+        session, business_id=business_id, entity_type=ENTITY_PRODUCT
+    )
+    report.products.skipped_total = (
+        report.products.odoo_total - report.products.linked_total
+    )
+    _report_missing_links(
+        report.products,
+        entity="product",
+        missing=_missing_link_ids(
+            client,
+            model="product.product",
+            domain=PRODUCT_DOMAIN,
+            linked_ids=_link_ids(
+                session, business_id=business_id, entity_type=ENTITY_PRODUCT
+            ),
+        ),
+        report=report,
+    )
+    return new_watermark
+
+
+def _sync_stock_moves(
+    session: Session,
+    *,
+    business_id: UUID,
+    client: OdooClient,
+    report: SyncReport,
+) -> str | None:
+    """Sync done stock moves (3B-2) on the invoice sync's
+    contract: explicit pinned fields, ``order="id"``,
+    ``search_count`` before reading, incremental ``write_date``
+    watermark + count matching + diff report, and the per-row
+    existence check (3A-3). Read-only: no Odoo write method is
+    ever called.
+
+    Only ``state = "done"`` moves are in the domain. Each move
+    becomes one Hasso StockMovement with its signed quantity in
+    the product's default UoM (the UoM factor ratio, same-family
+    only — 3B-2 scan §5). A move whose product is not a synced
+    product is skipped + counted; a zero-quantity move is
+    skipped + counted (the ``quantity_delta <> 0`` CHECK)."""
+    from app.odoo_contracts import MODEL_CONTRACTS
+
+    watermark = _get_watermark(
+        session, business_id=business_id, model="stock.move"
+    )
+    domain = list(STOCK_MOVE_DOMAIN)
+    if watermark:
+        domain.append(("write_date", ">", watermark))
+    total = client.execute_kw(
+        "stock.move", "search_count", [STOCK_MOVE_DOMAIN], {}
+    )
+    report.stock_moves.odoo_total = int(total)
+    rows = _read_pages(
+        client,
+        model="stock.move",
+        domain=domain,
+        fields=list(MODEL_CONTRACTS["stock.move"].keys()),
+    )
+    new_watermark = _max_write_date(rows, watermark)
+    # One batched read for the products these moves touch — the
+    # resolver needs each product's default UoM id (the move's
+    # product_uom may differ from it, 3B-2 scan §5).
+    product_ids = {
+        many2one_id(row.get("product_id")) for row in rows
+    }
+    product_ids.discard(None)
+    product_uoms: dict[int, int | None] = {}
+    if product_ids:
+        product_rows = client.execute_kw(
+            "product.product",
+            "read",
+            [sorted(product_ids)],
+            {"fields": ["id", "uom_id"]},
+        )
+        for product_row in product_rows:
+            product_uoms[int(product_row["id"])] = many2one_id(
+                product_row.get("uom_id")
+            )
+    resolver = UomResolver(client)
+    for row in rows:
+        odoo_id = int(row["id"])
+        classified = classify_stock_move(row)
+        if classified is None:
+            report.stock_moves.skipped += 1
+            report.diffs.append(
+                SyncDiff(
+                    entity="stock_move",
+                    odoo_id=odoo_id,
+                    action="skipped",
+                    detail=_move_skip_detail(row),
+                )
+            )
+            continue
+        movement_type, sign = classified
+        product_odoo_id = many2one_id(row.get("product_id"))
+        product_link = (
+            _find_link(
+                session,
+                business_id=business_id,
+                entity_type=ENTITY_PRODUCT,
+                odoo_id=product_odoo_id,
+            )
+            if product_odoo_id is not None
+            else None
+        )
+        if product_link is None:
+            report.stock_moves.skipped += 1
+            report.diffs.append(
+                SyncDiff(
+                    entity="stock_move",
+                    odoo_id=odoo_id,
+                    action="skipped",
+                    detail=(
+                        f"product Odoo #{product_odoo_id} is not a "
+                        "synced product"
+                    ),
+                )
+            )
+            continue
+        if product_odoo_id not in product_uoms:
+            # The product row was not returned by the batched read
+            # (archived in Odoo since sync — the product entity's
+            # existence check flags it); the move cannot be
+            # converted without the product's default UoM.
+            report.stock_moves.skipped += 1
+            report.diffs.append(
+                SyncDiff(
+                    entity="stock_move",
+                    odoo_id=odoo_id,
+                    action="skipped",
+                    detail=(
+                        f"product Odoo #{product_odoo_id} is not "
+                        "readable in Odoo (archived?) — the move "
+                        "cannot be converted without its default UoM"
+                    ),
+                )
+            )
+            continue
+        product_uom_id = product_uoms[product_odoo_id]
+        if product_uom_id is None:
+            # uom_id is required on product.product — a False here
+            # is pathological; the move cannot be converted.
+            report.stock_moves.skipped += 1
+            report.diffs.append(
+                SyncDiff(
+                    entity="stock_move",
+                    odoo_id=odoo_id,
+                    action="skipped",
+                    detail=(
+                        f"product Odoo #{product_odoo_id} carries no "
+                        "default UoM — the move cannot be converted"
+                    ),
+                )
+            )
+            continue
+        fields = _stock_move_fields(
+            row,
+            product_id=product_link.hasso_id,
+            movement_type=movement_type,
+            sign=sign,
+            resolver=resolver,
+            product_uom_id=product_uom_id,
+        )
+        if fields is None:
+            report.stock_moves.skipped += 1
+            report.diffs.append(
+                SyncDiff(
+                    entity="stock_move",
+                    odoo_id=odoo_id,
+                    action="skipped",
+                    detail=(
+                        "zero quantity (or converts to zero at 3dp) "
+                        "— changes nothing (quantity_delta <> 0 CHECK)"
+                    ),
+                )
+            )
+            continue
+        link = _find_link(
+            session,
+            business_id=business_id,
+            entity_type=ENTITY_STOCK_MOVE,
+            odoo_id=odoo_id,
+        )
+        if link is None:
+            movement = StockMovement(business_id=business_id, **fields)
+            session.add(movement)
+            session.flush()
+            _create_link(
+                session,
+                business_id=business_id,
+                entity_type=ENTITY_STOCK_MOVE,
+                odoo_id=odoo_id,
+                hasso_id=movement.id,
+            )
+            report.stock_moves.created += 1
+            report.diffs.append(
+                SyncDiff(
+                    entity="stock_move",
+                    odoo_id=odoo_id,
+                    action="created",
+                    detail=(
+                        f"{movement_type} "
+                        f"{fields['quantity_delta']} "
+                        f"({fields['reason']})"
+                    ),
+                )
+            )
+            continue
+        movement = session.get(StockMovement, link.hasso_id)
+        if movement is None or movement.business_id != business_id:
+            raise OdooSyncError(
+                f"link for Odoo stock move {odoo_id} points at a "
+                "missing or foreign StockMovement; refusing to "
+                "recreate silently"
+            )
+        changed = [
+            key
+            for key, value in fields.items()
+            if _field_changed(getattr(movement, key), value)
+        ]
+        if changed:
+            for key, value in fields.items():
+                setattr(movement, key, value)
+            session.flush()
+            report.stock_moves.updated += 1
+            report.diffs.append(
+                SyncDiff(
+                    entity="stock_move",
+                    odoo_id=odoo_id,
+                    action="updated",
+                    detail=f"fields changed: {', '.join(sorted(changed))}",
+                )
+            )
+    report.stock_moves.linked_total = _link_count(
+        session, business_id=business_id, entity_type=ENTITY_STOCK_MOVE
+    )
+    report.stock_moves.skipped_total = (
+        report.stock_moves.odoo_total - report.stock_moves.linked_total
+    )
+    _report_missing_links(
+        report.stock_moves,
+        entity="stock_move",
+        missing=_missing_link_ids(
+            client,
+            model="stock.move",
+            domain=STOCK_MOVE_DOMAIN,
+            linked_ids=_link_ids(
+                session,
+                business_id=business_id,
+                entity_type=ENTITY_STOCK_MOVE,
+            ),
+        ),
+        report=report,
+    )
+    return new_watermark
+
+
+def _check_stock_balances(
+    session: Session,
+    *,
+    business_id: UUID,
+    client: OdooClient,
+    report: SyncReport,
+) -> None:
+    """Per-product balance check (3B-2 scan §6): Hasso derived
+    stock from Odoo-sourced movements only vs live
+    ``qty_available``. A mismatch is reported as a
+    ``balance_mismatch`` diff and fails ``matched`` — the Hasso
+    rows are kept, never auto-fixed. Only movements carrying a
+    ``stock_move`` link count toward the Hasso side, so a
+    business that also adjusts stock in Hasso does not fail the
+    check. Products the live read does not return (archived
+    since sync) are skipped — the product entity's existence
+    check already flags them."""
+    product_links = {
+        link.odoo_id: link.hasso_id
+        for link in session.scalars(
+            select(OdooLink).where(
+                OdooLink.business_id == business_id,
+                OdooLink.source == "odoo",
+                OdooLink.entity_type == ENTITY_PRODUCT,
+            )
+        )
+    }
+    if not product_links:
+        return
+    rows = client.execute_kw(
+        "product.product",
+        "search_read",
+        [[("id", "in", sorted(product_links))]],
+        {"fields": ["id", "qty_available"]},
+    )
+    movement_rows = session.execute(
+        select(
+            StockMovement.product_id,
+            func.coalesce(func.sum(StockMovement.quantity_delta), 0),
+        )
+        .join(OdooLink, OdooLink.hasso_id == StockMovement.id)
+        .where(
+            StockMovement.business_id == business_id,
+            OdooLink.business_id == business_id,
+            OdooLink.source == "odoo",
+            OdooLink.entity_type == ENTITY_STOCK_MOVE,
+        )
+        .group_by(StockMovement.product_id)
+    ).all()
+    hasso_qty_by_product: dict[UUID, Decimal] = {
+        product_id: Decimal(str(total))
+        for product_id, total in movement_rows
+    }
+    for row in rows:
+        odoo_id = int(row["id"])
+        hasso_product_id = product_links[odoo_id]
+        hasso_qty = hasso_qty_by_product.get(
+            hasso_product_id, 0
+        )
+        odoo_qty = quantity_decimal(row.get("qty_available"))
+        report.balances_checked += 1
+        if hasso_qty != odoo_qty:
+            report.balance_mismatches.append(
+                StockBalanceMismatch(
+                    product_odoo_id=odoo_id,
+                    hasso_qty=str(hasso_qty),
+                    odoo_qty=str(odoo_qty),
+                )
+            )
+            report.diffs.append(
+                SyncDiff(
+                    entity="stock_balance",
+                    odoo_id=odoo_id,
+                    action="balance_mismatch",
+                    detail=(
+                        f"Hasso derived stock {hasso_qty} != live "
+                        f"qty_available {odoo_qty} — Hasso row kept, "
+                        "no auto-fix"
+                    ),
+                )
+            )
+
+
 def _resolve_invoice_customer(
     session: Session, *, business_id: UUID, partner_odoo_id: int | None
 ) -> UUID | None:
@@ -1613,6 +2440,24 @@ def sync_business(
         client=client,
         report=report,
     )
+    product_watermark = _sync_products(
+        session,
+        business_id=business_id,
+        client=client,
+        report=report,
+    )
+    stock_move_watermark = _sync_stock_moves(
+        session,
+        business_id=business_id,
+        client=client,
+        report=report,
+    )
+    _check_stock_balances(
+        session,
+        business_id=business_id,
+        client=client,
+        report=report,
+    )
     if customer_watermark is not None:
         _set_watermark(
             session,
@@ -1633,6 +2478,20 @@ def sync_business(
             business_id=business_id,
             model="pos.order",
             value=pos_order_watermark,
+        )
+    if product_watermark is not None:
+        _set_watermark(
+            session,
+            business_id=business_id,
+            model="product.product",
+            value=product_watermark,
+        )
+    if stock_move_watermark is not None:
+        _set_watermark(
+            session,
+            business_id=business_id,
+            model="stock.move",
+            value=stock_move_watermark,
         )
     _save_summary(session, business_id=business_id, report=report)
     session.flush()
