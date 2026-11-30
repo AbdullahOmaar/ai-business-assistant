@@ -14,8 +14,8 @@ these tests pin the database contract from section 2 of
   the head to 0030, pinned in the head test below), and its offline
   SQL creates/drops exactly the three tables (the live PostgreSQL
   upgrade + ``alembic check`` run in CI);
-- migration 0029 (products.reorder_point repair, live /products 500):
-  the new single head, on top of 0028.
+- migration 0029 (products.reorder_point repair, live /products 500)
+  sits on top of 0028; migration 0030 (C7) is the new single head.
 
 The DB is a local SQLite file with foreign keys enforced; CI's
 disposable PostgreSQL exercises the same constraints through the
@@ -376,21 +376,3 @@ def test_migration_0028_upgrade_and_downgrade_sql() -> None:
     downgrade_sql = _offline_sql("downgrade", "0028_ledger_schema:0027_byok_keys")
     for table in ("journal_lines", "journal_entries", "ledger_accounts"):
         assert f"DROP TABLE {table}" in downgrade_sql
-
-
-# --- migration 0029 -------------------------------------------------------
-# Live /products 500 (2026-11-30): production's schema was stuck at 0022
-# and, separately, no migration ever created the products check
-# constraint the model declares. Migration 0029 is the repair head.
-
-
-def test_migration_0029_is_the_single_head_on_top_of_0028() -> None:
-    from alembic.config import Config
-    from alembic.script import ScriptDirectory
-
-    config = Config()
-    config.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
-    script = ScriptDirectory.from_config(config)
-    assert script.get_heads() == ["0029_reorder_point_repair"]
-    revision = script.get_revision("0029_reorder_point_repair")
-    assert revision.down_revision == "0028_ledger_schema"
