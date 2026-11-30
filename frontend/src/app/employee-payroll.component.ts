@@ -6,6 +6,7 @@ import { AbaRecordTableComponent, type AbaRecordTableActionEvent, type AbaRecord
 import { AbaFilterBarComponent } from './shared/ui/aba-filter-bar.component';
 import { AbaSearchFieldComponent } from './shared/ui/aba-search-field.component';
 import { ApiService, DriverTripRow, EmployeePayrollRecord, EmployeeRecord, HrAbsenceSummary, HrAttendanceRecord, HrLeaveBalance, HrLeaveRequest, HrShift, TransportEntitlement } from './api.service';
+import { requireNonBlank } from './confirmation-guard';
 import { DEFAULT_DAILY_DIVISOR, dailyDivisorFromSettings, transportEnabledFromSettings } from './transport-settings';
 
 @Component({
@@ -1414,7 +1415,12 @@ export class EmployeePayrollComponent implements OnChanges {
     this.error = '';
     this.message = '';
     try {
-      await this.api.payPayroll(businessId, record.id);
+      // Wave A GUARD-006: the pay call carries the record's period
+      // as its typed confirmation (GUARD-004) — the period is
+      // validated through the shared guard before the API call, so a
+      // record with no period never sends a doomed request.
+      requireNonBlank(record.period, 'Payroll period');
+      await this.api.payPayroll(businessId, record.id, record.period);
       if (this.businessId !== businessId) return;
       this.message = this.t('ui.m_i4zbum');
       this.payrollPaid.emit();

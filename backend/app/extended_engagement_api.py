@@ -103,6 +103,13 @@ def post_notification(business_id: UUID, body: NotificationInput,
             scheduled_at=body.scheduled_at, status="pending")
         session.add(item)
         session.flush()
+        # Wave A ACT-016: a manual notification creation leaves its
+        # own audit row — the queued-notification event (operations.py)
+        # covers only the assistant path; the manual path had none.
+        session.add(AuditEvent(business_id=business_id, actor_subject=principal.subject,
+            action="notification.created", target_type="notification",
+            target_id=str(item.id),
+            change_summary=f"Notification {item.title} created"))
         return item
     item = _commit(session, op)
     return _dict(item, ("id", "business_id", "kind", "title", "body", "status",

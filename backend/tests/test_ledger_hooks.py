@@ -491,7 +491,7 @@ def test_void_of_draft_invoice_posts_nothing(engine):
         invoice = _draft_invoice(session, business, customer)
         session.commit()
         void_invoice(session, principal=OWNER, business_id=business.id,
-                     invoice_id=invoice.id)
+                     invoice_id=invoice.id, reason="Draft test void")
         session.commit()
         assert _entries(session, business.id) == []
 
@@ -513,7 +513,7 @@ def test_all_hooks_are_silent_noops_when_ledger_off(engine):
         )
         other = _issued_invoice(session, business, customer, number="INV-2")
         void_invoice(session, principal=OWNER, business_id=business.id,
-                     invoice_id=other.id)
+                     invoice_id=other.id, reason="Off-gate test void")
         session.commit()
 
         assert _entries(session, business.id) == []

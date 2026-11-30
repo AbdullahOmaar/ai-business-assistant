@@ -116,7 +116,8 @@ def _issue(env, invoice_id):
 
 def _void(env, invoice_id):
     return env["client"].post(
-        f"/api/v1/businesses/{env['business_id']}/invoices/{invoice_id}/void", json={}
+        f"/api/v1/businesses/{env['business_id']}/invoices/{invoice_id}/void",
+        json={"reason": "Test void"},
     )
 
 
@@ -259,7 +260,9 @@ def test_full_cycle_use_off_on(transport_block_environment):
     row_on = _trips(env, driver["id"]).json()[0]
     assert (row_on["due"], row_on["paid"], row_on["remaining"]) == ("450.00", "200.00", "250.00")
     # And the remainder can still be settled.
-    settled = client.post(f"{base}/payroll/{payroll_id}/pay", json={})
+    settled = client.post(
+        f"{base}/payroll/{payroll_id}/pay", json={"confirm_period": record["period"]}
+    )
     assert settled.status_code == 200, settled.text
     row_final = _trips(env, driver["id"]).json()[0]
     assert (row_final["paid"], row_final["remaining"]) == ("450.00", "0.00")

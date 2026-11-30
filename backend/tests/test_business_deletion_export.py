@@ -165,7 +165,7 @@ def test_account_delete_blocks_a_sole_owner(env):
     factory, _subject, deleted = env
     business_id = _seed_business(factory)
     client = TestClient(app, raise_server_exceptions=False)
-    blocked = client.delete("/api/v1/me")
+    blocked = client.request("DELETE", "/api/v1/me", json={"confirm": "DELETE"})
     assert blocked.status_code == 409, blocked.text
     assert "B3 Export Co" in blocked.json()["detail"]
     assert deleted == []  # the identity provider was never called
@@ -182,7 +182,7 @@ def test_account_delete_with_a_second_owner_removes_everything(env):
         ))
         session.commit()
     client = TestClient(app, raise_server_exceptions=False)
-    response = client.delete("/api/v1/me")
+    response = client.request("DELETE", "/api/v1/me", json={"confirm": "DELETE"})
     assert response.status_code == 204, response.text
     assert deleted == [OWNER]
     with factory() as session:

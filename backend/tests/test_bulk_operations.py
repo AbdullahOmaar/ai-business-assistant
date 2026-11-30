@@ -134,7 +134,8 @@ def test_bulk_void_partial_failure_and_summary_audit() -> None:
         missing = str(uuid4())
         result = client.post(
             f"{seed['base']}/invoices/bulk-void",
-            json={"ids": [seed["invoice_a"], missing, seed["invoice_b"]]},
+            json={"ids": [seed["invoice_a"], missing, seed["invoice_b"]],
+                  "confirm": "3", "reason": "Bulk correction"},
         )
         assert result.status_code == 200, result.text
         body = result.json()
@@ -152,7 +153,7 @@ def test_bulk_void_partial_failure_and_summary_audit() -> None:
 
         cancel = client.post(
             f"{seed['base']}/purchase-orders/bulk-cancel",
-            json={"ids": [seed["po_draft"], seed["po_approved"]]},
+            json={"ids": [seed["po_draft"], seed["po_approved"]], "confirm": "2"},
         )
         assert cancel.status_code == 200, cancel.text
         cancel_body = cancel.json()
@@ -174,7 +175,7 @@ def test_bulk_deactivate_customers_and_products() -> None:
         result = client.post(
             f"{seed['base']}/customers/bulk-deactivate",
             json={"ids": [seed["customer_id"], seed["customer2_id"],
-                          str(uuid4())]},
+                          str(uuid4())], "confirm": "3"},
         )
         assert result.status_code == 200, result.text
         body = result.json()
@@ -185,7 +186,7 @@ def test_bulk_deactivate_customers_and_products() -> None:
 
         products = client.post(
             f"{seed['base']}/products/bulk-deactivate",
-            json={"ids": [seed["product_id"]]},
+            json={"ids": [seed["product_id"]], "confirm": "1"},
         )
         assert products.status_code == 200, products.text
         assert products.json()["succeeded"] == [seed["product_id"]]

@@ -17,6 +17,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.confirmation_guard import require_match
 from app.dependencies import get_principal, get_session
 from app.models import (
     AuditEvent,
@@ -597,6 +598,21 @@ class PayrollApprove(BaseModel):
     confirm_self_approval: bool = False
 
 
+class PayrollPayConfirmation(BaseModel):
+    """Typed confirmation for paying a payroll record (Wave A
+    GUARD-004). The caller repeats the record's period — the
+    confirmation binds to the record being paid, the same pattern as
+    typing the business name to delete it. No reverse/void payroll
+    endpoint exists, so the pay call itself is the irreversible money
+    movement and must carry the proof. The field stays optional in
+    the model so Pydantic never pre-empts the explicit guard: a
+    missing body, NULL or blank value is refused in code, after the
+    owner check and after the record is loaded."""
+
+    model_config = ConfigDict(extra="forbid")
+    confirm_period: str | None = Field(default=None, max_length=32)
+
+
 @router.post("/payroll/{payroll_id}/approve")
 def approve_payroll(
     business_id: UUID,
@@ -724,6 +740,7 @@ def _payable_record(
 def pay_payroll(
     business_id: UUID,
     payroll_id: UUID,
+    body: PayrollPayConfirmation | None = None,
     session: Session = Depends(get_session),
     principal: AuthenticatedPrincipal = Depends(get_principal),
 ):
@@ -732,6 +749,17 @@ def pay_payroll(
         record, employee, business = _payable_record(
             session, business_id=business_id, payroll_id=payroll_id
         )
+        # Wave A GUARD-004: paying is the irreversible money
+        # movement — no reverse/void payroll endpoint exists, so the
+        # pay call itself must carry a typed confirmation bound to
+        # the record's period. A missing / NULL / blank / wrong
+        # period is refused with zero side effects.
+        try:
+            require_match(body.confirm_period if body is not None else None,
+                          expected=record.period,
+                          what="Payroll payment confirmation")
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         # 3A-920 step 5: full pay settles the REMAINDER — for a record
         # with no partial payments that is the full net, exactly as
         # before; the payment lands in the same ledger either way.

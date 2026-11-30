@@ -68,6 +68,7 @@ from app.api import (
 )
 from app.employee_payroll_api import (
     PayrollCreate,
+    PayrollPayConfirmation,
     PayrollUpdate,
     approve_payroll,
     create_payroll,
@@ -189,6 +190,19 @@ class _PayrollRef(_IdRef):
     payroll_id: UUID
 
 
+class _PayrollPayPayload(BaseModel):
+    """Payroll pay through the assistant (Wave A GUARD-004): the
+    proposal carries the record's period as its typed confirmation —
+    stated by the proposer (the chat resolves employee + period),
+    bound in the payload hash, approved by a second owner, and
+    checked again at execution against the record."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    payroll_id: UUID
+    confirm_period: str = Field(min_length=1, max_length=7)
+
+
 class _CustomerUpdatePayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -280,7 +294,7 @@ PAYLOAD_MODELS: dict[str, type[BaseModel]] = {
     "pricing_rule.create": PricingRuleInput,
     "payroll.create": _PayrollCreatePayload,
     "payroll.approve": _PayrollRef,
-    "payroll.pay": _PayrollRef,
+    "payroll.pay": _PayrollPayPayload,
     "payroll.update": _PayrollUpdatePayload,
     "data_import.create": _DataImportPayload,
     "notification.create": NotificationInput,
@@ -589,7 +603,11 @@ def dispatch(
     elif action == "payroll.approve":
         result = approve_payroll(business_id, body.payroll_id, session=session, principal=principal)
     elif action == "payroll.pay":
-        result = pay_payroll(business_id, body.payroll_id, session=session, principal=principal)
+        result = pay_payroll(
+            business_id, body.payroll_id,
+            body=PayrollPayConfirmation(confirm_period=body.confirm_period),
+            session=session, principal=principal,
+        )
     elif action == "payroll.update":
         result = update_payroll(business_id, body.payroll_id, body.update, session=session, principal=principal)
     elif action == "data_import.create":
@@ -734,6 +752,15 @@ def create_proposal(
         )
         session.add(proposal)
         session.flush()
+        # Wave A ACT-018: a proposal leaves its own audit row at
+        # creation — execution already had one (assistant.action_executed),
+        # but the create/approve/cancel steps were silent.
+        _service_audit(
+            session, business_id=business_id, principal=principal,
+            action="assistant.proposal_created", target_type="assistant_proposal",
+            target_id=str(proposal.id),
+            summary=f"Assistant proposal created for {action} by {principal.subject}",
+        )
         return proposal
 
     proposal = _commit(session, _create)
@@ -799,6 +826,14 @@ def approve_proposal(
         proposal.approved_action = effective
         proposal.approved_at = _now()
         session.flush()
+        # Wave A ACT-018: the second approval leaves its own audit
+        # row — the approver is the actor, not the requester.
+        _service_audit(
+            session, business_id=business_id, principal=principal,
+            action="assistant.proposal_approved", target_type="assistant_proposal",
+            target_id=str(proposal.id),
+            summary=f"Assistant proposal for {proposal.action} approved by {principal.subject}",
+        )
         return proposal
 
     _commit(session, _approve)
@@ -926,6 +961,13 @@ def cancel_proposal(
     def _cancel() -> AssistantProposal:
         proposal.status = "rejected"
         session.flush()
+        # Wave A ACT-018: a cancellation leaves its own audit row.
+        _service_audit(
+            session, business_id=business_id, principal=principal,
+            action="assistant.proposal_cancelled", target_type="assistant_proposal",
+            target_id=str(proposal.id),
+            summary=f"Assistant proposal for {proposal.action} cancelled by {principal.subject}",
+        )
         return proposal
 
     _commit(session, _cancel)

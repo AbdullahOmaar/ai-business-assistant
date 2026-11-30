@@ -3103,10 +3103,16 @@ def extract_deterministic_intent(
                 f"{'an' if want_status == 'approved' else 'a'} {want_status} record."
             )
             return IntentResult(kind="honest", answer=answer)
+        payload: dict = {"payroll_id": str(record.id)}
+        if action == "payroll.pay":
+            # Wave A GUARD-004: the pay proposal carries the record's
+            # period as its typed confirmation (stated here, bound in
+            # the payload hash, checked again at execution).
+            payload["confirm_period"] = period
         return IntentResult(
             kind="proposal",
             action=action,
-            payload={"payroll_id": str(record.id)},
+            payload=payload,
         )
 
     # --- ق-3: payroll update ------------------------------------------------------

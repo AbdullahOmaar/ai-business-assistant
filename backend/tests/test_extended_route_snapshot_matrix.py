@@ -420,8 +420,13 @@ def test_staff_can_create_ordinary_expense_only_in_its_own_business():
                 AuditEvent.action == "expense.created",
             )).all()
             assert len(events) == 1
+            # No expense leaked into business B. (Business B does hold
+            # its own business.created row — creating it via the API
+            # writes one, Wave A ACT-015 — so the check is scoped to
+            # expense rows, not to "no audit row at all".)
             assert session.scalar(select(AuditEvent).where(
                 AuditEvent.business_id == UUID(business_b),
+                AuditEvent.action == "expense.created",
             )) is None
 
         before_foreign_write = all_business_rows()

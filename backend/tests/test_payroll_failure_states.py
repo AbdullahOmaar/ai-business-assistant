@@ -128,7 +128,7 @@ def test_paid_payroll_cannot_be_edited(payroll_env):
     env["subject"]["value"] = APPROVER
     assert env["client"].post(f"{base}/payroll/{payroll['id']}/approve", json={}).status_code == 200
     env["subject"]["value"] = OWNER
-    assert env["client"].post(f"{base}/payroll/{payroll['id']}/pay", json={}).status_code == 200
+    assert env["client"].post(f"{base}/payroll/{payroll['id']}/pay", json={"confirm_period": "2026-10"}).status_code == 200
 
     edited = env["client"].patch(f"{base}/payroll/{payroll['id']}", json={"deductions": "1.00"})
     assert edited.status_code == 409

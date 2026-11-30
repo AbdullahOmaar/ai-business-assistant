@@ -1030,9 +1030,9 @@ export class ApiService {
       `/api/v1/attendance/${encodeURIComponent(token)}/leave-requests`, 'POST', body
     );
   }
-  payPayroll(businessId: string, payrollId: string): Promise<EmployeePayrollRecord> {
+  payPayroll(businessId: string, payrollId: string, confirmPeriod: string): Promise<EmployeePayrollRecord> {
     return this.request<EmployeePayrollRecord>(
-      `/api/v1/businesses/${encodeURIComponent(businessId)}/payroll/${encodeURIComponent(payrollId)}/pay`, 'POST', {}
+      `/api/v1/businesses/${encodeURIComponent(businessId)}/payroll/${encodeURIComponent(payrollId)}/pay`, 'POST', { confirm_period: confirmPeriod }
     );
   }
   recordPayrollPayment(businessId: string, payrollId: string, amount: string): Promise<EmployeePayrollRecord> {

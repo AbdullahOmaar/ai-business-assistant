@@ -51,6 +51,7 @@ from app.security import (
     authorize_membership,
 )
 from app.services import WorkflowError
+from app.services import _audit as _service_audit
 
 router = APIRouter(prefix="/api/v1/businesses/{business_id}/assistant", tags=["AI assistant"])
 
@@ -1151,6 +1152,17 @@ def create_conversation_endpoint(
             session, business_id=business_id, user_subject=principal.subject,
             title=body.title,
         )
+        # Wave A ACT-019: the explicit conversation creation leaves
+        # its own audit row. This lives in the ENDPOINT, not the
+        # persistence function — the chat pipeline creates
+        # conversations implicitly per turn through record_turn, and a
+        # persistence-level event would flood the log with one row per
+        # chat message.
+        _service_audit(session, business_id=business_id, principal=principal,
+                       action="assistant.conversation_created",
+                       target_type="assistant_conversation",
+                       target_id=str(conversation.id),
+                       summary=f"Assistant conversation created by {principal.subject}")
         session.commit()
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -1198,6 +1210,14 @@ def append_message_endpoint(
             session, conversation=conversation, role=body.role,
             content=body.content, proposal_id=body.proposal_id,
         )
+        # Wave A ACT-019: the explicit message append leaves its own
+        # audit row (endpoint only — record_turn must not flood the
+        # log; see create_conversation_endpoint above).
+        _service_audit(session, business_id=business_id, principal=principal,
+                       action="assistant.message_appended",
+                       target_type="assistant_conversation",
+                       target_id=str(conversation.id),
+                       summary=f"Assistant message appended by {principal.subject}")
         session.commit()
     except persistence.ConversationNotFound as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

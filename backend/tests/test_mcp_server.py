@@ -193,9 +193,15 @@ def test_non_member_is_forbidden_without_side_effects(mcp_env):
     assert response.status_code == 403
     with mcp_env.factory() as session:
         audits = session.scalars(
-            select(AuditEvent).where(AuditEvent.business_id == business_id)
+            select(AuditEvent).where(
+                AuditEvent.business_id == business_id,
+                AuditEvent.action == "mcp.tool_called",
+            )
         ).all()
-    assert audits == []  # a denied actor leaves no trace rows
+    # A denied actor leaves no MCP trace rows. (The fixture business was
+    # created via the API, which writes its own business.created row —
+    # Wave A ACT-015 — so the check is scoped to MCP rows.)
+    assert audits == []
 
 
 def test_owner_only_tool_enforced_per_call(mcp_env):

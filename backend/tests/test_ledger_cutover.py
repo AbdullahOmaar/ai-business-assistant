@@ -263,7 +263,7 @@ def test_audit_flags_a_void_that_was_never_reversed(engine):
         # The proper path first: voiding through the service
         # reverses the entry and the audit stays silent.
         void_invoice(session, principal=OWNER, business_id=business.id,
-                     invoice_id=invoice.id)
+                     invoice_id=invoice.id, reason="Cutover test void")
         session.commit()
         assert audit_sources(session, business_id=business.id).clean is True
 

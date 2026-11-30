@@ -123,7 +123,10 @@ def test_owner_lists_events_and_actor_filter_is_exact():
         subject["value"] = OWNER_A
         page = client.get(f"/api/v1/businesses/{a_id}/audit-events")
         assert page.status_code == 200, page.text
-        assert page.json()["total"] == 3
+        # 4, not 3: creating the business via the API writes its own
+        # business.created row (Wave A ACT-015) alongside the three
+        # seeded events.
+        assert page.json()["total"] == 4
         staff_only = client.get(
             f"/api/v1/businesses/{a_id}/audit-events",
             params={"actor_subject": STAFF_A},
@@ -135,7 +138,8 @@ def test_owner_lists_events_and_actor_filter_is_exact():
             f"/api/v1/businesses/{a_id}/audit-events",
             params={"actor_subject": OWNER_A},
         )
-        assert owner_only.json()["total"] == 2
+        # 3, not 2: the two seeded owner events + business.created.
+        assert owner_only.json()["total"] == 3
         nobody = client.get(
             f"/api/v1/businesses/{a_id}/audit-events",
             params={"actor_subject": "no-such-subject"},
@@ -186,8 +190,9 @@ def test_staff_outsider_and_cross_tenant_owner_are_denied():
         # The cross-tenant owner sees only their own business's trail.
         own = client.get(f"/api/v1/businesses/{_b_id}/audit-events")
         assert own.status_code == 200, own.text
-        assert own.json()["total"] == 1
-        assert own.json()["items"][0]["target_id"] == "target-b"
+        # 2, not 1: the seeded event + business B's own business.created.
+        assert own.json()["total"] == 2
+        assert {row["target_id"] for row in own.json()["items"]} == {"target-b", str(_b_id)}
     finally:
         _restore(prev_f, prev_r)
 
@@ -199,16 +204,18 @@ def test_export_csv_same_columns_filters_and_headers():
         export = client.get(f"/api/v1/businesses/{a_id}/audit-events/export.csv")
         assert export.status_code == 200, export.text
         assert "text/csv" in export.headers["content-type"]
-        assert export.headers["x-export-row-count"] == "3"
+        # "4", not "3": the three seeded events + business.created.
+        assert export.headers["x-export-row-count"] == "4"
         assert export.headers["x-export-truncated"] == "false"
         rows = _parse_csv(export)
         assert rows[0] == [
             "created_at", "action", "actor_subject", "business_id",
             "business_name", "target_type", "target_id",
         ]
-        assert len(rows) == 4  # header + 3 events
+        assert len(rows) == 5  # header + 4 events
         assert {row[1] for row in rows[1:]} == {
             "invoice.created", "payment.recorded", "customer.created",
+            "business.created",
         }
         assert {row[4] for row in rows[1:]} == {"D1 A"}
         # The export honours the same filters as the list endpoint.
@@ -234,7 +241,7 @@ def test_export_csv_same_columns_filters_and_headers():
             events = session.scalars(
                 select(AuditEvent).where(AuditEvent.business_id == UUID(a_id))
             ).all()
-        assert len(events) == 3
+        assert len(events) == 4
     finally:
         _restore(prev_f, prev_r)
 

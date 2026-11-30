@@ -309,7 +309,16 @@ def issue_credit_note_for_return(
             return existing
         if ret.status != "approved":
             raise WorkflowError("Only an approved sales return can be credited")
-        if not (ret.reason or "").strip():
+        # Wave A GUARD-003: the reason guard rejects NULL explicitly —
+        # a NULL reason is a different failure from a blank one (a
+        # reason was never recorded at all), and the old coalesce
+        # lumped the two together. The approval path's own coalesce
+        # (line ~167) is unchanged: a NULL-reason return can never
+        # reach "approved" through the API, so this guard is the
+        # last line for rows whose reason was NULLed directly.
+        if ret.reason is None:
+            raise WorkflowError("A return reason is required before credit note issuance")
+        if not ret.reason.strip():
             raise WorkflowError("A return reason is required before credit note issuance")
 
         invoice = session.scalars(select(Invoice).where(

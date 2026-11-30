@@ -13,6 +13,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.confirmation_guard import require_text
 from app.domain_rules import (
     calculate_invoice_totals,
     money,
@@ -591,6 +592,15 @@ def void_invoice(
 ) -> Invoice:
     """Void a draft or unpaid issued invoice; restore tracked stock atomically."""
     _membership(session, principal, business_id, owner_only=True)
+    # Wave A GUARD-002: a void needs a meaningful reason — a NULL,
+    # empty or whitespace-only reason used to slip through and void
+    # silently. The guard runs after the owner check, so a non-owner
+    # still gets 403 first; the stripped reason is what the audit
+    # row records below.
+    try:
+        reason = require_text(reason, what="A void reason", min_length=3)
+    except ValueError as exc:
+        raise WorkflowError(str(exc)) from exc
     invoice = session.scalars(select(Invoice).where(
         Invoice.id == invoice_id, Invoice.business_id == business_id,
     ).with_for_update()).one_or_none()
@@ -656,7 +666,7 @@ def void_invoice(
     session.flush()
     _audit(session, business_id=business_id, principal=principal,
            action="invoice.voided", target_type="invoice", target_id=invoice.id,
-           summary=(reason.strip()[:500] if reason and reason.strip() else None))
+           summary=reason[:500])
     # C1 phase 3 (3A-964): ledger event hook — voiding an ISSUED
     # invoice reverses its posted entry; voiding a draft never had
     # one. No-op unless the business enabled the ledger.

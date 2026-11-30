@@ -607,7 +607,10 @@ def test_audit_events_are_owner_only_paginated_and_workspace_scoped():
 
         response = client.get(f"/api/v1/businesses/{business_id}/audit-events?limit=1&offset=0")
         assert response.status_code == 200
-        assert response.json()["total"] == 2
+        # 3, not 2: creating the business via the API now writes its
+        # own business.created audit row (Wave A ACT-015) alongside
+        # the two seeded events.
+        assert response.json()["total"] == 3
         assert len(response.json()["items"]) == 1
         assert response.json()["items"][0]["business_id"] == str(business_id)
 

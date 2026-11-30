@@ -100,9 +100,10 @@ def _pay_part(env, payroll_id, amount):
     )
 
 
-def _pay_full(env, payroll_id):
+def _pay_full(env, payroll_id, period="2026-11"):
     return env["client"].post(
-        f"/api/v1/businesses/{env['business_id']}/payroll/{payroll_id}/pay", json={}
+        f"/api/v1/businesses/{env['business_id']}/payroll/{payroll_id}/pay",
+        json={"confirm_period": period},
     )
 
 
@@ -225,7 +226,7 @@ def test_payment_guards(partial_environment):
     assert _pay_part(env, payroll_id, "1.00").status_code == 403
     _as(env, OWNER)
     # A completed record refuses further payments on both paths.
-    assert _pay_full(env, payroll_id).status_code == 200
+    assert _pay_full(env, payroll_id, period="2026-12").status_code == 200
     assert _pay_part(env, payroll_id, "1.00").status_code == 409
     assert _pay_full(env, payroll_id).status_code == 409
 

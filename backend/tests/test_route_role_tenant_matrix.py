@@ -893,6 +893,10 @@ def test_full_route_role_tenant_denial_matrix():
                 ("POST", "/api/v1/businesses/{business_id}/employees/{employee_id}/payroll"): {"period": "2026-02"},
                 ("PATCH", "/api/v1/businesses/{business_id}/payroll/{payroll_id}"): {"allowances": "1.00"},
                 ("POST", "/api/v1/businesses/{business_id}/payroll/{payroll_id}/payments"): {"amount": "1.00"},
+                # Wave A GUARD-004: the pay call carries the record's
+                # period as its typed confirmation (the seeded record
+                # is period 2026-01 — see the seeding above).
+                ("POST", "/api/v1/businesses/{business_id}/payroll/{payroll_id}/pay"): {"confirm_period": "2026-01"},
                 ("PATCH", "/api/v1/platform-admin/businesses/{business_id}/status"): {
                     "is_active": False, "reason": "matrix probe",
                 },
@@ -1513,7 +1517,7 @@ def test_owner_positive_matrix():
                     "invoice_number": "INV-PROBE-EDIT", "currency_code": "EGP", "customer_id": customer_id,
                     "lines": [{"product_id": product_id, "quantity": "1", "unit_price": "1.00"}],
                 },
-                ("POST", "/api/v1/businesses/{business_id}/invoices/{invoice_id}/void"): {},
+                ("POST", "/api/v1/businesses/{business_id}/invoices/{invoice_id}/void"): {"reason": "Matrix void"},
                 ("POST", "/api/v1/businesses/{business_id}/stock-movements"): {
                     "product_id": product_id, "movement_type": "adjustment", "quantity_delta": "1",
                 },
@@ -1539,17 +1543,21 @@ def test_owner_positive_matrix():
                     "currency_code": "EGP", "counted_amount": "10.00",
                     "handed_by": "probe", "received_by": "probe",
                 },
+                # Wave A GUARD-002/GUARD-005: the void reason and the
+                # typed bulk confirmation (the item count) travel in
+                # the body; the deny bodies stay bare (a non-owner
+                # still gets 403 before any guard runs).
                 ("POST", "/api/v1/businesses/{business_id}/invoices/bulk-void"): {
-                    "ids": [bulk_invoice_id],
+                    "ids": [bulk_invoice_id], "confirm": "1", "reason": "Matrix void",
                 },
                 ("POST", "/api/v1/businesses/{business_id}/purchase-orders/bulk-cancel"): {
-                    "ids": [bulk_po_id],
+                    "ids": [bulk_po_id], "confirm": "1",
                 },
                 ("POST", "/api/v1/businesses/{business_id}/customers/bulk-deactivate"): {
-                    "ids": [bulk_customer_id],
+                    "ids": [bulk_customer_id], "confirm": "1",
                 },
                 ("POST", "/api/v1/businesses/{business_id}/products/bulk-deactivate"): {
-                    "ids": [bulk_product_id],
+                    "ids": [bulk_product_id], "confirm": "1",
                 },
                 ("POST", "/api/v1/businesses/{business_id}/purchase-orders"): {
                     "supplier_id": supplier_id, "order_number": "PO-PROBE", "currency_code": "EGP",
@@ -1630,6 +1638,10 @@ def test_owner_positive_matrix():
                 ("POST", "/api/v1/businesses/{business_id}/employees/{employee_id}/payroll"): {"period": "2026-02"},
                 ("PATCH", "/api/v1/businesses/{business_id}/payroll/{payroll_id}"): {"allowances": "1.00"},
                 ("POST", "/api/v1/businesses/{business_id}/payroll/{payroll_id}/payments"): {"amount": "1.00"},
+                # Wave A GUARD-004: the pay call carries the record's
+                # period as its typed confirmation (the seeded record
+                # is period 2026-01 — see the seeding above).
+                ("POST", "/api/v1/businesses/{business_id}/payroll/{payroll_id}/pay"): {"confirm_period": "2026-01"},
                 ("PATCH", "/api/v1/platform-admin/businesses/{business_id}/status"): {
                     "is_active": False, "reason": "matrix probe",
                 },
