@@ -93,6 +93,8 @@ def _move(
     *,
     move_type="out_invoice",
     state="posted",
+    payment_state="not_paid",
+    currency="USD",
     untaxed="0",
     tax="0",
     total="0",
@@ -104,11 +106,11 @@ def _move(
         "name": name,
         "move_type": move_type,
         "state": state,
-        "payment_state": "not_paid",
+        "payment_state": payment_state,
         "partner_id": [partner_id, f"Partner {partner_id}"],
         "invoice_date": "2026-11-28",
         "invoice_date_due": "2026-11-30",
-        "currency_id": [1, "USD"],
+        "currency_id": [1, currency],
         "amount_untaxed": float(untaxed),
         "amount_tax": float(tax),
         "amount_total": float(total),
@@ -768,3 +770,182 @@ def test_corrupt_link_refuses_instead_of_recreating(tmp_path):
     fake.partners[9]["write_date"] = "2026-11-29 09:00:00"
     with pytest.raises(OdooSyncError):
         sync_business(session, business_id=business.id, client=fake)
+
+
+# ---------------------------------------------------------------------------
+# 3A-3 — closed state map, second currency, per-row existence check
+# (catalog AB-T-ODO-015: the per-row check closes the gap)
+# ---------------------------------------------------------------------------
+
+
+def test_posted_invoices_sync_issued_for_every_payment_state(tmp_path):
+    # The state map is CLOSED in 3A-3: posted -> issued regardless
+    # of payment_state. Hasso derives payment status from its own
+    # Payment + PaymentAllocation; payment_state is read but
+    # intentionally NOT mapped, so paid, partial, in_payment,
+    # blocked, reversed and not_paid all land as issued.
+    session = _make_session(tmp_path)
+    business = _business(session)
+    moves = [
+        _move(
+            40 + index,
+            f"INV/2026/000{40 + index}",
+            9,
+            payment_state=payment_state,
+            untaxed="100",
+            total="100",
+            line_ids=[200 + index],
+        )
+        for index, payment_state in enumerate(
+            ["paid", "partial", "not_paid", "in_payment", "blocked", "reversed"]
+        )
+    ]
+    lines = [
+        _line(200 + index, 40 + index, "Item", qty=1, price="100", subtotal="100")
+        for index in range(6)
+    ]
+    fake = FakeOdoo([_partner(9, "Acme Corporation", rank=14)], moves, lines)
+    report = sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+    assert report.matched
+    assert report.invoices.created == 6
+    invoices = {
+        invoice.invoice_number: invoice
+        for invoice in session.scalars(
+            select(Invoice).where(Invoice.business_id == business.id)
+        )
+    }
+    for index in range(6):
+        assert invoices[f"INV/2026/000{40 + index}"].status == "issued"
+
+
+def test_cancelled_invoice_syncs_void_and_draft_syncs_draft(tmp_path):
+    # cancel -> void (a cancelled move keeps its number when it
+    # had one); draft -> draft (a named draft — Odoo 19 assigns
+    # the number only on posting, so unnamed drafts are skipped
+    # by the 3A-2 rule instead).
+    session = _make_session(tmp_path)
+    business = _business(session)
+    moves = [
+        _move(50, "INV/2026/00050", 9, state="cancel", total="50", line_ids=[210]),
+        _move(51, "INV/2026/00051", 9, state="draft", total="60", line_ids=[211]),
+    ]
+    lines = [
+        _line(210, 50, "Item", qty=1, price="50", subtotal="50"),
+        _line(211, 51, "Item", qty=1, price="60", subtotal="60"),
+    ]
+    fake = FakeOdoo([_partner(9, "Acme Corporation", rank=14)], moves, lines)
+    report = sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+    assert report.matched
+    invoices = {
+        invoice.invoice_number: invoice
+        for invoice in session.scalars(
+            select(Invoice).where(Invoice.business_id == business.id)
+        )
+    }
+    assert invoices["INV/2026/00050"].status == "void"
+    assert invoices["INV/2026/00051"].status == "draft"
+
+
+def test_egp_invoice_syncs_with_egp_currency_and_no_conversion(tmp_path):
+    # Second currency (3A-3 spike): the currency code travels with
+    # the invoice and the amounts are stored as-is — no FX
+    # conversion is in scope; Hasso holds the Odoo currency. The
+    # header uses the UNSIGNED fields: live, an EGP invoice
+    # carries amount_total 5000 but amount_total_signed 104.17
+    # (the USD conversion) — storing the signed value under the
+    # EGP code would mislabel USD as EGP.
+    session = _make_session(tmp_path)
+    business = _business(session)
+    move = _move(
+        60,
+        "INV/2026/00060",
+        9,
+        currency="EGP",
+        untaxed="5000",
+        tax="700",
+        total="5700",
+        line_ids=[220],
+    )
+    # Live-faithful: the signed fields are the company-currency
+    # (USD) conversion of the same invoice, not the EGP amounts.
+    move["amount_total_signed"] = 118.75
+    move["amount_untaxed_signed"] = 104.17
+    move["amount_tax_signed"] = 14.58
+    lines = [_line(220, 60, "Item", qty=1, price="5000", subtotal="5000")]
+    fake = FakeOdoo([_partner(9, "Acme Corporation", rank=14)], [move], lines)
+    report = sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+    assert report.matched
+    invoice = session.scalars(
+        select(Invoice).where(Invoice.business_id == business.id)
+    ).one()
+    assert invoice.currency_code == "EGP"
+    assert invoice.status == "issued"
+    assert invoice.total == Decimal("5700.00")
+    assert invoice.tax_total == Decimal("700.00")
+    assert invoice.subtotal == Decimal("5000.00")
+
+
+def test_customer_deletion_absorbed_by_skip_slack_is_detected(tmp_path):
+    # Regression for catalog AB-T-ODO-015 (3A-3): the demo fake
+    # carries one skipped orphan child, so skipped_total is 1
+    # after run 1 — deleting one synced customer between runs
+    # drops the remainder to 0, which stays >= 0, so remainder
+    # accounting alone reports matched True. The per-row
+    # existence check must fail the run and name the missing id.
+    # FAILS on the pre-3A-3 code (matched True, no missing list).
+    session = _make_session(tmp_path)
+    business = _business(session)
+    fake = _demo_fake()
+    first = sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+    assert first.matched
+    assert first.customers.skipped_total == 1
+    assert first.customers.missing_links == ()
+    del fake.partners[15]  # Azure Interior — synced in run 1
+    second = sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+    assert second.customers.odoo_total == 5
+    assert second.customers.linked_total == 4
+    assert second.customers.skipped_total == 0
+    assert second.customers.missing_links == (15,)
+    assert second.customers.matched is False
+    assert second.matched is False
+    assert any(
+        diff.action == "link_missing" and diff.odoo_id == 15
+        for diff in second.diffs
+    )
+
+
+def test_invoice_deletion_absorbed_by_skip_slack_is_detected(tmp_path):
+    # Same hole, invoice side: the demo fake has zero invoice
+    # slack, so add one skipped invoice (partner 30 is not a
+    # synced customer) before run 1. Deleting one synced invoice
+    # between runs then leaves the remainder at 0 — matched True
+    # without the per-row check. FAILS on the pre-3A-3 code.
+    session = _make_session(tmp_path)
+    business = _business(session)
+    fake = _demo_fake()
+    fake.moves[20] = _move(
+        20, "INV/2026/00020", 30, untaxed="10", total="10", line_ids=[]
+    )
+    first = sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+    assert first.matched
+    assert first.invoices.skipped_total == 1
+    assert first.invoices.missing_links == ()
+    del fake.moves[2]  # INV/2026/00002 — synced in run 1
+    second = sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+    assert second.invoices.odoo_total == 4
+    assert second.invoices.linked_total == 3
+    assert second.invoices.skipped_total == 0
+    assert second.invoices.missing_links == (2,)
+    assert second.invoices.matched is False
+    assert second.matched is False
+    assert any(
+        diff.action == "link_missing" and diff.odoo_id == 2
+        for diff in second.diffs
+    )
