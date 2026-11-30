@@ -27,6 +27,12 @@ import {
   dailyDivisorFromSettings, transportEnabledFromSettings,
   transportUnitNameFromSettings,
 } from './transport-settings';
+import {
+  COMPANY_SIZE_TIER_SETTING_KEY, HR_ENABLED_SETTING_KEY,
+  LEAVE_ANNUAL_DAYS_SETTING_KEY, LEAVE_CARRYOVER_DAYS_SETTING_KEY,
+  LEAVE_SICK_DAYS_SETTING_KEY, SIZE_TIERS,
+  hrEnabledFromSettings, leaveDaysFromSettings, sizeTierFromSettings,
+} from './hr-settings';
 import { LocalizationService } from './localization.service';
 import { WorkspaceLoadGuard, runTenantScopedRequest, type TenantRequestContext } from './workspace-load-guard';
 import { AbaCardComponent } from './shared/ui/aba-card.component';
@@ -219,6 +225,38 @@ interface SpeechRecognitionLike {
                 <input type="text" [value]="transportUnitName" (change)="changeTransportUnitName($any($event.target).value)" [disabled]="!isOwner" maxlength="40" />
               </label>
               <small class="assistant-setting-hint">{{ t('ui.assistantSettings.transport.unitNameHint') }}</small>
+            }
+          </div>
+          <div class="assistant-transport">
+            <strong>{{ t('hrCenter.settings.title') }}</strong>
+            <label class="assistant-setting-row">
+              <span>{{ t('hrCenter.settings.sizeTier') }}</span>
+              <select [value]="sizeTier" (change)="changeSizeTier($any($event.target).value)" [disabled]="!isOwner">
+                @for (tier of sizeTiers; track tier) {
+                  <option [value]="tier">{{ t('hrCenter.settings.tier.' + tier) }}</option>
+                }
+              </select>
+            </label>
+            <small class="assistant-setting-hint">{{ t('hrCenter.settings.sizeTierHint') }}</small>
+            <label class="assistant-setting-row">
+              <span>{{ t('hrCenter.settings.enable') }}</span>
+              <input type="checkbox" [checked]="hrEnabled" (change)="toggleHr($any($event.target).checked)" [disabled]="!isOwner" />
+            </label>
+            <small class="assistant-setting-hint">{{ t('hrCenter.settings.enableHint') }}</small>
+            @if (hrEnabled) {
+              <label class="assistant-setting-row">
+                <span>{{ t('hrCenter.settings.annualDays') }}</span>
+                <input type="number" min="0" max="366" step="1" [value]="leaveAnnualDays" (change)="changeLeaveDays(leaveAnnualDaysKey, $any($event.target).value)" [disabled]="!isOwner" />
+              </label>
+              <label class="assistant-setting-row">
+                <span>{{ t('hrCenter.settings.carryoverDays') }}</span>
+                <input type="number" min="0" max="366" step="1" [value]="leaveCarryoverDays" (change)="changeLeaveDays(leaveCarryoverDaysKey, $any($event.target).value)" [disabled]="!isOwner" />
+              </label>
+              <label class="assistant-setting-row">
+                <span>{{ t('hrCenter.settings.sickDays') }}</span>
+                <input type="number" min="0" max="366" step="1" [value]="leaveSickDays" (change)="changeLeaveDays(leaveSickDaysKey, $any($event.target).value)" [disabled]="!isOwner" />
+              </label>
+              <small class="assistant-setting-hint">{{ t('hrCenter.settings.leaveDaysHint') }}</small>
             }
           </div>
           @if (isOwner) {
@@ -617,6 +655,20 @@ export class AssistantWorkspaceComponent implements OnChanges, OnDestroy {
   transportEnabled = false;
   transportUnitName = '';
   dailyDivisor = DEFAULT_DAILY_DIVISOR;
+  // C7 (3A-257) + the owner's size-tier decision: the HR feature
+  // switch rides the GENERAL per-feature mechanism (DEFAULT OFF at
+  // every tier) — this panel flips the same `hr.enabled` override
+  // the backend resolver reads, plus the size tier itself and the
+  // settings-driven leave numbers (decision 1: never hardcoded).
+  hrEnabled = false;
+  sizeTier = 'small';
+  readonly sizeTiers = SIZE_TIERS;
+  readonly leaveAnnualDaysKey = LEAVE_ANNUAL_DAYS_SETTING_KEY;
+  readonly leaveCarryoverDaysKey = LEAVE_CARRYOVER_DAYS_SETTING_KEY;
+  readonly leaveSickDaysKey = LEAVE_SICK_DAYS_SETTING_KEY;
+  leaveAnnualDays = '';
+  leaveCarryoverDays = '';
+  leaveSickDays = '';
   // 3A-961 D5 — customer BYOK keys (owner-only section of the
   // settings panel). The key itself is never stored here and never
   // shown after saving: the list carries fingerprint + last 4 chars
@@ -930,6 +982,16 @@ export class AssistantWorkspaceComponent implements OnChanges, OnDestroy {
           this.transportEnabled = transportEnabledFromSettings(settings);
           this.transportUnitName = transportUnitNameFromSettings(settings, this.t('ui.assistantSettings.transport.defaultUnitName'));
           this.dailyDivisor = dailyDivisorFromSettings(settings);
+          // C7: HR switch + size tier + leave numbers (blank = the
+          // backend's documented default applies).
+          this.hrEnabled = hrEnabledFromSettings(settings);
+          this.sizeTier = sizeTierFromSettings(settings);
+          const annual = leaveDaysFromSettings(settings, LEAVE_ANNUAL_DAYS_SETTING_KEY);
+          const carryover = leaveDaysFromSettings(settings, LEAVE_CARRYOVER_DAYS_SETTING_KEY);
+          const sick = leaveDaysFromSettings(settings, LEAVE_SICK_DAYS_SETTING_KEY);
+          this.leaveAnnualDays = annual === null ? '' : String(annual);
+          this.leaveCarryoverDays = carryover === null ? '' : String(carryover);
+          this.leaveSickDays = sick === null ? '' : String(sick);
           this.optOuts = optOuts;
           this.whatsappLinks = whatsappLinks;
           this.whatsappChannelEnabled = whatsappStatus.channel_enabled;
@@ -991,6 +1053,68 @@ export class AssistantWorkspaceComponent implements OnChanges, OnDestroy {
         requestContext.workspaceId, TRANSPORT_ENABLED_SETTING_KEY, checked ? 'true' : 'false',
       );
       this.transportEnabled = checked;
+      this.settingsSaved = true;
+      this.settingsError = '';
+    } catch (error) {
+      this.settingsError = this.message(error);
+    }
+  }
+
+  // C7 (3A-257) — the HR feature switch, through the same generic
+  // PUT /settings/{key} endpoint. The backend's general resolver
+  // reads this `hr.enabled` override; while off, no HR surface
+  // renders or answers anywhere (rows stay stored, nothing is
+  // deleted, re-enabling restores everything).
+  async toggleHr(checked: boolean): Promise<void> {
+    if (!this.isOwner) return;
+    const requestContext = this.chatRequestContext();
+    if (!requestContext.signedIn || !requestContext.workspaceId) return;
+    try {
+      await this.api.updateSetting(
+        requestContext.workspaceId, HR_ENABLED_SETTING_KEY, checked ? 'true' : 'false',
+      );
+      this.hrEnabled = checked;
+      this.settingsSaved = true;
+      this.settingsError = '';
+    } catch (error) {
+      this.settingsError = this.message(error);
+    }
+  }
+
+  // The company-size tier (the owner's tier decision): visibility
+  // and feature defaults follow it; each feature still carries its
+  // own switch. Stored as the plain `company.size_tier` setting.
+  async changeSizeTier(value: string): Promise<void> {
+    if (!this.isOwner || !(this.sizeTiers as readonly string[]).includes(value)) return;
+    const requestContext = this.chatRequestContext();
+    if (!requestContext.signedIn || !requestContext.workspaceId) return;
+    try {
+      await this.api.updateSetting(requestContext.workspaceId, COMPANY_SIZE_TIER_SETTING_KEY, value);
+      this.sizeTier = value;
+      this.settingsSaved = true;
+      this.settingsError = '';
+    } catch (error) {
+      this.settingsError = this.message(error);
+    }
+  }
+
+  // Decision 1: the leave numbers are settings, not code. A blank
+  // value stores an empty string, which the backend reads as
+  // "unset" — its documented default applies (21 / 7 / uncapped).
+  async changeLeaveDays(key: string, value: string): Promise<void> {
+    if (!this.isOwner) return;
+    const trimmed = value.trim();
+    if (trimmed) {
+      const parsed = Number.parseInt(trimmed, 10);
+      if (!Number.isInteger(parsed) || parsed < 0 || parsed > 366) return;
+    }
+    const requestContext = this.chatRequestContext();
+    if (!requestContext.signedIn || !requestContext.workspaceId) return;
+    try {
+      await this.api.updateSetting(requestContext.workspaceId, key, trimmed);
+      if (key === LEAVE_ANNUAL_DAYS_SETTING_KEY) this.leaveAnnualDays = trimmed;
+      if (key === LEAVE_CARRYOVER_DAYS_SETTING_KEY) this.leaveCarryoverDays = trimmed;
+      if (key === LEAVE_SICK_DAYS_SETTING_KEY) this.leaveSickDays = trimmed;
       this.settingsSaved = true;
       this.settingsError = '';
     } catch (error) {

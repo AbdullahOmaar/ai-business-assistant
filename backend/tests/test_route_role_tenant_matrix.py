@@ -19,7 +19,7 @@ the three public operational routes (health/readyz/version), POST
 test_membership_invitations_api.py).
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 from fastapi.routing import APIRoute
@@ -39,6 +39,7 @@ from app import (
     durable_runs_api,
     employee_payroll_api,
     extended_api,
+    hr_api,
     inventory_api,
     orders_api,
     org_api,
@@ -49,6 +50,7 @@ from app import (
 )
 from app.main import app
 from app.models import (
+    AttendanceRecord,
     Base,
     BusinessMembership,
     ByokKey,
@@ -264,6 +266,31 @@ MATRIX = [
     ("POST", "/api/v1/businesses/{business_id}/byok-keys/{key_id}/verify", "deny"),
     ("POST", "/api/v1/businesses/{business_id}/byok-keys/{key_id}/rotate", "deny"),
     ("POST", "/api/v1/businesses/{business_id}/byok-keys/{key_id}/revoke", "deny"),
+    # 3A-257 C7: HR — the shift, QR link management, attendance
+    # decisions, absence recording and the whole leave surface are
+    # owner-only (decisions are the owner's; staff never see HR
+    # data). Placement is deliberate: the block sits AFTER the
+    # employee rows (the leave/absence bodies need the seeded
+    # employee) and the positive pass seeds hr.enabled=true plus
+    # two pending attendance records for business A — the approve
+    # row consumes the first, the reject row the second (special
+    # handling below swaps the id), and the leave create row's
+    # response feeds the approve row (the reject row creates its
+    # own fresh request first, same pattern).
+    ("GET", "/api/v1/businesses/{business_id}/hr/attendance/qr", "deny"),
+    ("POST", "/api/v1/businesses/{business_id}/hr/attendance/qr/regenerate", "deny"),
+    ("PUT", "/api/v1/businesses/{business_id}/hr/shift", "deny"),
+    ("GET", "/api/v1/businesses/{business_id}/hr/shift", "deny"),
+    ("POST", "/api/v1/businesses/{business_id}/hr/leave", "deny"),
+    ("GET", "/api/v1/businesses/{business_id}/hr/leave", "deny"),
+    ("GET", "/api/v1/businesses/{business_id}/hr/leave/balances", "deny"),
+    ("POST", "/api/v1/businesses/{business_id}/hr/leave/{request_id}/approve", "deny"),
+    ("POST", "/api/v1/businesses/{business_id}/hr/leave/{request_id}/reject", "deny"),
+    ("POST", "/api/v1/businesses/{business_id}/hr/attendance/absences", "deny"),
+    ("GET", "/api/v1/businesses/{business_id}/hr/attendance", "deny"),
+    ("GET", "/api/v1/businesses/{business_id}/hr/absence-summary", "deny"),
+    ("POST", "/api/v1/businesses/{business_id}/hr/attendance/{record_id}/approve", "deny"),
+    ("POST", "/api/v1/businesses/{business_id}/hr/attendance/{record_id}/reject", "deny"),
     ("GET", "/api/v1/platform-admin/access", "deny"),
     ("GET", "/api/v1/platform-admin/system-status", "deny"),
     ("GET", "/api/v1/platform-admin/overview", "deny"),
@@ -310,6 +337,13 @@ EXCLUDED_FROM_MATRIX = {
     # Not business-scoped: the caller deletes their OWN account
     # (B3); covered by test_business_deletion_export.py.
     ("DELETE", "/api/v1/me"),
+    # 3A-257 C7: the public QR attendance surface — not
+    # business-scoped by path; the unguessable per-business token
+    # IS the capability (rate-limited, tenant-scoped by the token).
+    # Covered by test_hr_api.py.
+    ("GET", "/api/v1/attendance/{token}"),
+    ("POST", "/api/v1/attendance/{token}/check-in"),
+    ("POST", "/api/v1/attendance/{token}/leave-requests"),
 }
 
 
@@ -332,6 +366,8 @@ def _live_route_table() -> set[tuple[str, str]]:
         summaries_api.router,
         durable_runs_api.router,
         byok_keys_api.router,
+        hr_api.router,
+        hr_api.public_router,
         whatsapp_api.router,
     ):
         for route in router.routes:
@@ -428,6 +464,13 @@ def test_full_route_role_tenant_denial_matrix():
             # (a 409 here would fail the allow expectation).
             switch = client.put(
                 f"/api/v1/businesses/{a_id}/settings/durable_engine.enabled",
+                json={"setting_value": "true"},
+            )
+            assert switch.status_code == 200, switch.text
+            # 3A-257 C7: HR is ON for business A — the denied HR rows
+            # must meet authorization (403), never the switch's 422.
+            switch = client.put(
+                f"/api/v1/businesses/{a_id}/settings/hr.enabled",
                 json={"setting_value": "true"},
             )
             assert switch.status_code == 200, switch.text
@@ -654,6 +697,8 @@ def test_full_route_role_tenant_denial_matrix():
                 "summary_id": summary_id,
                 "run_id": durable_run_id,
                 "key_id": byok_key_id,
+                "record_id": random_id,
+                "request_id": random_id,
                 "return_id": random_id,
                 "employee_id": employee_id,
                 "payroll_id": payroll_id,
@@ -804,6 +849,19 @@ def test_full_route_role_tenant_denial_matrix():
                 },
                 ("POST", "/api/v1/businesses/{business_id}/byok-keys/{key_id}/rotate"): {
                     "key": "sk-test-matrix-key-0000000002",
+                },
+                # 3A-257 C7: the denied HR rows need VALID bodies —
+                # the denial rows expect 403 (owner-only), not a 422
+                # from body validation, for every denied actor.
+                ("PUT", "/api/v1/businesses/{business_id}/hr/shift"): {
+                    "start_time": "09:00", "end_time": "17:00",
+                },
+                ("POST", "/api/v1/businesses/{business_id}/hr/leave"): {
+                    "employee_id": employee_id, "leave_type": "unpaid",
+                    "start_date": "2026-03-02", "end_date": "2026-03-03",
+                },
+                ("POST", "/api/v1/businesses/{business_id}/hr/attendance/absences"): {
+                    "employee_id": employee_id, "date": "2026-01-05",
                 },
                 ("PATCH", "/api/v1/businesses/{business_id}/customers/{customer_id}"): {"name": "Probe 2"},
                 ("PATCH", "/api/v1/businesses/{business_id}/products/{product_id}"): {"unit_price": "2.00"},
@@ -1114,6 +1172,13 @@ def test_owner_positive_matrix():
                 json={"setting_value": "true"},
             )
             assert switch.status_code == 200, switch.text
+            # 3A-257 C7: HR is ON for business A — the HR rows must
+            # reach the real surface, not the switch's designed 422.
+            switch = client.put(
+                f"{base}/settings/hr.enabled",
+                json={"setting_value": "true"},
+            )
+            assert switch.status_code == 200, switch.text
             customer_id = client.post(f"{base}/customers", json={"name": "Customer A"}).json()["id"]
             supplier_id = client.post(f"{base}/suppliers", json={"name": "Supplier A"}).json()["id"]
             product_id = client.post(
@@ -1330,6 +1395,27 @@ def test_owner_positive_matrix():
                 session.commit()
                 durable_run_id = str(durable_run.id)
 
+            # 3A-257 C7: two pending attendance records for the
+            # seeded employee — the approve row decides today's, the
+            # reject row yesterday's (special handling swaps the id).
+            with app.state.session_factory() as session:
+                today = datetime.now(UTC).date()
+                hr_approve_record = AttendanceRecord(
+                    business_id=UUID(a_id), employee_id=UUID(employee_id),
+                    work_date=today, status="pending", source="qr",
+                    check_in_at=datetime.now(UTC),
+                )
+                hr_reject_record = AttendanceRecord(
+                    business_id=UUID(a_id), employee_id=UUID(employee_id),
+                    work_date=today - timedelta(days=1), status="pending",
+                    source="qr", check_in_at=datetime.now(UTC),
+                )
+                session.add(hr_approve_record)
+                session.add(hr_reject_record)
+                session.commit()
+                hr_approve_record_id = str(hr_approve_record.id)
+                hr_reject_record_id = str(hr_reject_record.id)
+
             ids = {
                 "business_id": a_id,
                 "customer_id": customer_id,
@@ -1346,6 +1432,8 @@ def test_owner_positive_matrix():
                 "summary_id": str(uuid4()),
                 "run_id": durable_run_id,
                 "key_id": str(uuid4()),
+                "record_id": hr_approve_record_id,
+                "request_id": str(uuid4()),
                 "return_id": str(uuid4()),
                 "employee_id": employee_id,
                 "payroll_id": payroll_id,
@@ -1489,6 +1577,19 @@ def test_owner_positive_matrix():
                 ("POST", "/api/v1/businesses/{business_id}/byok-keys/{key_id}/rotate"): {
                     "key": "sk-test-matrix-key-0000000002",
                 },
+                # 3A-257 C7: the HR bodies (same values as the denial
+                # pass — the positive rows must succeed on them; the
+                # leave is unpaid so approval never meets a balance).
+                ("PUT", "/api/v1/businesses/{business_id}/hr/shift"): {
+                    "start_time": "09:00", "end_time": "17:00",
+                },
+                ("POST", "/api/v1/businesses/{business_id}/hr/leave"): {
+                    "employee_id": employee_id, "leave_type": "unpaid",
+                    "start_date": "2026-03-02", "end_date": "2026-03-03",
+                },
+                ("POST", "/api/v1/businesses/{business_id}/hr/attendance/absences"): {
+                    "employee_id": employee_id, "date": "2026-01-05",
+                },
                 ("PATCH", "/api/v1/businesses/{business_id}/customers/{customer_id}"): {"name": "Probe 2"},
                 ("PATCH", "/api/v1/businesses/{business_id}/products/{product_id}"): {"unit_price": "2.00"},
                 ("POST", "/api/v1/businesses/{business_id}/assistant/chat"): {"message": "hi"},
@@ -1599,6 +1700,20 @@ def test_owner_positive_matrix():
                     # requester (owner-a).
                     as_user("matrix-owner-a")
                     ids["proposal_id"] = p2["id"]
+                if (method, template) == ("POST", "/api/v1/businesses/{business_id}/hr/leave/{request_id}/reject"):
+                    # The approve row consumed the created request;
+                    # the reject row decides its own fresh one.
+                    fresh = client.post(
+                        f"{base}/hr/leave",
+                        json={"employee_id": employee_id, "leave_type": "unpaid",
+                              "start_date": "2026-04-06", "end_date": "2026-04-07"},
+                    )
+                    assert fresh.status_code == 201, fresh.text
+                    ids["request_id"] = fresh.json()["id"]
+                if (method, template) == ("POST", "/api/v1/businesses/{business_id}/hr/attendance/{record_id}/reject"):
+                    # The approve row consumed today's record; the
+                    # reject row decides yesterday's seeded one.
+                    ids["record_id"] = hr_reject_record_id
                 if (method, template) == ("POST", "/api/v1/businesses/{business_id}/durable-runs/{run_id}/cancel"):
                     # Approve consumed the parked run; cancel a second one
                     # (its steps are still in flight, so it is running).
@@ -1659,6 +1774,10 @@ def test_owner_positive_matrix():
                     ids["key_id"] = response.json()["id"]
                 if (method, template) == ("POST", "/api/v1/businesses/{business_id}/byok-keys/{key_id}/rotate"):
                     ids["key_id"] = response.json()["id"]
+                # 3A-257 C7: the leave request exists only after its
+                # create row fires — the approve row below uses it.
+                if (method, template) == ("POST", "/api/v1/businesses/{business_id}/hr/leave"):
+                    ids["request_id"] = response.json()["id"]
 
             as_user("matrix-super-admin")
             for method, template in platform_rows:

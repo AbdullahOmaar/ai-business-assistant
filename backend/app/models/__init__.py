@@ -50,7 +50,11 @@ from app.models.identity import (
 )
 from app.models.ledger import JournalEntry, JournalLine, LedgerAccount
 from app.models.people import (
+    AttendanceLink,
+    AttendanceRecord,
+    BusinessShift,
     Employee,
+    LeaveRequest,
     PayrollPayment,
     PayrollRecord,
 )
@@ -79,12 +83,15 @@ __all__ = [
     "AssistantConversation",
     "AssistantMessage",
     "AssistantProposal",
+    "AttendanceLink",
+    "AttendanceRecord",
     "AuditEvent",
     "Base",
     "Business",
     "BusinessInvitation",
     "BusinessMembership",
     "BusinessSetting",
+    "BusinessShift",
     "ByokKey",
     "CashboxClosing",
     "CashboxEntry",
@@ -102,6 +109,7 @@ __all__ = [
     "InvoiceLine",
     "JournalEntry",
     "JournalLine",
+    "LeaveRequest",
     "LedgerAccount",
     "MembershipRole",
     "ModelLifecyclePolicy",

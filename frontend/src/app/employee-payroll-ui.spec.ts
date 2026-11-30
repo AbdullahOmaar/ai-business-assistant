@@ -99,7 +99,7 @@ test('employee and payroll client methods use business-scoped API paths and neve
   assert.match(api, /updateEmployee\(businessId: string, employeeId: string/);
   assert.match(api, /payroll\(businessId: string, period\?: string\)/);
   assert.match(api, /createPayroll\(businessId: string, employeeId: string/);
-  assert.match(api, /approvePayroll\(businessId: string, payrollId: string\)/);
+  assert.match(api, /approvePayroll\(businessId: string, payrollId: string, body\?: \{ confirm_self_approval\?: boolean \}\)/);
   assert.match(api, /payPayroll\(businessId: string, payrollId: string\)/);
   assert.match(api, /\/api\/v1\/businesses\/\$\{encodeURIComponent\(businessId\)\}\/employees/);
   const createPayrollStart = api.indexOf('createPayroll(');

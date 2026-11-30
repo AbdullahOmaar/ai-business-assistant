@@ -137,6 +137,36 @@ export interface EmployeePayrollRecord {
   status: 'draft' | 'approved' | 'paid'; expense_id: string | null; approved_by_subject: string | null;
   approved_at: string | null; paid_by_subject: string | null; paid_at: string | null; created_at: string | null;
 }
+// C7 (3A-257): HR employee lifecycle — mirrors app.hr_api.
+export interface HrShift { start_time: string; end_time: string; }
+export interface HrAttendanceRecord {
+  id: string; business_id: string; employee_id: string; employee_name: string;
+  work_date: string; status: 'pending' | 'approved' | 'rejected' | 'absent';
+  source: 'qr' | 'owner'; check_in_at: string | null;
+  decided_by_subject: string | null; decided_at: string | null; created_at: string | null;
+}
+export interface HrLeaveRequest {
+  id: string; business_id: string; employee_id: string; employee_name: string;
+  leave_type: 'annual' | 'sick' | 'unpaid'; start_date: string; end_date: string;
+  days: number; note: string | null; status: 'pending' | 'approved' | 'rejected';
+  source: 'qr' | 'owner'; decided_by_subject: string | null; decided_at: string | null;
+  created_at: string | null;
+}
+export interface HrLeaveBalance {
+  employee_id: string; employee_name: string; year: number;
+  annual_limit: number; annual_carryover: number; annual_used: number; annual_remaining: number;
+  sick_limit: number | null; sick_used: number; sick_remaining: number | null;
+  unpaid_used: number;
+}
+export interface HrQrLink { token: string | null; path: string | null; }
+export interface HrAbsenceSummary {
+  period: string;
+  employees: Array<{ employee_id: string; employee_name: string; absent_days: number }>;
+}
+export interface AttendancePageData {
+  business_name: string; date: string; shift: HrShift | null;
+  employees: Array<{ id: string; name: string }>;
+}
 export interface MoneyTotal { currency_code: string; count?: number; total: string; }
 export interface ProfitLossRow { currency_code: string; revenue: string; revenue_invoice_count: number; approved_return_total: string; approved_return_count: number; expenses: string; expense_count: number; operating_result_before_cost_of_goods: string; }
 export interface ProfitLossReport { period: { type: string; start_date: string | null; end_date: string | null; timezone: string }; revenue_basis: string; currencies: ProfitLossRow[]; limitations: string[]; }
@@ -441,6 +471,49 @@ export class ApiService {
         }
         throw error;
       }
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
+
+  /** Unauthenticated twin of request() for the public surfaces
+   *  (C7's QR attendance page): no identity exists to send — the
+   *  URL token is the capability — so no Authorization header is
+   *  attached and no sign-in is required. */
+  private async requestPublic<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+    const config = await this.auth.getRuntimeConfig();
+    const base = (config.apiBaseUrl || '').trim().replace(/\/$/, '');
+    if (!base || base.includes('YOUR-BACKEND')) {
+      throw new Error('The backend URL is not configured in runtime-config.json.');
+    }
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 15_000);
+    try {
+      let response: Response;
+      try {
+        response = await fetch(base + path, {
+          method,
+          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+          body: body === undefined ? undefined : JSON.stringify(body),
+          signal: controller.signal
+        });
+      } catch (error) {
+        const timedOut = (error as { name?: string } | null)?.name === 'AbortError';
+        const detail = error instanceof Error ? error.message : '';
+        throw new Error(timedOut
+          ? 'API_CONNECTION_FAILED: The request timed out. Check the connection and retry.'
+          : `API_CONNECTION_FAILED: ${detail}`);
+      }
+      if (!response.ok) {
+        let message = `Request failed (${response.status}).`;
+        try {
+          const payload = await response.json();
+          if (typeof payload.detail === 'string') message = payload.detail;
+        } catch { /* response body may be empty or unavailable */ }
+        throw new ApiRequestError(message, response.status);
+      }
+      if (response.status === 204) return undefined as T;
+      return await response.json() as T;
     } finally {
       clearTimeout(timeoutId);
     }
@@ -828,9 +901,107 @@ export class ApiService {
       `/api/v1/businesses/${encodeURIComponent(businessId)}/payroll/${encodeURIComponent(payrollId)}`, 'PATCH', body
     );
   }
-  approvePayroll(businessId: string, payrollId: string): Promise<EmployeePayrollRecord> {
+  approvePayroll(businessId: string, payrollId: string, body?: { confirm_self_approval?: boolean }): Promise<EmployeePayrollRecord> {
     return this.request<EmployeePayrollRecord>(
-      `/api/v1/businesses/${encodeURIComponent(businessId)}/payroll/${encodeURIComponent(payrollId)}/approve`, 'POST', {}
+      `/api/v1/businesses/${encodeURIComponent(businessId)}/payroll/${encodeURIComponent(payrollId)}/approve`, 'POST', body ?? {}
+    );
+  }
+  // C7 (3A-257): HR surface — owner-only, gated server-side by the
+  // hr feature switch (a designed 422 while off).
+  hrShift(businessId: string): Promise<HrShift | null> {
+    return this.request<HrShift | null>(
+      `/api/v1/businesses/${encodeURIComponent(businessId)}/hr/shift`
+    );
+  }
+  updateHrShift(businessId: string, body: { start_time: string; end_time: string }): Promise<HrShift> {
+    return this.request<HrShift>(
+      `/api/v1/businesses/${encodeURIComponent(businessId)}/hr/shift`, 'PUT', body
+    );
+  }
+  hrAttendance(businessId: string, workDate?: string): Promise<HrAttendanceRecord[]> {
+    const query = workDate ? `?work_date=${encodeURIComponent(workDate)}` : '';
+    return this.request<HrAttendanceRecord[]>(
+      `/api/v1/businesses/${encodeURIComponent(businessId)}/hr/attendance${query}`
+    );
+  }
+  approveHrAttendance(businessId: string, recordId: string): Promise<HrAttendanceRecord> {
+    return this.request<HrAttendanceRecord>(
+      `/api/v1/businesses/${encodeURIComponent(businessId)}/hr/attendance/${encodeURIComponent(recordId)}/approve`, 'POST', {}
+    );
+  }
+  rejectHrAttendance(businessId: string, recordId: string): Promise<HrAttendanceRecord> {
+    return this.request<HrAttendanceRecord>(
+      `/api/v1/businesses/${encodeURIComponent(businessId)}/hr/attendance/${encodeURIComponent(recordId)}/reject`, 'POST', {}
+    );
+  }
+  recordHrAbsence(businessId: string, body: { employee_id: string; date: string }): Promise<HrAttendanceRecord> {
+    return this.request<HrAttendanceRecord>(
+      `/api/v1/businesses/${encodeURIComponent(businessId)}/hr/attendance/absences`, 'POST', body
+    );
+  }
+  hrAbsenceSummary(businessId: string, period?: string): Promise<HrAbsenceSummary> {
+    const query = period ? `?period=${encodeURIComponent(period)}` : '';
+    return this.request<HrAbsenceSummary>(
+      `/api/v1/businesses/${encodeURIComponent(businessId)}/hr/absence-summary${query}`
+    );
+  }
+  hrQr(businessId: string): Promise<HrQrLink> {
+    return this.request<HrQrLink>(
+      `/api/v1/businesses/${encodeURIComponent(businessId)}/hr/attendance/qr`
+    );
+  }
+  regenerateHrQr(businessId: string): Promise<HrQrLink> {
+    return this.request<HrQrLink>(
+      `/api/v1/businesses/${encodeURIComponent(businessId)}/hr/attendance/qr/regenerate`, 'POST', {}
+    );
+  }
+  hrLeave(businessId: string, statusFilter?: string): Promise<HrLeaveRequest[]> {
+    const query = statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : '';
+    return this.request<HrLeaveRequest[]>(
+      `/api/v1/businesses/${encodeURIComponent(businessId)}/hr/leave${query}`
+    );
+  }
+  createHrLeave(businessId: string, body: {
+    employee_id: string; leave_type: string; start_date: string; end_date: string; note?: string;
+  }): Promise<HrLeaveRequest> {
+    return this.request<HrLeaveRequest>(
+      `/api/v1/businesses/${encodeURIComponent(businessId)}/hr/leave`, 'POST', body
+    );
+  }
+  approveHrLeave(businessId: string, requestId: string): Promise<HrLeaveRequest> {
+    return this.request<HrLeaveRequest>(
+      `/api/v1/businesses/${encodeURIComponent(businessId)}/hr/leave/${encodeURIComponent(requestId)}/approve`, 'POST', {}
+    );
+  }
+  rejectHrLeave(businessId: string, requestId: string): Promise<HrLeaveRequest> {
+    return this.request<HrLeaveRequest>(
+      `/api/v1/businesses/${encodeURIComponent(businessId)}/hr/leave/${encodeURIComponent(requestId)}/reject`, 'POST', {}
+    );
+  }
+  hrLeaveBalances(businessId: string, year?: number): Promise<HrLeaveBalance[]> {
+    const query = year ? `?year=${year}` : '';
+    return this.request<HrLeaveBalance[]>(
+      `/api/v1/businesses/${encodeURIComponent(businessId)}/hr/leave/balances${query}`
+    );
+  }
+  // C7 (3A-257): the public QR attendance surface — NO auth token
+  // (employees have no login; the per-business token is the
+  // capability). Uses requestPublic, never the signed-in request().
+  attendancePage(token: string): Promise<AttendancePageData> {
+    return this.requestPublic<AttendancePageData>(
+      `/api/v1/attendance/${encodeURIComponent(token)}`
+    );
+  }
+  attendanceCheckIn(token: string, employeeId: string): Promise<HrAttendanceRecord> {
+    return this.requestPublic<HrAttendanceRecord>(
+      `/api/v1/attendance/${encodeURIComponent(token)}/check-in`, 'POST', { employee_id: employeeId }
+    );
+  }
+  attendanceLeaveRequest(token: string, body: {
+    employee_id: string; leave_type: string; start_date: string; end_date: string; note?: string;
+  }): Promise<HrLeaveRequest> {
+    return this.requestPublic<HrLeaveRequest>(
+      `/api/v1/attendance/${encodeURIComponent(token)}/leave-requests`, 'POST', body
     );
   }
   payPayroll(businessId: string, payrollId: string): Promise<EmployeePayrollRecord> {

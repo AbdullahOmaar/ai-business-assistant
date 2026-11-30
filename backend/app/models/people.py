@@ -4,13 +4,14 @@ Extracted verbatim from the former app/models.py; the classes
 register on the same Base metadata, and app.models re-exports
 every name so no import site changes.
 """
-from datetime import datetime
+from datetime import date, datetime, time
 from decimal import Decimal
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
@@ -18,6 +19,7 @@ from sqlalchemy import (
     Integer,
     Numeric,
     String,
+    Time,
     UniqueConstraint,
     Uuid,
     func,
@@ -135,6 +137,170 @@ class PayrollRecord(Base):
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     paid_by_subject: Mapped[str | None] = mapped_column(String(128), nullable=True)
     paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class BusinessShift(Base):
+    """The business's ONE fixed shift (C7 decision 3, 3A-257).
+
+    A single row per business: start/end wall-clock times in the
+    business's own timezone. No weekly schedule and no multi-shift
+    engine in v1 — the owner edits this one definition directly.
+    """
+
+    __tablename__ = "business_shifts"
+    __table_args__ = (
+        UniqueConstraint("business_id", name="uq_business_shifts_business"),
+        CheckConstraint("start_time <> end_time", name="ck_business_shifts_distinct_times"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    business_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False
+    )
+    start_time: Mapped[time] = mapped_column(Time, nullable=False)
+    end_time: Mapped[time] = mapped_column(Time, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class AttendanceLink(Base):
+    """The business's public QR attendance capability (C7, 3A-257).
+
+    One row per business; ``token`` is the unguessable capability in
+    the registration link the owner displays as a QR code. It is a
+    secret by design (never a BusinessSetting — the settings surface
+    lists values to any member and rejects secret-like keys), is
+    generated/rotated only through the owner-only HR API, and
+    rotating it kills the old link immediately (the public surface
+    resolves only the CURRENT token).
+    """
+
+    __tablename__ = "attendance_links"
+    __table_args__ = (
+        UniqueConstraint("token", name="uq_attendance_links_token"),
+    )
+
+    business_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), primary_key=True
+    )
+    token: Mapped[str] = mapped_column(String(80), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class AttendanceRecord(Base):
+    """One employee's attendance fact for one business-local day (C7).
+
+    Lifecycle: a QR check-in lands as ``pending`` (source ``qr``) and
+    counts only once the owner approves it (decision 4); the owner
+    may instead record an ``absent`` fact directly (source ``owner``)
+    — absence is RECORDED, and per decision 5 it never mutates any
+    payroll record by itself. One row per (business, employee, day):
+    the day is the business-local date at registration time.
+    """
+
+    __tablename__ = "attendance_records"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["employee_id", "business_id"],
+            ["employees.id", "employees.business_id"],
+            name="fk_attendance_employee_business",
+            ondelete="RESTRICT",
+        ),
+        UniqueConstraint(
+            "business_id", "employee_id", "work_date", name="uq_attendance_business_employee_date"
+        ),
+        UniqueConstraint("id", "business_id", name="uq_attendance_records_id_business"),
+        CheckConstraint(
+            "status IN ('pending', 'approved', 'rejected', 'absent')",
+            name="ck_attendance_status",
+        ),
+        CheckConstraint("source IN ('qr', 'owner')", name="ck_attendance_source"),
+        Index("ix_attendance_business_date_status", "business_id", "work_date", "status"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    business_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False
+    )
+    employee_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    work_date: Mapped[date] = mapped_column(Date, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    source: Mapped[str] = mapped_column(String(16), nullable=False)
+    check_in_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    decided_by_subject: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class LeaveRequest(Base):
+    """One leave request with a server-computed inclusive day count (C7).
+
+    Submitted by the employee through the public QR page (source
+    ``qr``) or recorded by the owner (source ``owner``); the owner
+    approves/rejects (decision 2). Approval is where the balance
+    policy bites: annual draws on the settings-driven balance
+    (21 default + carryover up to 7), sick on the optional settings
+    cap, unpaid is never capped (decision 1). ``days`` is stored at
+    creation so a later settings change never rewrites history.
+    """
+
+    __tablename__ = "leave_requests"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["employee_id", "business_id"],
+            ["employees.id", "employees.business_id"],
+            name="fk_leave_employee_business",
+            ondelete="RESTRICT",
+        ),
+        UniqueConstraint("id", "business_id", name="uq_leave_requests_id_business"),
+        CheckConstraint(
+            "leave_type IN ('annual', 'sick', 'unpaid')", name="ck_leave_type"
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'approved', 'rejected')", name="ck_leave_status"
+        ),
+        CheckConstraint("source IN ('qr', 'owner')", name="ck_leave_source"),
+        CheckConstraint("end_date >= start_date", name="ck_leave_date_order"),
+        CheckConstraint("days > 0", name="ck_leave_days_positive"),
+        Index("ix_leave_business_status", "business_id", "status"),
+        Index("ix_leave_business_employee_start", "business_id", "employee_id", "start_date"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    business_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False
+    )
+    employee_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    leave_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    start_date: Mapped[date] = mapped_column(Date, nullable=False)
+    end_date: Mapped[date] = mapped_column(Date, nullable=False)
+    days: Mapped[int] = mapped_column(Integer, nullable=False)
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    source: Mapped[str] = mapped_column(String(16), nullable=False)
+    created_by_subject: Mapped[str] = mapped_column(String(128), nullable=False)
+    decided_by_subject: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
