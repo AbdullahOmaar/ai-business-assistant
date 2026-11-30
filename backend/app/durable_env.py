@@ -41,3 +41,15 @@ def platform_openai_key() -> str:
     """The platform OpenAI key, for the same live-env reason as
     ``byok_master_key`` (steps that resolve a key read it here)."""
     return os.environ.get("OPENAI_API_KEY", "").strip()
+
+
+def secret_from_env(name: str) -> str:
+    """A named secret from the live process environment (3A-1).
+
+    Integration settings store only the NAME of the environment
+    variable that holds a secret (for example an Odoo API key);
+    the secret value itself is resolved here, at call time, and
+    never persisted. Empty when unset — callers turn that into a
+    designed error, never a stack trace. The value is never logged
+    by this module."""
+    return os.environ.get(name, "").strip()
