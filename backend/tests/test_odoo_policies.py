@@ -11,8 +11,11 @@ from decimal import Decimal
 import pytest
 
 from app.odoo_policies import (
+    KNOWN_LOCATION_USAGES,
     KNOWN_PAYMENT_STATES,
     OdooPolicyError,
+    classify_stock_move,
+    convert_uom_quantity,
     currency_code,
     line_discount_amount,
     map_invoice_state,
@@ -179,3 +182,160 @@ def test_pos_line_description_is_empty_when_nothing_is_named():
         )
         == ""
     )
+
+
+# ---------------------------------------------------------------------------
+# Stock move classification (3B-2): usage-first. picking_code,
+# is_in/is_out and to_refund are never decision inputs.
+# ---------------------------------------------------------------------------
+
+
+def _move(**overrides):
+    row = {
+        "id": 1,
+        "location_usage": "inventory",
+        "location_dest_usage": "internal",
+        "is_inventory": True,
+        "origin_returned_move_id": False,
+        "picking_code": False,
+        "is_in": True,
+        "is_out": False,
+    }
+    row.update(overrides)
+    return row
+
+
+def test_stock_move_inventory_adjustment_is_signed_by_usage():
+    # inventory -> internal: +1; internal -> inventory: -1.
+    assert classify_stock_move(_move()) == ("adjustment", 1)
+    assert classify_stock_move(
+        _move(
+            location_usage="internal",
+            location_dest_usage="inventory",
+            is_in=False,
+            is_out=True,
+        )
+    ) == ("adjustment", -1)
+
+
+def test_stock_move_receipt_and_sale_from_usage_not_picking_code():
+    # picking_code is deliberately ignored: a supplier receipt
+    # and a customer sale are decided by the usages alone.
+    assert classify_stock_move(
+        _move(
+            location_usage="supplier",
+            location_dest_usage="internal",
+            is_inventory=False,
+            picking_code="incoming",
+        )
+    ) == ("receipt", 1)
+    assert classify_stock_move(
+        _move(
+            location_usage="internal",
+            location_dest_usage="customer",
+            is_inventory=False,
+            picking_code="outgoing",
+        )
+    ) == ("sale", -1)
+    # A production receipt has picking_code "internal" but is
+    # still a receipt — the code never decides.
+    assert classify_stock_move(
+        _move(
+            location_usage="production",
+            location_dest_usage="internal",
+            is_inventory=False,
+            picking_code="internal",
+        )
+    ) == ("receipt", 1)
+
+
+def test_stock_move_return_beats_receipt_and_sale():
+    assert classify_stock_move(
+        _move(
+            location_usage="customer",
+            location_dest_usage="internal",
+            is_inventory=False,
+            origin_returned_move_id=[5, "Move 5"],
+        )
+    ) == ("return", 1)
+    assert classify_stock_move(
+        _move(
+            location_usage="internal",
+            location_dest_usage="supplier",
+            is_inventory=False,
+            origin_returned_move_id=[5, "Move 5"],
+        )
+    ) == ("return", -1)
+
+
+def test_stock_move_internal_transfer_and_dropship_are_skipped():
+    assert (
+        classify_stock_move(
+            _move(
+                location_usage="internal",
+                location_dest_usage="internal",
+                is_inventory=False,
+                picking_code="internal",
+            )
+        )
+        is None
+    )
+    assert (
+        classify_stock_move(
+            _move(
+                location_usage="supplier",
+                location_dest_usage="customer",
+                is_inventory=False,
+                picking_code="internal",
+            )
+        )
+        is None
+    )
+
+
+def test_stock_move_unknown_usage_refuses_instead_of_guessing():
+    assert KNOWN_LOCATION_USAGES == {
+        "supplier",
+        "view",
+        "internal",
+        "customer",
+        "inventory",
+        "production",
+        "transit",
+    }
+    for bad in ("weird", "", None, 42):
+        with pytest.raises(OdooPolicyError):
+            classify_stock_move(_move(location_usage=bad))
+        with pytest.raises(OdooPolicyError):
+            classify_stock_move(_move(location_dest_usage=bad))
+
+
+# ---------------------------------------------------------------------------
+# convert_uom_quantity — factor ratio, 3dp ROUND_HALF_UP.
+# ---------------------------------------------------------------------------
+
+
+def test_convert_uom_quantity_uses_the_factor_ratio():
+    # 2 Dozens (factor 12) -> Units (factor 1): 24.
+    assert convert_uom_quantity(2, from_factor=12.0, to_factor=1.0) == (
+        Decimal("24.000")
+    )
+    # 5000 g (factor 1) -> kg (factor 1000): 5.
+    assert convert_uom_quantity(
+        5000, from_factor=1.0, to_factor=1000.0
+    ) == Decimal("5.000")
+    # Same factor both sides is a no-op (modulo the 3dp cap).
+    assert convert_uom_quantity(
+        2.5, from_factor=1.0, to_factor=1.0
+    ) == Decimal("2.500")
+    assert convert_uom_quantity(
+        1.2345, from_factor=12.0, to_factor=12.0
+    ) == Decimal("1.235")
+
+
+def test_convert_uom_quantity_refuses_a_non_positive_factor():
+    for bad in (0, -1.0, None, "x"):
+        with pytest.raises(OdooPolicyError):
+            convert_uom_quantity(2, from_factor=bad, to_factor=1.0)
+        with pytest.raises(OdooPolicyError):
+            convert_uom_quantity(2, from_factor=1.0, to_factor=bad)

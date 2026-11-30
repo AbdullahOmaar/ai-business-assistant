@@ -22,6 +22,16 @@ The POS entries (``pos.order`` / ``pos.order.line``) come from the
 3B-1 field scan (``3b1-pos-field-scan.md``), whose facts are live
 ``fields_get`` reads on the demo instance after installing
 ``point_of_sale`` — same rule as the D4 entries, same date.
+
+The stock entries (``product.product`` / ``stock.move`` /
+``uom.uom``) come from the 3B-2 field scan
+(``3b2-stock-field-scan.md``) — live ``fields_get`` reads on the
+same demo instance after installing ``stock``. Two findings from
+that scan shape the contract: ``uom.uom`` has no ``category_id``
+and no ``uom_type`` field in Odoo 19 (the UoM family is the
+``relative_uom_id`` chain), and ``product.product`` is pinned
+without ``reordering_min_qty`` (the API user cannot read it —
+it needs the orderpoint model).
 """
 from __future__ import annotations
 
@@ -144,6 +154,55 @@ MODEL_CONTRACTS: dict[str, dict[str, str]] = {
         "price_subtotal_incl": "monetary",
         "company_id": "many2one",
         "write_date": "datetime",
+    },
+    # Stock (3B-2 scan, `3b2-stock-field-scan.md` — live fields_get
+    # on the demo instance, Odoo 19): 154 live fields on
+    # product.product, 95 on stock.move, 20 on uom.uom; only the
+    # fields the sync reads are pinned. `qty_available` is the
+    # computed on-hand the balance check verifies against;
+    # `stock.quant` is NOT pinned — the sync never reads quants
+    # (balances are derived from synced moves and verified against
+    # `qty_available`, scan §6). `reordering_min_qty` is
+    # deliberately NOT pinned: the API user cannot read it (the
+    # field reads the orderpoint model, which needs the
+    # Inventory/User group — Fault 4, scan §4).
+    "product.product": {
+        "id": "integer",
+        "name": "char",
+        "default_code": "char",
+        "is_storable": "boolean",
+        "uom_id": "many2one",
+        "list_price": "float",
+        "description_sale": "text",
+        "active": "boolean",
+        "company_id": "many2one",
+        "qty_available": "float",
+        "write_date": "datetime",
+    },
+    "stock.move": {
+        "id": "integer",
+        "product_id": "many2one",
+        "product_uom": "many2one",
+        "quantity": "float",
+        "state": "selection",
+        "date": "datetime",
+        "location_usage": "selection",
+        "location_dest_usage": "selection",
+        "picking_code": "selection",
+        "is_inventory": "boolean",
+        "origin_returned_move_id": "many2one",
+        "company_id": "many2one",
+        "write_date": "datetime",
+    },
+    # uom.uom: only the fields the UoM resolver reads. Odoo 19 has
+    # no `category_id` and no `uom_type` on this model (verified
+    # in fields_get) — the family is the `relative_uom_id` chain.
+    "uom.uom": {
+        "id": "integer",
+        "name": "char",
+        "factor": "float",
+        "relative_factor": "float",
+        "relative_uom_id": "many2one",
     },
 }
 

@@ -41,6 +41,27 @@ comes from the D4 study (``d4-odoo-study.md``) or the Phase 3 plan:
   ``price_subtotal``; the line description is
   ``full_product_name`` with fallback to the product display
   name (the line ``name`` is only the line number).
+- Stock map (3B-2, scan report `3b2-stock-field-scan.md`):
+  products sync at variant granularity (`product.product` — 146
+  variants over 77 templates; templates are never Hasso rows);
+  a done `stock.move` becomes a Hasso `StockMovement` with its
+  signed quantity in the product's default UoM. Classification
+  is usage-first (the stored `location_usage` /
+  `location_dest_usage` on the move itself): both internal =
+  internal transfer, skipped (net zero — Hasso has no location
+  dimension); neither internal = dropship/transit, skipped
+  (never touches own stock); inbound = adjustment (inventory) /
+  return (origin_returned_move_id set) / receipt; outbound =
+  adjustment / return / sale. `picking_code`, `is_in` /
+  `is_out` and `to_refund` are never decision inputs. Only
+  `quantity` (the done quantity) is synced — `product_uom_qty`
+  is demand, not movement. A zero-quantity done move is skipped
+  (Hasso's `quantity_delta <> 0` CHECK); a negative quantity
+  refuses loudly. Quantities convert through the UoM factor
+  ratio (see `convert_uom_quantity`): Hasso always holds the
+  product's default UoM. Balances are NOT imported as rows —
+  Hasso stock is the signed movement sum, and the sync verifies
+  it against live `qty_available` per product (§6 of the scan).
 - Money: Odoo floats -> Decimal with ROUND_HALF_UP (2dp money,
   3dp quantity). The invoice ``discount_total`` has no header field
   in Odoo — it is computed from the lines (quantity x unit price x
@@ -69,6 +90,10 @@ CUSTOMER_ADDRESS_CAP = 500
 CUSTOMER_NOTES_CAP = 1000
 INVOICE_NOTES_CAP = 2000
 LINE_DESCRIPTION_CAP = 300
+PRODUCT_NAME_CAP = 160
+PRODUCT_DESCRIPTION_CAP = 1000
+PRODUCT_SKU_CAP = 80
+PRODUCT_UNIT_CAP = 32
 
 #: Odoo state -> Hasso Invoice.status map. CLOSED in 3A-3 with
 #: synthetic data on the demo instance (spike report
@@ -111,6 +136,22 @@ POS_ORDER_STATE_MAP = {
     "done": "fulfilled",
     "cancel": "cancelled",
 }
+
+#: Odoo stock location usages observed live (3B-2 scan §3).
+#: The selection is fixed in Odoo 19 — a value outside this set
+#: refuses loudly in `classify_stock_move` instead of being
+#: guessed at.
+KNOWN_LOCATION_USAGES = frozenset(
+    {
+        "supplier",
+        "view",
+        "internal",
+        "customer",
+        "inventory",
+        "production",
+        "transit",
+    }
+)
 
 
 class OdooPolicyError(ValueError):
@@ -232,6 +273,92 @@ def map_pos_order_state(state: object) -> str:
     raise OdooPolicyError(
         f"unknown Odoo POS order state '{state}'; refusing to guess "
         "a Hasso status (map verified in 3B-1)"
+    )
+
+
+def classify_stock_move(row: dict) -> tuple[str, int] | None:
+    """Classify one done `stock.move` row into a Hasso movement.
+
+    Returns ``(movement_type, sign)`` with sign +1 (inbound) or
+    -1 (outbound), or ``None`` when the move changes nothing
+    Hasso can observe and must be skipped + counted. Raises
+    `OdooPolicyError` on an unknown location usage — never
+    guessed.
+
+    The decision is usage-first (3B-2 scan §4): the stored
+    `location_usage` / `location_dest_usage` on the move itself
+    decide the direction. `picking_code` is NOT an input (an
+    inventory move has `picking_code=False`; a production receipt
+    and an internal transfer can share `picking_code='internal'`),
+    and `is_in` / `is_out` are NOT inputs either (both are False
+    until a move is done). `to_refund` is ignored (True on every
+    demo inventory move; it carries no sync meaning).
+
+    - both locations internal -> None (internal transfer, net
+      zero — Hasso has no location dimension);
+    - neither location internal -> None (dropship / transit —
+      never touches own stock);
+    - inbound (dest internal) -> adjustment if `is_inventory`,
+      return if `origin_returned_move_id` is set, else receipt;
+    - outbound (source internal) -> adjustment / return / sale
+      by the same rule.
+    """
+    src_usage = row.get("location_usage")
+    dst_usage = row.get("location_dest_usage")
+    for usage in (src_usage, dst_usage):
+        if usage not in KNOWN_LOCATION_USAGES:
+            raise OdooPolicyError(
+                f"unknown Odoo stock location usage {usage!r} on "
+                f"move {row.get('id')}; refusing to guess a "
+                "direction (map closed in 3B-2)"
+            )
+    src_internal = src_usage == "internal"
+    dst_internal = dst_usage == "internal"
+    if src_internal == dst_internal:
+        # Both internal: an internal transfer (net zero). Neither
+        # internal: a move that never touches own stock
+        # (supplier -> customer dropship, transit -> transit).
+        return None
+    if row.get("is_inventory"):
+        movement_type = "adjustment"
+    elif row.get("origin_returned_move_id"):
+        movement_type = "return"
+    elif dst_internal:
+        movement_type = "receipt"
+    else:
+        movement_type = "sale"
+    return movement_type, 1 if dst_internal else -1
+
+
+def convert_uom_quantity(
+    quantity: object, *, from_factor: object, to_factor: object
+) -> Decimal:
+    """Convert a quantity between two UoMs of the same family:
+    ``qty * factor_from / factor_to`` (3B-2 scan §5 — `factor`
+    is the UoM's factor to its family reference: 1 Dozen =
+    12 Units, 1 kg = 1000 g). The result is rounded to Hasso's
+    3dp quantity cap (ROUND_HALF_UP). A zero or missing factor
+    refuses loudly — a conversion with no factor is not a
+    conversion. Callers must prove same-family first (the
+    `relative_uom_id` chain reaches the same reference UoM);
+    this function is pure arithmetic and cannot check that."""
+    try:
+        factor_from = Decimal(str(from_factor))
+        factor_to = Decimal(str(to_factor))
+        qty = Decimal(str(quantity))
+    except (ArithmeticError, ValueError, TypeError) as exc:
+        raise OdooPolicyError(
+            "cannot convert quantity "
+            f"{quantity!r} with factors {from_factor!r} / "
+            f"{to_factor!r}"
+        ) from exc
+    if factor_from <= 0 or factor_to <= 0:
+        raise OdooPolicyError(
+            "cannot convert with a non-positive UoM factor "
+            f"({from_factor!r} / {to_factor!r})"
+        )
+    return (qty * factor_from / factor_to).quantize(
+        Decimal("0.001"), rounding=ROUND_HALF_UP
     )
 
 
