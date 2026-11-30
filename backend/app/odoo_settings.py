@@ -45,25 +45,37 @@ ODOO_USERNAME_KEY = "odoo.username"
 ODOO_API_KEY_ENV_KEY = "odoo.api_key_env"
 ODOO_SCAN_REPORT_KEY = "odoo.scan_report"
 
-#: Write capabilities (3C-2): one per Odoo write operation, each
-#: with its own DEFAULT-OFF setting key. The single 3C-1 spike key
-#: ``odoo.write`` is retired — a business that only has it set
+#: Write capabilities (3C-2 + 3C-3): one per Odoo write operation,
+#: each with its own DEFAULT-OFF setting key. The single 3C-1 spike
+#: key ``odoo.write`` is retired — a business that only has it set
 #: enables NO write; each capability must be switched on by its
 #: own key, so no capability is ever enabled implicitly by another.
+#: 3C-3 adds invoice posting (``action_post`` — a separate
+#: capability with its own key, OUTSIDE 3C-2's allowlist) plus the
+#: module writes: purchase-order create, stock-move create.
 CAPABILITY_PARTNER_CREATE = "odoo.partner.create"
 CAPABILITY_PARTNER_UPDATE = "odoo.partner.update"
 CAPABILITY_INVOICE_CREATE = "odoo.invoice.create_draft"
+CAPABILITY_INVOICE_POST = "odoo.invoice.post"
+CAPABILITY_PURCHASE_CREATE = "odoo.purchase.create"
+CAPABILITY_STOCK_MOVE_CREATE = "odoo.stock.move.create"
 WRITE_CAPABILITIES = frozenset(
     {
         CAPABILITY_PARTNER_CREATE,
         CAPABILITY_PARTNER_UPDATE,
         CAPABILITY_INVOICE_CREATE,
+        CAPABILITY_INVOICE_POST,
+        CAPABILITY_PURCHASE_CREATE,
+        CAPABILITY_STOCK_MOVE_CREATE,
     }
 )
 ODOO_WRITE_KEYS = {
     CAPABILITY_PARTNER_CREATE: "odoo.write.partner.create",
     CAPABILITY_PARTNER_UPDATE: "odoo.write.partner.update",
     CAPABILITY_INVOICE_CREATE: "odoo.write.invoice.create",
+    CAPABILITY_INVOICE_POST: "odoo.write.invoice.post",
+    CAPABILITY_PURCHASE_CREATE: "odoo.write.purchase.create",
+    CAPABILITY_STOCK_MOVE_CREATE: "odoo.write.stock.move.create",
 }
 
 #: Environment variable consulted when a business names no other.

@@ -11,9 +11,11 @@ only in ``amount_total_signed``. A naive sum of the stream would
 DOUBLE revenue instead of subtracting returns.
 
 This module is a pure guard over raw Odoo rows. It implements NO
-credit-note alternative (that decision is owner-frozen): it
-creates no Hasso records and imports nothing — it only partitions
-the stream and totals it safely, for any future reader.
+credit-note alternative (decided as alternative (ب) 2026-11-30 —
+read-only display of external credit-note documents with signed
+amounts): it creates no Hasso records and imports nothing — it
+only partitions the stream and totals it safely, for any future
+reader.
 """
 from __future__ import annotations
 

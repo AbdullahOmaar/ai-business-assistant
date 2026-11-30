@@ -89,6 +89,9 @@ class FakeModels:
         assert password == FAKE_KEY
         if method == "fields_get":
             return self._fields[model]
+        if method == "action_post":
+            # Odoo 19 returns False on a successful post.
+            return False
         raise AssertionError(f"unexpected data call in test: {model}.{method}")
 
 
@@ -191,6 +194,23 @@ def test_write_methods_are_refused_locally(monkeypatch):
     for method in ("create", "write", "unlink", "action_post"):
         with pytest.raises(OdooError, match="read-only"):
             client.execute_kw("res.partner", method, [])
+
+
+def test_execute_action_allows_only_action_post(monkeypatch):
+    log = _install_fake(monkeypatch)
+    client = _client()
+    assert client.execute_action("account.move", "action_post", [[7]]) is False
+    assert ("object", "account.move", "action_post") in log
+    for method in (
+        "create",
+        "write",
+        "unlink",
+        "action_confirm",
+        "action_cancel",
+        "button_validate",
+    ):
+        with pytest.raises(OdooError, match="only 'action_post'"):
+            client.execute_action("account.move", method, [])
 
 
 def test_config_repr_never_contains_the_key():
