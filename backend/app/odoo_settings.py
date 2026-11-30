@@ -39,6 +39,7 @@ from app.odoo_client import OdooConfig, ScanReport
 
 # Configuration keys (BusinessSetting rows, per business).
 ODOO_LINK_KEY = "odoo.link"
+ODOO_WRITE_KEY = "odoo.write"
 ODOO_URL_KEY = "odoo.url"
 ODOO_DATABASE_KEY = "odoo.database"
 ODOO_USERNAME_KEY = "odoo.username"
@@ -70,6 +71,19 @@ def odoo_link_enabled(session: Session, *, business_id: UUID) -> bool:
     """The per-business Odoo link switch. DEFAULT OFF: only an
     explicit true value enables the connector for the business."""
     value = _setting(session, business_id=business_id, key=ODOO_LINK_KEY)
+    return (value or "").strip().lower() in _TRUE_VALUES
+
+
+def odoo_write_enabled(session: Session, *, business_id: UUID) -> bool:
+    """The per-business Odoo write switch (3C-1).
+
+    DEFAULT OFF, and SEPARATE from ``odoo.link``: enabling the
+    read link never enables a write. Only an explicit true value
+    on ``odoo.write`` lets the write path execute — and only
+    through ``app.odoo_write``. 3C-2 splits this single spike key
+    into one key per write capability; the spike proves the
+    mechanism, not the final key set."""
+    value = _setting(session, business_id=business_id, key=ODOO_WRITE_KEY)
     return (value or "").strip().lower() in _TRUE_VALUES
 
 
