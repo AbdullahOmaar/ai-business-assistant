@@ -33,6 +33,7 @@ import { InventoryCountComponent } from './inventory-count.component';
 import { InvoiceDetailDrawerComponent } from './invoice-detail-drawer.component';
 import { PaymentsWorkspaceComponent } from './payments-workspace.component';
 import { AuthScreenComponent } from './auth-screen.component';
+import { ExperienceCenterComponent, isDemoAccessDisabledError } from './experience-center.component';
 import { NotificationsWorkspaceComponent } from './notifications-workspace.component';
 import { transportEnabledFromSettings, transportUnitNameFromSettings } from './transport-settings';
 import { canAccessWorkspaceTab, isMobileMoreTab as isMobileMoreTabValue } from './module-access';
@@ -70,7 +71,7 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
 @Component({
   selector: 'aba-root',
   standalone: true,
-  imports: [CommonModule, FormsModule, PlatformAdminComponent, EmployeePayrollComponent, ReleaseGuideComponent, CustomerWorkspaceComponent, ProductWorkspaceComponent, InventoryMovementLedgerComponent, InventoryCountComponent, PurchasingWorkspaceComponent, CreditNoteIssuanceComponent, AuditEventsWorkspaceComponent, ReportsWorkspaceComponent, AssistantWorkspaceComponent, OverviewWorkspaceComponent, ExpensesWorkspaceComponent, SuppliersWorkspaceComponent, RecurringWorkspaceComponent, IntegrityWorkspaceComponent, TaxesWorkspaceComponent, CustomerOrdersComponent, InvoiceDetailDrawerComponent, PaymentsWorkspaceComponent, AuthScreenComponent, NotificationsWorkspaceComponent, InvoiceDraftEditorComponent, WorkspaceInvitationsComponent, AbaConfirmDialogComponent, AbaCardComponent, AbaMetricCardComponent, AbaQuickAccessCardComponent, AbaSectionHeaderComponent, AbaRecordTableComponent, AbaStateMessageComponent, AbaLoadingLogoComponent, AbaSkeletonComponent, AbaDateRangeComponent, AbaFilterBarComponent, AbaSearchFieldComponent, AbaIconComponent, AbaMobileAppHeaderComponent, AbaDeferPlaceholderComponent],
+  imports: [CommonModule, FormsModule, PlatformAdminComponent, EmployeePayrollComponent, ReleaseGuideComponent, CustomerWorkspaceComponent, ProductWorkspaceComponent, InventoryMovementLedgerComponent, InventoryCountComponent, PurchasingWorkspaceComponent, CreditNoteIssuanceComponent, AuditEventsWorkspaceComponent, ReportsWorkspaceComponent, AssistantWorkspaceComponent, OverviewWorkspaceComponent, ExpensesWorkspaceComponent, SuppliersWorkspaceComponent, RecurringWorkspaceComponent, IntegrityWorkspaceComponent, TaxesWorkspaceComponent, CustomerOrdersComponent, InvoiceDetailDrawerComponent, PaymentsWorkspaceComponent, AuthScreenComponent, ExperienceCenterComponent, NotificationsWorkspaceComponent, InvoiceDraftEditorComponent, WorkspaceInvitationsComponent, AbaConfirmDialogComponent, AbaCardComponent, AbaMetricCardComponent, AbaQuickAccessCardComponent, AbaSectionHeaderComponent, AbaRecordTableComponent, AbaStateMessageComponent, AbaLoadingLogoComponent, AbaSkeletonComponent, AbaDateRangeComponent, AbaFilterBarComponent, AbaSearchFieldComponent, AbaIconComponent, AbaMobileAppHeaderComponent, AbaDeferPlaceholderComponent],
   template: `
     <div class="shell" [class.auth-shell]="!signedIn" [class.english]="language === 'en'" [class.keyboard-open]="keyboardOpen" [attr.lang]="language" [attr.dir]="language === 'ar' ? 'rtl' : 'ltr'" (keydown.escape)="closeMobileMoreOnEscape()">
       @if (initialized && signedIn && !startupFailed && !setupNeeded) {
@@ -85,6 +86,18 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
         </aside>
       }
       @if (!initialized || startupFailed || setupNeeded || !signedIn) {
+        @if (experienceCenterOpen) {
+          <aba-experience-center
+            [loading]="loading"
+            [error]="experienceError"
+            [demoDisabled]="experienceDemoDisabled"
+            [language]="language"
+            [appVersion]="appVersion"
+            [releaseLineLabel]="releaseLineLabel"
+            (demoLoginRequest)="submitExperienceDemoLogin()"
+            (backRequest)="closeExperienceCenter()"
+            (toggleLanguageRequest)="toggleLanguage()" />
+        } @else {
         <aba-auth-screen
           [initialized]="initialized"
           [startupFailed]="startupFailed"
@@ -105,9 +118,11 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
           [releaseLineLabel]="releaseLineLabel"
           (submitAuthRequest)="submitAuth()"
           (demoLoginRequest)="submitDemoLogin()"
+          (experienceCenterRequest)="openExperienceCenter()"
           (retryInitializeRequest)="initializeApp()"
           (toggleLanguageRequest)="toggleLanguage()"
           (installRequest)="installApp()" />
+        }
       } @else {
         <aside class="sidebar" role="navigation" [attr.aria-label]="t('ui.m_9jbcg2')">
           <a class="brand" href="#" (click)="$event.preventDefault(); setTab('overview')"><span class="brand-mark small">A</span><span>{{ t('common.app_title') }}</span></a>
@@ -1053,6 +1068,14 @@ export class AppComponent implements OnInit, OnDestroy {
   signedIn = false;
   platformAdminAvailable = false;
   signingUp = false;
+  // 3A-965 EXC: the Experience Center is a signed-out view state of
+  // the shell (reached from the auth screen only). Its demo attempt
+  // carries its own error surface so the designed disabled state can
+  // render inside the center instead of leaking the raw server detail
+  // onto the auth card.
+  experienceCenterOpen = false;
+  experienceDemoDisabled = false;
+  experienceError = '';
   // T18 Slice B: reference-counted loading state. `loading` is a getter over
   // AbaLoadingStateService: assigning true claims one count, assigning false
   // releases exactly one count (see the service for the guard/release rules).
@@ -1785,6 +1808,7 @@ export class AppComponent implements OnInit, OnDestroy {
   private resetSignedOutState(): void {
     this.businessListRequestVersion++;
     this.initialRouteApplied = false;
+    this.closeExperienceCenter();
     this.signedIn = false;
     this.userEmail = '';
     this.platformAdminAvailable = false;
@@ -1858,16 +1882,59 @@ export class AppComponent implements OnInit, OnDestroy {
     this.loading = true;
     this.error = '';
     try {
-      const session = await this.api.createDemoSession();
-      const user = await this.auth.signInWithCustomToken(session.custom_token);
-      this.currentAuthUid = user.uid;
-      this.currentAuthEmail = user.email ?? null;
-      this.signedIn = true;
-      this.userEmail = user.email || this.t('common.signedInUser');
-      await this.checkPlatformAdminAccess();
-      await this.loadBusinesses();
+      await this.runDemoLogin();
     } catch (error) {
       this.error = this.message(error, 'auth');
+    } finally {
+      this.authFlowInProgress = false;
+      this.loading = false;
+      this.applyPendingAuthSnapshot();
+    }
+  }
+
+  // The one demo-login flow (docs/PUBLIC_DEMO_ACCESS.md): the API
+  // mints a Firebase custom token for the shared demo identity and the
+  // visitor lands in the demo workspace under ordinary tenant
+  // authorization. There is no other demo auth path; the auth screen
+  // and the Experience Center both run through here.
+  private async runDemoLogin(): Promise<void> {
+    const session = await this.api.createDemoSession();
+    const user = await this.auth.signInWithCustomToken(session.custom_token);
+    this.currentAuthUid = user.uid;
+    this.currentAuthEmail = user.email ?? null;
+    this.signedIn = true;
+    this.userEmail = user.email || this.t('common.signedInUser');
+    await this.checkPlatformAdminAccess();
+    await this.loadBusinesses();
+  }
+
+  openExperienceCenter(): void {
+    this.experienceCenterOpen = true;
+    this.experienceDemoDisabled = false;
+    this.experienceError = '';
+  }
+
+  closeExperienceCenter(): void {
+    this.experienceCenterOpen = false;
+    this.experienceDemoDisabled = false;
+    this.experienceError = '';
+  }
+
+  async submitExperienceDemoLogin(): Promise<void> {
+    if (this.loading || this.signingUp) return;
+    this.authFlowInProgress = true;
+    this.loading = true;
+    this.experienceError = '';
+    this.experienceDemoDisabled = false;
+    try {
+      await this.runDemoLogin();
+      this.closeExperienceCenter();
+    } catch (error) {
+      // Dormant-features rule: a disabled demo endpoint renders the
+      // designed state inside the center — never the raw server
+      // detail. Any other failure uses the handled message pattern.
+      if (isDemoAccessDisabledError(error)) this.experienceDemoDisabled = true;
+      else this.experienceError = this.message(error, 'auth');
     } finally {
       this.authFlowInProgress = false;
       this.loading = false;

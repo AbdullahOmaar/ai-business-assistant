@@ -2,7 +2,8 @@
 // shell (splash, startup failure, setup notice and the auth card),
 // extracted as a presentational component. Zero behavior change:
 // the shell keeps the whole auth/session flow (submitAuth, demo
-// login, initializeApp, install prompt, language) and its state;
+// login, the Experience Center entry, initializeApp, install
+// prompt, language) and its state;
 // the component renders the same four branches in the same order
 // and two-way-binds email/password/signingUp/installHelp back to
 // the shell fields. Styles moved verbatim from app.component.css;
@@ -87,6 +88,7 @@ import { AbaStateMessageComponent } from './shared/ui/aba-state-message.componen
         <span class="demo-login-arrow" aria-hidden="true">←</span>
       </button>
       <p class="demo-login-note">{{ t('demo.login.note') }}</p>
+      <button class="text-button experience-entry-button" type="button" (click)="experienceCenterRequest.emit()">{{ t('experience.entry') }}</button>
     }
     <button class="text-button" type="button" (click)="signingUpChange.emit(!signingUp)">{{ signingUp ? t('ui.m_1uh3cl9') : t('ui.m_1fdki9f') }}</button>
     @if (!isInstalled) {
@@ -134,6 +136,7 @@ import { AbaStateMessageComponent } from './shared/ui/aba-state-message.componen
 .demo-login-icon{font-size:19px}
 .demo-login-arrow{margin-inline-start:auto;font-size:18px}
 .demo-login-note{margin:7px 0 0!important;text-align:center;font-size:10px!important;color:var(--aba-color-text-tertiary,#64748b)!important}
+.experience-entry-button{display:block;margin:2px auto 0;text-align:center}
 .splash-release-line{display:block;margin:-8px 0 18px;color:var(--aba-color-text-primary,#0f172a);font-size:13.5px;font-weight:600;line-height:1.6;text-align:center}
 .splash-release-meta{display:grid;justify-items:center;gap:7px;width:100%;min-width:0;margin:0 0 18px;direction:inherit;text-align:center}
 .version-pill{display:inline-flex;align-items:center;justify-content:center;padding:6px 9px;border:1px solid #cbd5e1;border-radius:999px;background:var(--aba-color-surface-subtle,#f8fafc);color:var(--aba-color-text-muted,#334155);font-size:11px;font-weight:800;white-space:nowrap;font-variant-numeric:tabular-nums}
@@ -168,6 +171,7 @@ export class AuthScreenComponent {
   @Output() installHelpChange = new EventEmitter<boolean>();
   @Output() submitAuthRequest = new EventEmitter<void>();
   @Output() demoLoginRequest = new EventEmitter<void>();
+  @Output() experienceCenterRequest = new EventEmitter<void>();
   @Output() retryInitializeRequest = new EventEmitter<void>();
   @Output() toggleLanguageRequest = new EventEmitter<void>();
   @Output() installRequest = new EventEmitter<void>();

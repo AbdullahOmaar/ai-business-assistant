@@ -2608,6 +2608,37 @@
       "note": "Shared synthetic data — create, edit and explore freely"
     }
   },
+  "experience": {
+    "entry": "Explore the Experience Center",
+    "eyebrow": "Experience Center",
+    "title": "Try the AI Business Assistant yourself",
+    "intro": "The AI Business Assistant (Hasso) keeps your company's work in one place: invoices, customers, payments and reports, plus a smart assistant that answers from your own business data. Try it yourself on ready-made demo data — no sign-up and no commitment.",
+    "capabilitiesTitle": "What it does for you",
+    "capability": {
+      "invoices": {
+        "title": "Invoices & customers",
+        "text": "Invoices, payments, customers and products — every sale and purchase recorded and connected."
+      },
+      "assistant": {
+        "title": "A smart assistant",
+        "text": "Ask in plain language about your sales and payments, and the assistant answers from your own business data."
+      },
+      "reports": {
+        "title": "Clear reports",
+        "text": "Periodic summaries and reports about your activity and finances, right inside the app — no complex spreadsheets."
+      },
+      "ledger": {
+        "title": "An optional ledger",
+        "text": "A professional double-entry ledger for those who need it — fully optional, and only active when you switch it on yourself."
+      }
+    },
+    "demoButton": "Start the interactive demo",
+    "disabled": {
+      "title": "The demo is not enabled yet",
+      "text": "Demo access has not been switched on for this deployment yet. You can sign in with your regular account, or check back soon to find the demo ready."
+    },
+    "back": "Back to sign in"
+  },
   "creditNotes": {
     "title": "Customer returns & credit notes",
     "description": "A credit note is a separate document; it does not apply receivable credit or prove a cash refund.",
