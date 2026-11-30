@@ -1,7 +1,7 @@
 """HR employee lifecycle schema (C7, 3A-257).
 
-Revision ID: 0029_hr_employee_lifecycle
-Revises: 0028_ledger_schema
+Revision ID: 0030_hr_employee_lifecycle
+Revises: 0029_reorder_point_repair
 Create Date: 2026-11-30
 
 Four new tables, all additive — no existing table changes, no data
@@ -41,8 +41,8 @@ auto-run migrations at startup.
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0029_hr_employee_lifecycle"
-down_revision = "0028_ledger_schema"
+revision = "0030_hr_employee_lifecycle"
+down_revision = "0029_reorder_point_repair"
 branch_labels = None
 depends_on = None
 

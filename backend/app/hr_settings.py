@@ -24,7 +24,7 @@ The attendance token is deliberately NOT a BusinessSetting: it is
 a capability secret for the public QR page, and the settings
 boundary rejects secret-like keys at write time (and lists values
 to any member at read time). It lives in its own table
-(``attendance_links``, migration 0029), is generated/rotated only
+(``attendance_links``, migration 0030), is generated/rotated only
 by the HR API, and is never logged or copied into an audit summary.
 """
 from __future__ import annotations

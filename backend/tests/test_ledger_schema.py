@@ -11,7 +11,7 @@ these tests pin the database contract from section 2 of
 - the fixed template v1.0 seed: exactly 9 accounts, idempotent,
   per-business, with inventory/COGS/FX deferred by decision;
 - migration 0028: single head on top of 0027 at C1 time (C7 moved
-  the head to 0029, pinned in the head test below), and its offline
+  the head to 0030, pinned in the head test below), and its offline
   SQL creates/drops exactly the three tables (the live PostgreSQL
   upgrade + ``alembic check`` run in CI);
 - migration 0029 (products.reorder_point repair, live /products 500):
@@ -335,21 +335,24 @@ def test_seed_is_idempotent_and_business_scoped(session) -> None:
 
 
 # --- migration 0028 -------------------------------------------------------
-# C7 (3A-257) added migration 0029 on top of 0028, so the single head
-# moved: the chain below is pinned at 0029, with 0028's link to 0027
-# still asserted so the chain stays linear and unbranched.
+# C7 (3A-257) added migration 0030 on top of 0029, so the single head
+# moved: the chain below is pinned at 0030, with 0029's link to 0028
+# and 0028's link to 0027 still asserted so the chain stays linear
+# and unbranched.
 
 
-def test_migration_0029_is_the_single_head_on_top_of_0028() -> None:
+def test_migration_0030_is_the_single_head_on_top_of_0029() -> None:
     from alembic.config import Config
     from alembic.script import ScriptDirectory
 
     config = Config()
     config.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
     script = ScriptDirectory.from_config(config)
-    assert script.get_heads() == ["0029_hr_employee_lifecycle"]
-    revision = script.get_revision("0029_hr_employee_lifecycle")
-    assert revision.down_revision == "0028_ledger_schema"
+    assert script.get_heads() == ["0030_hr_employee_lifecycle"]
+    revision = script.get_revision("0030_hr_employee_lifecycle")
+    assert revision.down_revision == "0029_reorder_point_repair"
+    repair = script.get_revision("0029_reorder_point_repair")
+    assert repair.down_revision == "0028_ledger_schema"
     ledger = script.get_revision("0028_ledger_schema")
     assert ledger.down_revision == "0027_byok_keys"
 
