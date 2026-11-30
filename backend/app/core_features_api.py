@@ -685,6 +685,43 @@ def get_business(business_id: UUID, session: Session = Depends(get_session),
     return _serialize_business(item)
 
 
+@router.post("/businesses/{business_id}/session/active")
+def activate_business_session(business_id: UUID, session: Session = Depends(get_session),
+                              principal: AuthenticatedPrincipal = Depends(get_principal)):
+    """Record the caller's active business (D6 session model).
+
+    The frontend keeps the active business as its single session
+    truth; switching calls this endpoint so every switch leaves
+    exactly one audit row (``business.switched``). Membership is
+    the only gate — any member may activate a business they belong
+    to. The call writes nothing else and changes no membership: a
+    non-member gets 403 with no side effects, and an inactive or
+    missing business is 404 after the membership check (so the
+    endpoint never leaks whether an unknown id exists).
+    """
+    try:
+        membership = _authorize(session, principal, business_id)
+    except AuthorizationError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    item = session.scalars(select(Business).where(
+        Business.id == business_id, Business.is_active.is_(True),
+    )).one_or_none()
+    if item is None:
+        raise HTTPException(status_code=404, detail="Business not found")
+    session.add(AuditEvent(
+        business_id=business_id, actor_subject=principal.subject,
+        action="business.switched", target_type="business",
+        target_id=str(business_id),
+        change_summary=f"Active business switched to {item.name}",
+    ))
+    try:
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    return {**_serialize_business(item), "role": membership.role.value}
+
+
 @router.patch("/businesses/{business_id}")
 def patch_business(business_id: UUID, body: BusinessPatch,
                   session: Session = Depends(get_session),

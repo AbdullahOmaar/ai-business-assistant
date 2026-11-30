@@ -2002,7 +2002,9 @@
       "m_c7a09": "Leave approved",
       "m_c7a10": "Leave rejected",
       "m_c7a11": "Payroll self-approved (sole owner)",
-      "m_d4a01": "MCP tool call"
+      "m_d4a01": "MCP tool call",
+      "m_d6a01": "Active business switched",
+      "m_d6a02": "Rate limit exceeded"
     },
     "targets": {
       "m_1nfhuv2": "Invoice",
