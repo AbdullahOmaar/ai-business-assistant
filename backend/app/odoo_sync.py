@@ -33,9 +33,14 @@ Sync semantics (all documented decisions):
   ``out_refund`` rows are COUNTED and reported as seen-not-
   imported — no credit-note alternative is implemented (the
   owner's decision is frozen) and no refund ever enters a total.
-  Money always comes from the SIGNED fields (``app.odoo_money``).
-- Invoice state map is the study's provisional map (draft ->
-  draft, posted -> issued, cancel -> void); 3A-3 closes it.
+  Money: one invoice's amounts come from its UNSIGNED fields
+  (the invoice's own currency — 3A-3 spike: an EGP invoice's
+  signed total is the USD conversion, not the EGP amount);
+  COMBINED-stream netting still uses the SIGNED fields only
+  (``app.odoo_money`` — refunds enter with their negative sign).
+- Invoice state map is CLOSED in 3A-3 with synthetic data on
+  the demo instance (draft -> draft, posted -> issued, cancel
+  -> void; posted lands as issued regardless of payment_state).
 - Count matching: per entity, the live ``search_count`` of the
   full domain must equal the CURRENT Hasso state: linked rows +
   folded rows + skipped rows (+ refunds seen, on the invoice
@@ -43,17 +48,21 @@ Sync semantics (all documented decisions):
   — never accumulated — because a row can move from skipped to
   linked (an unnamed draft gets posted, a skipped child gains a
   synced parent). A mismatch is reported, never auto-fixed. The
-  check has two parts: the equality AND non-negative remainders
+  check has three parts: the equality, non-negative remainders
   (``skipped_total >= 0`` and ``refunds_seen >= 0``) — the
   remainder is derived, so the equality alone is an arithmetic
   identity (QA CR on #522: a deleted synced row left ``matched``
-  True). A negative skipped total means Hasso holds links for
-  rows Odoo no longer returns (deletes), and fails the check.
-  Residual limitation: a deletion absorbed by existing skip-slack
-  (the remainder stays >= 0 because a previously skipped row
-  also left the domain) is not visible to remainder accounting —
-  only a per-row existence check would catch it (a 3A-3
-  follow-up candidate, not done here).
+  True) — AND a per-row existence check (3A-3, closes the 3A-2
+  residual limitation): every linked Odoo id is re-read against
+  the full live domain in one id-only ``search_read``; a linked
+  id the domain no longer returns fails the check even when
+  existing skip-slack absorbs the deletion in the remainder.
+  A negative skipped total means Hasso holds links for rows
+  Odoo no longer returns (deletes), and fails the check. A
+  missing link is reported in the diff (``link_missing``) and
+  the Hasso row is KEPT — the check never auto-fixes, and it
+  does not distinguish a deleted row from an archived/out-of-
+  scope one: both simply leave the live domain.
 - The diff report lists every material change of the run; an
   unchanged second run has an EMPTY diff (the plan's acceptance).
 - Preconditions, in order: the ``odoo.link`` switch is ON, the
@@ -162,27 +171,33 @@ class EntityCounts:
     linked_total: int = 0
     folded_total: int = 0
     skipped_total: int = 0
+    #: Linked Odoo ids the live domain no longer returns (3A-3
+    #: per-row existence check, catalog AB-T-ODO-015).
+    missing_links: tuple[int, ...] = ()
 
     @property
     def matched(self) -> bool:
         """Live domain total == everything accounted for (refunds
         are counted on the invoice side: seen, never imported) —
-        AND every derived remainder is non-negative. The remainder
+        AND every derived remainder is non-negative AND no linked
+        row is missing from the live domain. The remainder
         (``skipped_total``) is derived, so the equality alone is an
         arithmetic identity: a synced row deleted in Odoo drives
         the remainder negative while the equality still holds
         (QA CR on #522). A negative remainder means Hasso holds
         links for rows Odoo no longer returns (deletes), and fails
-        the check. Residual limitation, documented in the module
-        docstring: a deletion absorbed by existing skip-slack
-        (remainder stays >= 0) is not visible to this check."""
+        the check. The per-row existence check (3A-3) closes the
+        remaining hole: a deletion absorbed by existing skip-slack
+        (the remainder stays >= 0 because a previously skipped
+        row also left the domain) is caught because the deleted
+        id is absent from the live id set."""
         return (
             self.odoo_total
             == self.linked_total
             + self.folded_total
             + self.skipped_total
             + self.refunds_seen
-        ) and self.skipped_total >= 0 and self.refunds_seen >= 0
+        ) and self.skipped_total >= 0 and self.refunds_seen >= 0 and not self.missing_links
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -195,6 +210,7 @@ class EntityCounts:
             "linked_total": self.linked_total,
             "folded_total": self.folded_total,
             "skipped_total": self.skipped_total,
+            "missing_links": sorted(self.missing_links),
             "matched": self.matched,
         }
 
@@ -267,6 +283,71 @@ def _link_count(
             OdooLink.entity_type == entity_type,
         )
     ) or 0
+
+
+def _link_ids(
+    session: Session, *, business_id: UUID, entity_type: str
+) -> set[int]:
+    """All linked Odoo ids of one entity type for a business."""
+    return set(
+        session.scalars(
+            select(OdooLink.odoo_id).where(
+                OdooLink.business_id == business_id,
+                OdooLink.source == "odoo",
+                OdooLink.entity_type == entity_type,
+            )
+        )
+    )
+
+
+def _missing_link_ids(
+    client: OdooClient,
+    *,
+    model: str,
+    domain: list,
+    linked_ids: set[int],
+) -> list[int]:
+    """Per-row existence check (3A-3, catalog AB-T-ODO-015): the
+    linked ids the FULL live domain no longer returns, in one
+    id-only ``search_read`` (not watermarked — a deleted row has
+    no new write_date to fetch). A missing id means the row left
+    the domain — deleted in Odoo, archived, or out of scope — and
+    is reported, never auto-fixed; the check does not distinguish
+    the causes. Empty when nothing is linked."""
+    if not linked_ids:
+        return []
+    rows = client.execute_kw(
+        model,
+        "search_read",
+        [list(domain) + [("id", "in", sorted(linked_ids))]],
+        {"fields": ["id"]},
+    )
+    present = {int(row["id"]) for row in rows}
+    return sorted(linked_ids - present)
+
+
+def _report_missing_links(
+    report_counts: EntityCounts,
+    *,
+    entity: str,
+    missing: list[int],
+    report: SyncReport,
+) -> None:
+    """Record missing links on the counts and as diff entries."""
+    report_counts.missing_links = tuple(missing)
+    for odoo_id in missing:
+        report.diffs.append(
+            SyncDiff(
+                entity=entity,
+                odoo_id=odoo_id,
+                action="link_missing",
+                detail=(
+                    "linked row no longer returned by the live domain "
+                    "(deleted in Odoo or out of scope); Hasso row kept "
+                    "— no auto-fix"
+                ),
+            )
+        )
 
 
 def _create_link(
@@ -353,12 +434,14 @@ def _save_summary(
             "linked_total": report.customers.linked_total,
             "folded_total": report.customers.folded_total,
             "skipped_total": report.customers.skipped_total,
+            "missing_links": len(report.customers.missing_links),
             "matched": report.customers.matched,
         },
         "invoices": {
             "linked_total": report.invoices.linked_total,
             "refunds_seen_total": report.invoices.refunds_seen,
             "skipped_total": report.invoices.skipped_total,
+            "missing_links": len(report.invoices.missing_links),
             "matched": report.invoices.matched,
         },
         "matched": report.matched,
@@ -474,9 +557,18 @@ def _invoice_fields(
     unmappable money, currency or state — loudly, never guessed."""
     status = map_invoice_state(row.get("state"))
     code = currency_code(row.get("currency_id"))
-    subtotal = money_decimal(row.get("amount_untaxed_signed"))
-    tax_total = money_decimal(row.get("amount_tax_signed"))
-    total = money_decimal(row.get("amount_total_signed"))
+    # A single invoice's amounts come from the UNSIGNED fields —
+    # the amounts in the invoice's own currency. The SIGNED fields
+    # are the company-currency conversion (3A-3 spike, live: an
+    # EGP invoice carries amount_total 5000 but
+    # amount_total_signed 104.17 — storing the signed value under
+    # the EGP code would mislabel USD as EGP). Signed fields stay
+    # the rule for COMBINED-stream netting only (odoo_money:
+    # refunds enter a net total with their negative sign); the
+    # per-invoice header is one currency, one amount.
+    subtotal = money_decimal(row.get("amount_untaxed"))
+    tax_total = money_decimal(row.get("amount_tax"))
+    total = money_decimal(row.get("amount_total"))
     discount_total = Decimal("0.00")
     line_dicts: list[dict] = []
     truncations: list[str] = []
@@ -681,6 +773,29 @@ def _sync_customers(
         report.customers.odoo_total
         - report.customers.linked_total
         - report.customers.folded_total
+    )
+    # Per-row existence check (3A-3): a deletion absorbed by
+    # existing skip-slack keeps the remainder >= 0, so the
+    # remainder alone cannot see it — the missing id can.
+    missing: list[int] = []
+    for entity_type in (ENTITY_CUSTOMER, ENTITY_CUSTOMER_CONTACT):
+        missing.extend(
+            _missing_link_ids(
+                client,
+                model="res.partner",
+                domain=CUSTOMER_DOMAIN,
+                linked_ids=_link_ids(
+                    session,
+                    business_id=business_id,
+                    entity_type=entity_type,
+                ),
+            )
+        )
+    _report_missing_links(
+        report.customers,
+        entity="customer",
+        missing=sorted(set(missing)),
+        report=report,
     )
     return new_watermark
 
@@ -1003,6 +1118,22 @@ def _sync_invoices(
         report.invoices.odoo_total
         - report.invoices.linked_total
         - refunds_now
+    )
+    # Per-row existence check (3A-3): same hole as customers — a
+    # deletion absorbed by existing skip-slack is invisible to the
+    # remainder, so the missing id is checked directly.
+    _report_missing_links(
+        report.invoices,
+        entity="invoice",
+        missing=_missing_link_ids(
+            client,
+            model="account.move",
+            domain=MOVE_DOMAIN,
+            linked_ids=_link_ids(
+                session, business_id=business_id, entity_type=ENTITY_INVOICE
+            ),
+        ),
+        report=report,
     )
     return new_watermark
 

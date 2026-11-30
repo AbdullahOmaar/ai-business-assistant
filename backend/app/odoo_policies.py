@@ -11,9 +11,20 @@ comes from the D4 study (``d4-odoo-study.md``) or the Phase 3 plan:
   notes 1000; Invoice.notes 2000; InvoiceLine.description 300).
   The rule is a hard cut at the cap — no ellipsis, no guessing —
   and the caller records every truncation in the sync diff report.
-- State map (PROVISIONAL — 3A-3 closes it with synthetic data):
-  draft -> draft, posted -> issued, cancel -> void. An unknown
-  state fails loudly; the sync never guesses a status.
+- State map (CLOSED in 3A-3 with synthetic data on the demo
+  instance — spike report `3a3-states-currencies-spike.md`):
+  draft -> draft, posted -> issued, cancel -> void. The map
+  itself is the study's provisional map, now verified live
+  instead of assumed: a posted move syncs as ``issued``
+  regardless of ``payment_state`` (paid, partial and not_paid
+  all land as issued — Hasso derives payment status from its
+  own Payment + PaymentAllocation, so ``payment_state`` is read
+  but intentionally NOT mapped); a cancelled move keeps its
+  number when it had one and syncs as ``void``; cancelled drafts
+  are unnamed in Odoo 19 (the number is assigned on posting),
+  so they are skipped as unnamed drafts by the 3A-2 rule, not
+  voided. An unknown state fails loudly; the sync never guesses
+  a status.
 - Money: Odoo floats -> Decimal with ROUND_HALF_UP (2dp money,
   3dp quantity). The invoice ``discount_total`` has no header field
   in Odoo — it is computed from the lines (quantity x unit price x
@@ -40,8 +51,32 @@ CUSTOMER_NOTES_CAP = 1000
 INVOICE_NOTES_CAP = 2000
 LINE_DESCRIPTION_CAP = 300
 
-#: Provisional Odoo state -> Hasso Invoice.status map (3A-3 closes it).
+#: Odoo state -> Hasso Invoice.status map. CLOSED in 3A-3 with
+#: synthetic data on the demo instance (spike report
+#: ``3a3-states-currencies-spike.md``): draft -> draft (a named
+#: draft; unnamed drafts are skipped by the 3A-2 rule — Odoo 19
+#: assigns the number only on posting), posted -> issued
+#: regardless of payment_state (paid/partial/not_paid/reversed
+#: all land as issued; Hasso derives payment status from its own
+#: Payment + PaymentAllocation, payment_state is intentionally
+#: NOT mapped), cancel -> void (a cancelled move keeps its
+#: number when it had one).
 INVOICE_STATE_MAP = {"draft": "draft", "posted": "issued", "cancel": "void"}
+
+#: Odoo payment_state values the spike observed live. They are
+#: documented here — NOT mapped: Hasso has no payment_state
+#: field on Invoice, and a posted move's payment state must
+#: never change its Hasso status.
+KNOWN_PAYMENT_STATES = frozenset(
+    {
+        "not_paid",
+        "in_payment",
+        "paid",
+        "partial",
+        "reversed",
+        "blocked",
+    }
+)
 
 
 class OdooPolicyError(ValueError):
@@ -127,13 +162,22 @@ def compose_address(row: dict) -> tuple[str | None, bool]:
 
 
 def map_invoice_state(state: object) -> str:
-    """Odoo account.move.state -> Hasso Invoice.status. Unknown
-    states fail loudly (3A-3 closes the map with synthetic data)."""
+    """Odoo ``account.move.state`` -> Hasso Invoice.status.
+
+    CLOSED in 3A-3: draft -> draft, posted -> issued, cancel ->
+    void — verified live on the demo instance with synthetic
+    data; an unknown state raises instead of guessing. The Hasso
+    CHECK constraint accepts only ``draft`` / ``issued`` /
+    ``void``, so there is no undefined value left. ``payment_state``
+    is deliberately NOT an input here (see KNOWN_PAYMENT_STATES):
+    a paid, partially paid or reversed posted move is still
+    ``issued`` — Hasso tracks payment separately.
+    """
     if isinstance(state, str) and state in INVOICE_STATE_MAP:
         return INVOICE_STATE_MAP[state]
     raise OdooPolicyError(
         f"unknown Odoo invoice state '{state}'; refusing to guess a "
-        "Hasso status (3A-3 closes this map)"
+        "Hasso status (map closed in 3A-3)"
     )
 
 
