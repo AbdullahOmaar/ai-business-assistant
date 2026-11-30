@@ -68,6 +68,10 @@ MATRIX = [
     # method, path template, staff expectation
     ("GET", "/api/v1/businesses", "allow"),
     ("GET", "/api/v1/businesses/{business_id}", "allow"),
+    # D6: session activation is membership-level (any member may
+    # activate a business they belong to); the switch itself is
+    # audited, so the allow rows assert 2xx only, not no-side-effects.
+    ("POST", "/api/v1/businesses/{business_id}/session/active", "allow"),
     ("PATCH", "/api/v1/businesses/{business_id}", "deny"),
     ("GET", "/api/v1/businesses/{business_id}/memberships", "deny"),
     ("PATCH", "/api/v1/businesses/{business_id}/memberships/{membership_id}", "deny"),

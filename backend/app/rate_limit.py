@@ -30,8 +30,12 @@ Design notes, stated honestly:
 import os
 import threading
 import time
+from uuid import UUID
 
 from fastapi import HTTPException, Request
+
+from app.plan_limits import resolve_rate_limit
+from app.security import AuthenticatedPrincipal
 
 _MAX_TRACKED_KEYS = 4096
 
@@ -82,23 +86,105 @@ def _limit_from_env(scope: str, default_limit: int) -> int:
         return default_limit
 
 
+def _resolve_limit(request: Request, scope: str, default_limit: int, per_business: bool) -> int:
+    """Resolve the limit for this request (D6: per-plan, per-business).
+
+    Surfaces without a business context keep the pre-D6 behaviour
+    (env override, then the flat default) and never touch the
+    database. Business-scoped surfaces resolve through
+    ``app.plan_limits`` (exception > env > plan table > default)
+    on a short-lived session from the app's factory; if no factory
+    is configured, the limiter still enforces on env/default.
+    """
+    if not per_business:
+        return _limit_from_env(scope, default_limit)
+    raw_business_id = request.path_params.get("business_id", "")
+    factory = getattr(request.app.state, "session_factory", None)
+    if not raw_business_id or factory is None:
+        return _limit_from_env(scope, default_limit)
+    try:
+        business_id = UUID(str(raw_business_id))
+    except ValueError:
+        return _limit_from_env(scope, default_limit)
+    session = factory()
+    try:
+        return resolve_rate_limit(
+            session, business_id=business_id, scope=scope,
+            default_limit=default_limit,
+        )
+    finally:
+        session.close()
+
+
+def _audit_refusal(request: Request, *, business_id: UUID, scope: str, limit: int) -> None:
+    """Best-effort audit row for a refused request (D6: consumption
+    is visible in the audit trail, like the MCP refusal audit).
+
+    Runs on its own short-lived session and never raises: if the
+    app has no session factory or principal resolver, or the caller
+    is unauthenticated, the refusal is simply not audited — the
+    429 itself is unaffected. The audit import is deferred to keep
+    this low-level module free of the service layer at load time.
+    """
+    from app.services import _audit as _service_audit
+
+    factory = getattr(request.app.state, "session_factory", None)
+    resolver = getattr(request.app.state, "principal_resolver", None)
+    if factory is None or resolver is None:
+        return
+    try:
+        principal = resolver(request)
+    except Exception:  # noqa: BLE001 - unauthenticated: skip the audit
+        return
+    if not isinstance(principal, AuthenticatedPrincipal):
+        return
+    session = factory()
+    try:
+        _service_audit(
+            session,
+            business_id=business_id,
+            principal=principal,
+            action="rate_limit.exceeded",
+            target_type="business",
+            target_id=business_id,
+            summary=f"Rate limit reached for {scope} ({limit} calls per minute)",
+        )
+        session.commit()
+    except Exception:  # noqa: BLE001 - audit must never break the 429
+        session.rollback()
+    finally:
+        session.close()
+
+
 def rate_limit(scope: str, *, default_limit: int, per_business: bool = False):
     """Build a FastAPI dependency enforcing a per-minute fixed window.
 
     ``scope`` names the surface (used for the env override
     ``RATE_LIMIT_<scope>_PER_MINUTE`` and the counter key). A configured
-    limit of 0 or less disables the surface's limiter.
+    limit of 0 or less disables the surface's limiter. Business-scoped
+    surfaces resolve the limit per plan (D6, ``app.plan_limits``);
+    a refusal on such a surface writes one ``rate_limit.exceeded``
+    audit row and answers 429 with a Retry-After header.
     """
 
     def dependency(request: Request) -> None:
-        limit = _limit_from_env(scope, default_limit)
+        limit = _resolve_limit(request, scope, default_limit, per_business)
         if limit <= 0:
             return
         key = f"{scope}:{client_address(request)}"
-        if per_business:
-            key = f"{key}:{request.path_params.get('business_id', '')}"
+        business_id = request.path_params.get("business_id", "") if per_business else ""
+        if business_id:
+            key = f"{key}:{business_id}"
         allowed, retry_after = _LIMITER.check(key, limit, 60)
         if not allowed:
+            if business_id:
+                try:
+                    _audit_refusal(
+                        request, business_id=UUID(str(business_id)),
+                        scope=scope, limit=limit,
+                    )
+                except ValueError:
+                    pass
             raise HTTPException(
                 status_code=429,
                 detail="Too many requests. Please retry later.",

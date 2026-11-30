@@ -241,9 +241,11 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
           } @else {
             <section class="workspace-bar" [attr.aria-label]="t('ui.m_qhibn3')">
               <div class="workspace-current"><span class="eyebrow">{{ t('ui.m_k9m7mg') }}</span><strong id="workspace-current-name" aria-live="polite">{{ business.name }}</strong></div>
+              @if (businesses.length > 1) {
               <select [attr.aria-label]="t('ui.m_10nmufl')" aria-describedby="workspace-current-name" [ngModel]="selectedBusinessId" (ngModelChange)="switchBusiness($event)">
                 @for (item of businesses; track item.id) { <option [value]="item.id">{{ item.name }}</option> }
               </select>
+              }
               <div class="workspace-release-meta workspace-release-meta-inline" [attr.aria-label]="t('ui.m_zepwzq')">
                 <span class="version-pill" [attr.title]="t('ui.m_g3351m') + ' · UI commit ' + uiCommitLabel + ' · API commit ' + apiCommitLabel">UI v{{ appVersion }} · API {{ apiVersionLabel }}</span>
                 <small>{{ t('ui.m_1d7lshv') }} {{ buildTimeLabel }}</small>
@@ -2230,6 +2232,10 @@ export class AppComponent implements OnInit, OnDestroy {
     this.statementError = '';
     this.selectedBusinessId = id;
     this.business = this.businesses.find(item => item.id === id) || null;
+    // D6: the switch is an audited server-side event — best effort,
+    // never blocking: a failed audit call must not strand the user
+    // in the previous workspace.
+    this.api.activateBusinessSession(id).catch(() => undefined);
     // A destination visible to the previous workspace role may be restricted here.
     if (!this.canAccessTab(this.tab)) this.tab = 'overview';
     this.clearWorkspaceData();

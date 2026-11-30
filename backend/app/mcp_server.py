@@ -37,7 +37,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from uuid import UUID
@@ -60,6 +59,7 @@ from app.odoo_settings import (
     odoo_connection_config,
     odoo_link_enabled,
 )
+from app.plan_limits import resolve_rate_limit
 from app.rate_limit import FixedWindowLimiter
 from app.security import (
     AuthenticatedPrincipal,
@@ -245,14 +245,19 @@ def _result_body(request_id: object, result: dict) -> dict:
     return {"jsonrpc": "2.0", "id": request_id, "result": result}
 
 
-def _rate_limit_per_minute() -> int:
-    raw = os.getenv("RATE_LIMIT_MCP_TOOLS_PER_MINUTE")
-    if raw is None:
-        return _DEFAULT_RATE_PER_MINUTE
-    try:
-        return int(raw)
-    except ValueError:
-        return _DEFAULT_RATE_PER_MINUTE
+def _rate_limit_per_minute(session: Session, *, business_id: UUID) -> int:
+    """The MCP per-minute limit, resolved per plan (D6).
+
+    Same resolution as the REST surfaces — per-business exception,
+    then the ``RATE_LIMIT_MCP_TOOLS_PER_MINUTE`` env override, then
+    the business's plan table, then the flat default (120). Until
+    the owner sets plan numbers, every plan resolves to 120, i.e.
+    the pre-D6 behaviour. A limit of 0 or less disables the guard.
+    """
+    return resolve_rate_limit(
+        session, business_id=business_id, scope="MCP_TOOLS",
+        default_limit=_DEFAULT_RATE_PER_MINUTE,
+    )
 
 
 def _audit_call(
@@ -373,9 +378,11 @@ def _call_tool(
             "the MCP server is not enabled for this business "
             "(setting 'mcp.enabled' is off)",
         )
-    # Guard 3 — the per-business rate guard (flat in v1; per-plan
-    # numbers are D6).
-    limit = _rate_limit_per_minute()
+    # Guard 3 — the per-business rate guard (D6: per-plan, same
+    # resolution as the REST surfaces; flat 120 until the owner
+    # sets plan numbers). One MCP tool call spends one unit of the
+    # business's budget, like one API call.
+    limit = _rate_limit_per_minute(session, business_id=business_id)
     if limit > 0:
         allowed, _retry = _LIMITER.check(
             f"mcp:{business_id}", limit, _RATE_WINDOW_SECONDS

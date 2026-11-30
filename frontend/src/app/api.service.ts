@@ -768,6 +768,13 @@ export class ApiService {
   createBusiness(body: { name: string; currency_code: string }): Promise<Business> {
     return this.request<Business>('/api/v1/businesses', 'POST', body);
   }
+  activateBusinessSession(businessId: string): Promise<Business> {
+    // D6: switching the active business is an audited server-side
+    // event (business.switched). The caller never blocks on it.
+    return this.request<Business>(
+      `/api/v1/businesses/${encodeURIComponent(businessId)}/session/active`, 'POST', {},
+    );
+  }
   dashboard(businessId: string): Promise<Dashboard> {
     // The backend applies the default 30-day window using the business's timezone.
     return this.request<Dashboard>(
