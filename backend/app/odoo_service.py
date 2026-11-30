@@ -35,10 +35,19 @@ class OdooLinkDisabledError(RuntimeError):
     is OFF) — the designed dormant state, not a failure."""
 
 
-def connect_business(session: Session, *, business_id: UUID) -> ScanReport:
+def connect_business(
+    session: Session,
+    *,
+    business_id: UUID,
+    contract: dict[str, dict[str, str]] | None = None,
+) -> ScanReport:
     """Verify the business's Odoo connection end to end and record
     the scan report. Flush-only persistence: the caller owns the
-    transaction."""
+    transaction. ``contract`` scopes the handshake: the default is
+    the full pinned contract; the write path (3C-1) passes its own
+    minimal contract — a clean instance without the 3B modules
+    installed has no ``pos.order`` to scan, and the write path
+    never touches it."""
     if not odoo_link_enabled(session, business_id=business_id):
         raise OdooLinkDisabledError(
             "the Odoo link is not enabled for this business "
@@ -47,7 +56,7 @@ def connect_business(session: Session, *, business_id: UUID) -> ScanReport:
     config = odoo_connection_config(session, business_id=business_id)
     client = OdooClient(config)
     try:
-        report = client.handshake()
+        report = client.handshake(contract=contract)
     except OdooContractError as exc:
         record_scan_report(session, business_id=business_id, report=exc.report)
         raise
