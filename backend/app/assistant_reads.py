@@ -51,7 +51,6 @@ tool naming the app section the figures come from.
 
 from __future__ import annotations
 
-import os
 import re
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
@@ -63,6 +62,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app import assistant_brief as brief
+from app import byok_keys
 from app.assistant_intent import (
     _ALEF_NORMALIZE,
     _clean_name,
@@ -493,7 +493,11 @@ def _system_status(
             migration_revision = str(revision)
     except SQLAlchemyError:
         session.rollback()
-    ai_configured = bool(os.getenv("OPENAI_API_KEY"))
+    # Wave A BYK-017: the flag resolves through the BYOK chat
+    # resolver — a business running on its own key alone reads
+    # configured, and a broken master key reads unconfigured (never
+    # a 500 on a status read).
+    ai_configured = byok_keys.ai_configured(session, business_id=business_id)
     if arabic:
         db_part = "قاعدة البيانات متصلة" if database_connected else "قاعدة البيانات مش بترد"
         migration_part = (

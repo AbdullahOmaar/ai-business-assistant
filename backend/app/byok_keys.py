@@ -212,3 +212,23 @@ def resolve_chat_provider_key(
     if platform:
         return platform, "openai", "platform", None
     return None, "openai", "unconfigured", None
+
+
+def ai_configured(session: Session, *, business_id: UUID) -> bool:
+    """Whether the assistant has ANY provider key for this business.
+
+    Wave A BYK-017: the two ``ai_configured`` status readers used to
+    look only at the platform ``OPENAI_API_KEY`` env var, so a
+    business running on its own BYOK key alone read ``false``. This
+    resolves through the chat resolver instead — active BYOK key
+    first, then the platform key — and fails CLOSED (``False``) when
+    the master key cannot decrypt the stored key: a status read must
+    never 500 on a key problem.
+    """
+    try:
+        api_key, _provider, _cost_basis, _key_id = resolve_chat_provider_key(
+            session, business_id=business_id
+        )
+    except ByokUnavailableError:
+        return False
+    return api_key is not None

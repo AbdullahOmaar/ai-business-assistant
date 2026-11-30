@@ -12,7 +12,7 @@
 import { Component, ElementRef, inject, input, OnChanges, OnDestroy, output, SimpleChanges, ViewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { ApiRequestError, ApiService, type AssistantBrief, type AssistantConversationSummary, type AssistantOptOut, type AssistantProposalSummary, type AssistantProposalView, type AssistantWhatsappLink, type ByokKeyView, type ChatReply, type SettingSuggestion } from './api.service';
+import { ApiRequestError, ApiService, type AssistantBrief, type AssistantConversationSummary, type AssistantOptOut, type AssistantProposalSummary, type AssistantProposalView, type AssistantWhatsappLink, type ByokKeyView, type ChatReply, type DurableRunView, type SettingSuggestion } from './api.service';
 import {
   ASSISTANT_DIALECTS, BYOK_ENABLED_SETTING_KEY, DIALECT_SETTING_KEY, MORNING_BRIEF_SETTING_KEY,
   briefHasAttention, conversationTitleOrFallback, dialectLabelKey,
@@ -309,6 +309,27 @@ interface SpeechRecognitionLike {
               } @else {
                 <button type="button" class="chat-new-button" (click)="requestByokAdd()" [disabled]="byokBusy">{{ t('ui.assistantSettings.byok.add') }}</button>
               }
+            </div>
+          }
+          @if (isOwner) {
+            <div class="assistant-transport">
+              <strong>{{ t('ui.assistantSettings.durableRuns.title') }}</strong>
+              <small class="assistant-setting-hint">{{ t('ui.assistantSettings.durableRuns.hint') }}</small>
+              @if (!durableRuns.length) { <small>{{ t('ui.assistantSettings.durableRuns.none') }}</small> }
+              @else {
+                <ul>
+                  @for (run of durableRuns; track run.id) {
+                    <li>
+                      <span>{{ run.period }} · {{ run.workflow }} · {{ durableRunStatusLabel(run.status) }} · {{ t('ui.assistantSettings.durableRuns.costBasis') }}: {{ run.cost_basis }} · {{ t('ui.assistantSettings.durableRuns.steps') }}: {{ run.steps_completed }}</span>
+                      @if (run.status === 'waiting_for_approval') {
+                        <button type="button" class="chat-new-button" (click)="approveDurableRun(run.id, 'approved')" [disabled]="durableRunBusyId !== null">{{ t('ui.assistantSettings.durableRuns.approve') }}</button>
+                        <button type="button" class="chat-new-button" (click)="approveDurableRun(run.id, 'changes')" [disabled]="durableRunBusyId !== null">{{ t('ui.assistantSettings.durableRuns.requestChanges') }}</button>
+                      }
+                    </li>
+                  }
+                </ul>
+              }
+              @if (durableRunNotice) { <small class="assistant-setting-saved">{{ durableRunNotice }}</small> }
             </div>
           }
           @if (settingsSaved) { <small class="assistant-setting-saved">{{ t('ui.assistantSettings.saved') }}</small> }
@@ -688,6 +709,15 @@ export class AssistantWorkspaceComponent implements OnChanges, OnDestroy {
   byokNewKey = '';
   byokConfirm: 'add' | 'rotate' | 'revoke' | null = null;
   byokConfirmKeyId = '';
+  // Wave A DRN-015 — durable-run approval surface (owner-only
+  // section of the settings panel). The approval mechanism stays
+  // the existing API — this is a surface, not a new approval flow:
+  // the list rides the settings load, the approve buttons show
+  // only while a run waits for approval, and the decision posts
+  // to the existing approve endpoint.
+  durableRuns: DurableRunView[] = [];
+  durableRunBusyId: string | null = null;
+  durableRunNotice = '';
   brief: AssistantBrief | null = null;
   briefLoading = false;
   briefError = '';
@@ -982,9 +1012,12 @@ export class AssistantWorkspaceComponent implements OnChanges, OnDestroy {
         // 3A-961 D5: the BYOK list is owner-only (403 for staff), so
         // it loads only for the owner; everyone else gets an empty list.
         byokKeys: this.isOwner ? await this.api.listByokKeys(requestContext.workspaceId) : [],
+        // Wave A DRN-015: the durable-run list rides the same load
+        // (owner-only — the approval surface is the owner's).
+        durableRuns: this.isOwner ? await this.api.listDurableRuns(requestContext.workspaceId) : [],
       }),
       {
-        onSuccess: ({ settings, features, optOuts, whatsappLinks, whatsappStatus, byokKeys }) => {
+        onSuccess: ({ settings, features, optOuts, whatsappLinks, whatsappStatus, byokKeys, durableRuns }) => {
           const dialect = settingsValue(settings, DIALECT_SETTING_KEY, 'egyptian');
           this.dialect = isAssistantDialect(dialect) ? dialect : 'egyptian';
           this.briefEnabled = settingsValue(settings, MORNING_BRIEF_SETTING_KEY, 'true').trim().toLowerCase() !== 'false';
@@ -1013,6 +1046,8 @@ export class AssistantWorkspaceComponent implements OnChanges, OnDestroy {
           // 3A-961 D5: BYOK master switch (DEFAULT OFF) + the key list.
           this.byokEnabled = settingsValue(settings, BYOK_ENABLED_SETTING_KEY, 'false').trim().toLowerCase() === 'true';
           this.byokKeys = byokKeys;
+          // Wave A DRN-015: the durable-run list for the approval surface.
+          this.durableRuns = durableRuns;
         },
         onError: error => { this.settingsError = this.message(error); },
         onFinally: () => { this.settingsLoading = false; },
@@ -1167,6 +1202,42 @@ export class AssistantWorkspaceComponent implements OnChanges, OnDestroy {
       this.settingsError = this.message(error);
     } finally {
       this.byokBusy = false;
+    }
+  }
+
+  // Wave A DRN-015 — the durable-run approval decision. The
+  // mechanism is the existing API (approve_run): this posts the
+  // decision and reloads the list so the run's new status shows at
+  // once. A 409 from the API (run no longer awaiting approval)
+  // surfaces through the standard settings error.
+  async approveDurableRun(runId: string, decision: 'approved' | 'changes'): Promise<void> {
+    if (!this.isOwner || this.durableRunBusyId) return;
+    const requestContext = this.chatRequestContext();
+    if (!requestContext.signedIn || !requestContext.workspaceId) return;
+    this.durableRunBusyId = runId;
+    this.durableRunNotice = '';
+    try {
+      await this.api.approveDurableRun(requestContext.workspaceId, runId, decision);
+      this.durableRuns = await this.api.listDurableRuns(requestContext.workspaceId);
+      this.durableRunNotice = decision === 'approved'
+        ? this.t('ui.assistantSettings.durableRuns.approved')
+        : this.t('ui.assistantSettings.durableRuns.changesRequested');
+      this.settingsError = '';
+    } catch (error) {
+      this.settingsError = this.message(error);
+    } finally {
+      this.durableRunBusyId = null;
+    }
+  }
+
+  durableRunStatusLabel(status: string): string {
+    switch (status) {
+      case 'waiting_for_approval': return this.t('ui.assistantSettings.durableRuns.statusWaiting');
+      case 'running': return this.t('ui.assistantSettings.durableRuns.statusRunning');
+      case 'completed': return this.t('ui.assistantSettings.durableRuns.statusCompleted');
+      case 'failed': return this.t('ui.assistantSettings.durableRuns.statusFailed');
+      case 'cancelled': return this.t('ui.assistantSettings.durableRuns.statusCancelled');
+      default: return status;
     }
   }
 

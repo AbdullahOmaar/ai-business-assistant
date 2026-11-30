@@ -125,10 +125,13 @@ def append_message(
     role: str,
     content: str,
     proposal_id: UUID | None = None,
+    cost_basis: str = "unconfigured",
 ) -> AssistantMessage:
     """Append one message (no commit — the caller owns the transaction).
     The conversation's updated_at moves so the history list re-orders
-    by most recent activity."""
+    by most recent activity. ``cost_basis`` (Wave A BYK-022) records
+    which key paid for an assistant reply; user rows keep the
+    default."""
     if role not in _ROLES:
         raise ValueError("Message role must be 'user' or 'assistant'.")
     if not content.strip() or len(content) > _CONTENT_MAX:
@@ -143,6 +146,7 @@ def append_message(
         role=role,
         content=content,
         proposal_id=proposal_id,
+        cost_basis=cost_basis,
         # Explicit microsecond timestamp (see create_conversation):
         # two messages of one turn must never tie on created_at.
         created_at=datetime.now(UTC),
@@ -162,6 +166,7 @@ def record_turn(
     user_message: str,
     assistant_answer: str,
     proposal_id: UUID | None = None,
+    cost_basis: str = "unconfigured",
 ) -> AssistantConversation:
     """Persist one chat turn atomically: the conversation (created from
     the first user message when no id is given) plus the user message
@@ -170,7 +175,9 @@ def record_turn(
     the assistant reply already computed; a persistence failure
     surfaces to the chat wrapper, which logs it and returns the
     answer unpersisted (no conversation id) instead of silently
-    dropping the turn or losing the answer."""
+    dropping the turn or losing the answer. ``cost_basis`` (Wave A
+    BYK-022) is recorded on the assistant reply row only; callers
+    that do not resolve a key (WhatsApp) keep the default."""
     if conversation_id is None:
         conversation = create_conversation(
             session, business_id=business_id, user_subject=user_subject,
@@ -184,6 +191,7 @@ def record_turn(
     append_message(
         session, conversation=conversation, role="assistant",
         content=assistant_answer, proposal_id=proposal_id,
+        cost_basis=cost_basis,
     )
     session.commit()
     session.refresh(conversation)
@@ -221,6 +229,7 @@ def message_view(session: Session, message: AssistantMessage) -> dict:
         "conversation_id": str(message.conversation_id),
         "role": message.role,
         "content": message.content,
+        "cost_basis": message.cost_basis,
         "proposal_id": str(message.proposal_id) if message.proposal_id else None,
         "proposal": proposal,
         "created_at": _iso(message.created_at),
