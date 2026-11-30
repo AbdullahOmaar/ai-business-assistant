@@ -300,15 +300,31 @@ def test_acceptance_payroll_secrecy_end_to_end(acceptance_env):
     assert "أحمد" not in csv_text
 
 
-def test_acceptance_same_period_generates_once(acceptance_env):
+def test_acceptance_same_period_generates_once(acceptance_env, monkeypatch):
     """Three generate attempts for the same period (service twice,
     API once) leave exactly one Notification row and one
     summary.generated audit event."""
     env = acceptance_env
     client = env["client"]
-    # The API generate reads the real clock, so the schedule time is
-    # 00:00 here: the most recent due period is today at any hour, the
-    # same period the pinned service call generates.
+    # The API generate passes no ``now``, so it reads the clock
+    # through the ``datetime`` name inside app.summaries. Pin that
+    # name to PINNED_NOW — the freeze pattern from
+    # test_business_timezone_reporting.py / answer_eval/freeze.py —
+    # so the API's due period is the pinned period on ANY calendar
+    # date (before this pin the test only passed when the real date
+    # was 2026-11-29). With the schedule time at 00:00 the pinned
+    # 10:00 is past due, so the most recent due period is the pinned
+    # date itself — the same period the service calls generate.
+    from app import summaries as summaries_module
+
+    real_datetime = summaries_module.datetime
+
+    class FrozenDateTime(real_datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return PINNED_NOW if tz is None else PINNED_NOW.astimezone(tz)
+
+    monkeypatch.setattr(summaries_module, "datetime", FrozenDateTime)
     _set_setting(env, "summaries.schedule.time", "00:00")
     with app.state.session_factory() as session:
         first = generate_summary(session, business_id=env["uuid"],
