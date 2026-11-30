@@ -356,7 +356,7 @@ def test_payroll_math_approval_and_payment_create_one_linked_expense(employee_en
     assert approved.status_code == 200
     env["subject"]["value"] = OWNER
     assert approved.json()["status"] == "approved"
-    paid = env["client"].post(f"{base}/payroll/{payroll['id']}/pay", json={})
+    paid = env["client"].post(f"{base}/payroll/{payroll['id']}/pay", json={"confirm_period": "2026-10"})
     assert paid.status_code == 200
     assert paid.json()["status"] == "paid"
     assert paid.json()["expense_id"]

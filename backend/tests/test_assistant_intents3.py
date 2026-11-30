@@ -732,7 +732,7 @@ def test_payroll_pay_en(intent_client, business):
     body = _ask(client, business_id, "Pay payroll for Omar Khalil for 2026-09")
     proposal = body["proposal"]
     assert proposal["action"] == "payroll.pay"
-    assert proposal["payload"] == {"payroll_id": ids["pay_sep"]}
+    assert proposal["payload"] == {"payroll_id": ids["pay_sep"], "confirm_period": "2026-09"}
 
 
 def test_payroll_pay_ar(intent_client, business):

@@ -52,6 +52,7 @@ from app.security import (
     AuthorizationError,
     authorize_membership,
 )
+from app.services import _audit as _service_audit
 from app.whatsapp_transport import (
     InboundMessage,
     WhatsAppProvider,
@@ -122,6 +123,12 @@ def create_link_code_endpoint(
     code, row = linking.create_link_code(
         session, business_id=business_id, user_subject=principal.subject
     )
+    # Wave A ACT-017: issuing a link code leaves its own audit row —
+    # the channel had no event for either end of the linking flow.
+    _service_audit(session, business_id=business_id, principal=principal,
+                   action="whatsapp.link_code_created",
+                   target_type="whatsapp_link_code", target_id=str(row.id),
+                   summary="WhatsApp link code created")
     session.commit()
     return linking.link_code_view(code, row)
 
@@ -153,7 +160,7 @@ def revoke_link_endpoint(
     link in the business. This is the ONLY way a link ends (§3.2)."""
     membership = _member(session, principal, business_id)
     try:
-        linking.revoke_link(
+        link = linking.revoke_link(
             session,
             business_id=business_id,
             link_id=link_id,
@@ -164,6 +171,11 @@ def revoke_link_endpoint(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except linking.LinkForbidden as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
+    # Wave A ACT-017: revoking a link leaves its own audit row.
+    _service_audit(session, business_id=business_id, principal=principal,
+                   action="whatsapp.link_revoked",
+                   target_type="whatsapp_link", target_id=str(link.id),
+                   summary="WhatsApp link revoked")
     session.commit()
     return None
 

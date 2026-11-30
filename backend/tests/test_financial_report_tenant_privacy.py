@@ -209,7 +209,7 @@ def test_payroll_expense_visibility_is_scoped_to_its_business_across_reports_and
     approved = client.post(f"{base_b}/payroll/{payroll['id']}/approve", json={})
     assert approved.status_code == 200, approved.text
     env["subject"]["value"] = OWNER
-    paid = client.post(f"{base_b}/payroll/{payroll['id']}/pay", json={})
+    paid = client.post(f"{base_b}/payroll/{payroll['id']}/pay", json={"confirm_period": "2026-10"})
     assert paid.status_code == 200, paid.text
     assert paid.json()["expense_id"]
     expense_id = paid.json()["expense_id"]

@@ -74,8 +74,11 @@ def test_setting_create_and_update_write_audit_events_without_the_value():
         created = client.put(f"{base}/settings/audit_probe", json={"setting_value": "first"})
         assert created.status_code == 200, created.text
         events = _events(factory, business_id)
-        assert len(events) == 1
-        event = events[0]
+        # 2, not 1: the setting row plus the business.created row from
+        # creating the business via the API (Wave A ACT-015).
+        assert len(events) == 2
+        by_action = {event.action: event for event in events}
+        event = by_action["setting.created"]
         assert event.action == "setting.created"
         assert event.target_type == "business_setting"
         assert event.target_id == created.json()["id"]
@@ -86,9 +89,11 @@ def test_setting_create_and_update_write_audit_events_without_the_value():
         updated = client.put(f"{base}/settings/audit_probe", json={"setting_value": "second"})
         assert updated.status_code == 200, updated.text
         events = _events(factory, business_id)
-        assert len(events) == 2
+        assert len(events) == 3
         by_action = {event.action: event for event in events}
-        assert set(by_action) == {"setting.created", "setting.updated"}
+        assert set(by_action) == {
+            "business.created", "setting.created", "setting.updated",
+        }
         assert by_action["setting.updated"].change_summary == "Setting audit_probe updated"
         assert "second" not in (by_action["setting.updated"].change_summary or "")
     finally:
@@ -115,7 +120,11 @@ def test_setting_delete_writes_audit_event_and_removes_the_key():
         assert deleted.status_code == 204, deleted.text
         events = _events(factory, business_id)
         by_action = {event.action: event for event in events}
-        assert set(by_action) == {"setting.created", "setting.deleted"}
+        # business.created rides along: the business was created via the
+        # API (Wave A ACT-015).
+        assert set(by_action) == {
+            "business.created", "setting.created", "setting.deleted",
+        }
         assert by_action["setting.deleted"].change_summary == "Setting rollback_probe deleted"
         assert "v1" not in (by_action["setting.deleted"].change_summary or "")
 
@@ -152,7 +161,11 @@ def test_setting_delete_denied_for_staff():
         denied = client.delete(f"{base}/settings/keep_me")
         assert denied.status_code == 403, denied.text
         events = _events(factory, business_id)
-        assert {event.action for event in events} == {"setting.created"}
+        # The denied delete wrote nothing; the set is the setting row
+        # plus the business.created row (Wave A ACT-015).
+        assert {event.action for event in events} == {
+            "business.created", "setting.created",
+        }
     finally:
         _restore(previous_factory, previous_resolver)
 
@@ -171,7 +184,11 @@ def test_rejected_and_denied_setting_writes_leave_no_audit_event():
         # Secret-like keys are rejected by validation before any write.
         rejected = client.put(f"{base}/settings/api_token", json={"setting_value": "x"})
         assert rejected.status_code == 422, rejected.text
-        assert _events(factory, business_id) == []
+        # No *setting* row: the only row is the business.created row
+        # from creating the business via the API (Wave A ACT-015).
+        assert {event.action for event in _events(factory, business_id)} == {
+            "business.created",
+        }
 
         # A STAFF member is denied (owner-only route) and writes nothing.
         with factory() as session:
@@ -186,6 +203,9 @@ def test_rejected_and_denied_setting_writes_leave_no_audit_event():
         subject["value"] = "settings-staff"
         denied = client.put(f"{base}/settings/locale", json={"setting_value": "ar"})
         assert denied.status_code == 403, denied.text
-        assert _events(factory, business_id) == []
+        # A denied write leaves no setting row (only business.created).
+        assert {event.action for event in _events(factory, business_id)} == {
+            "business.created",
+        }
     finally:
         _restore(previous_factory, previous_resolver)

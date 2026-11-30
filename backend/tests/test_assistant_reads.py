@@ -605,7 +605,10 @@ def test_audit_query_owner(seeded):
     assert result is not None
     assert "invoice.created" in result.answer  # stored code, shown verbatim
     assert "expense.recorded" in result.answer
-    assert "Latest 2 of 2" in result.answer
+    # 3 of 3, not 2 of 2: the seeded fixture creates the business via
+    # the API, which writes its own business.created row (Wave A ACT-015).
+    assert "business.created" in result.answer
+    assert "Latest 3 of 3" in result.answer
 
 
 def test_audit_query_staff_is_refused(seeded):

@@ -128,7 +128,8 @@ def _issue(env, invoice_id):
 
 def _void(env, invoice_id):
     client, business_id = _business(env)
-    return client.post(f"/api/v1/businesses/{business_id}/invoices/{invoice_id}/void", json={})
+    return client.post(f"/api/v1/businesses/{business_id}/invoices/{invoice_id}/void",
+                       json={"reason": "Test void"})
 
 
 def test_second_unit_line_prices_and_deducts_in_base_units(second_unit_invoice_environment):

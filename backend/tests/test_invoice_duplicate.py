@@ -108,7 +108,7 @@ def test_duplicate_void_invoice_is_allowed_and_tenant_scoped():
         base = f"/api/v1/businesses/{business_id}"
         source = _invoice(client, base, "INV-200")
         voided = client.post(
-            f"{base}/invoices/{source['id']}/void", json={}
+            f"{base}/invoices/{source['id']}/void", json={"reason": "Test void"}
         )
         assert voided.status_code in (200, 201), voided.text
 

@@ -17,6 +17,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.confirmation_guard import require_match, require_text
 from app.dependencies import get_principal, get_session
 from app.feature_switches import company_size_tier, feature_states
 from app.models import (
@@ -69,6 +70,17 @@ class BusinessDeleteRequest(BaseModel):
     # Typed confirmation: the caller must repeat the business name
     # exactly (B3) — a delete is never one stray click away.
     confirm_name: str = Field(min_length=1, max_length=160)
+
+
+class AccountDeleteConfirmation(BaseModel):
+    """Typed confirmation for deleting one's own account (B3, Wave A
+    GUARD-001). The field stays optional in the model so Pydantic
+    never pre-empts the explicit guard below — a missing body, a NULL
+    or a blank value are refused in code with their own message,
+    after authentication and before any effect."""
+
+    model_config = ConfigDict(extra="forbid")
+    confirm: str | None = Field(default=None, max_length=32)
 
 
 class MembershipRolePatch(BaseModel):
@@ -660,6 +672,15 @@ def create_business(body: BusinessCreate,
             business_id=item.id, user_subject=principal.subject,
             role=MembershipRole.OWNER,
         ))
+        # Wave A ACT-015: creation leaves its own audit row — the
+        # activity log (D1) reads AuditEvent rows, and a workspace
+        # with no creation event had a hole at its very start.
+        session.add(AuditEvent(
+            business_id=item.id, actor_subject=principal.subject,
+            action="business.created", target_type="business",
+            target_id=str(item.id),
+            change_summary=f"Business {name} created",
+        ))
         session.commit()
         session.refresh(item)
         return _serialize_business(item)
@@ -779,6 +800,14 @@ def patch_business(business_id: UUID, body: BusinessPatch,
         if key == "timezone" and value is not None:
             _timezone_zone(value)
         setattr(item, key, value)
+    # Wave A ACT-014: an update leaves its own audit row, naming the
+    # changed fields — same shape as the other business events.
+    session.add(AuditEvent(
+        business_id=business_id, actor_subject=principal.subject,
+        action="business.updated", target_type="business",
+        target_id=str(business_id),
+        change_summary=f"Business {item.name} updated: " + ", ".join(sorted(changes.keys())) + ".",
+    ))
     try:
         session.commit()
         session.refresh(item)
@@ -824,7 +853,15 @@ def delete_business(business_id: UUID, body: BusinessDeleteRequest,
     ).with_for_update()).one_or_none()
     if item is None:
         raise HTTPException(status_code=404, detail="Business not found")
-    if body.confirm_name.strip() != item.name:
+    # Wave A GUARD-001: the blank check is explicit and runs BEFORE
+    # the name comparison — a NULL / empty / whitespace-only
+    # confirmation is refused as missing, never coalesced to "" and
+    # never lumped in with a wrong name.
+    try:
+        confirm_name = require_text(body.confirm_name, what="Confirmation")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if confirm_name != item.name:
         raise HTTPException(
             status_code=422,
             detail="Confirmation does not match the business name",
@@ -879,7 +916,8 @@ def export_business(business_id: UUID,
 
 
 @router.delete("/me", status_code=204)
-def delete_my_account(session: Session = Depends(get_session),
+def delete_my_account(body: AccountDeleteConfirmation | None = None,
+                      session: Session = Depends(get_session),
                       principal: AuthenticatedPrincipal = Depends(get_principal)):
     """Delete the caller's own account (B3): memberships removed and
     the identity-provider user deleted. Refused (409) while the caller
@@ -887,6 +925,15 @@ def delete_my_account(session: Session = Depends(get_session),
     businesses first, so no business is left ownerless."""
     if not principal.subject.strip():
         raise HTTPException(status_code=401, detail="Authentication required")
+    # Wave A GUARD-001: deleting an account had no confirmation at
+    # all — the caller must type DELETE explicitly. The guard runs
+    # before any membership is touched, so a missing / NULL / blank /
+    # wrong value is refused with zero side effects.
+    try:
+        require_match(body.confirm if body is not None else None,
+                      expected="DELETE", what="Account deletion confirmation")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     memberships = session.scalars(select(BusinessMembership).where(
         BusinessMembership.user_subject == principal.subject,
     )).all()

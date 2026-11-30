@@ -7,6 +7,7 @@ import { AuthService, type AuthUserSnapshot } from './auth.service';
 import { createServiceWorkerUpdateHandler } from './service-worker-update';
 import { WorkspaceLoadGuard, isCurrentTenantRequest, type TenantRequestContext, runTenantScopedRequest } from './workspace-load-guard';
 import { APP_BUILD_INFO } from './build-info';
+import { requireNonBlank } from './confirmation-guard';
 import { buildCsv } from './csv-export';
 import { auditActionLabel as formatAuditActionLabel, auditActorShortName, auditTargetLabel as formatAuditTargetLabel } from './audit-labels';
 import { filterCustomers, filterExpenses, filterInvoices, filterNotifications, filterProducts, filterPurchaseOrders, filterRecurringSchedules, firstRecordPage, mergeRecordPage } from './record-filters';
@@ -4139,7 +4140,11 @@ export class AppComponent implements OnInit, OnDestroy {
     this.invoiceMessageKind = 'success';
     this.invoiceVoidError = '';
     try {
-      await this.api.voidInvoice(businessId, invoice.id, this.t('app.audit.voidInvoiceReason'));
+      // Wave A GUARD-006: the void reason is validated through the
+      // shared guard before the API call — a blank reason never
+      // leaves the client (the server enforces the same rule).
+      const voidReason = requireNonBlank(this.t('app.audit.voidInvoiceReason'), 'Void reason');
+      await this.api.voidInvoice(businessId, invoice.id, voidReason);
       if (!isCurrent()) return;
       this.pendingInvoiceVoid = null;
       this.confirmationReturnFocus = null;

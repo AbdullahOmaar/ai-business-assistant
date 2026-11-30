@@ -10,8 +10,10 @@ single-item operations keep writing their own per-item audit events.
 Limits (3A-686): at most MAX_BULK_IDS ids per call, and no bulk financial
 deletion exists -- invoices are voided (the reversible correction path)
 and customers/products are deactivated, exactly like the single-item
-operations. Confirmation happens client-side before the call; the
-per-item result is the rollback map (the inverse operation per item).
+operations. Confirmation happens server-side before the call (Wave A
+GUARD-005): the caller types the number of items, so a batch never
+starts on a stray click or a NULL/empty confirmation; the per-item
+result is the rollback map (the inverse operation per item).
 """
 
 from uuid import UUID
@@ -20,6 +22,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.confirmation_guard import require_match, require_text
 from app.dependencies import get_principal, get_session
 from app.extended_api import deactivate_customer, deactivate_product
 from app.models import AuditEvent, MembershipRole
@@ -39,12 +42,19 @@ MAX_BULK_IDS = 100
 
 
 class BulkIds(BaseModel):
+    # Typed confirmation (Wave A GUARD-005): the caller types the
+    # number of items in the batch. The field stays optional in the
+    # model so Pydantic never pre-empts the explicit guard below —
+    # a missing body, NULL or blank value is refused in code, after
+    # the owner check and before any item executes.
     ids: list[UUID]
+    confirm: str | None = Field(default=None, max_length=16)
 
 
 class BulkVoid(BaseModel):
     ids: list[UUID]
     reason: str | None = Field(default=None, max_length=500)
+    confirm: str | None = Field(default=None, max_length=16)
 
 
 def _owner(
@@ -75,6 +85,18 @@ def _validated_ids(raw: list[UUID]) -> list[UUID]:
             detail=f"At most {MAX_BULK_IDS} ids per bulk operation",
         )
     return ids
+
+
+def _require_bulk_confirmation(body: BulkIds | BulkVoid, ids: list[UUID]) -> None:
+    """Wave A GUARD-005: the batch confirmation is the count of
+    (deduplicated) items, typed by the caller. A missing / NULL /
+    blank / wrong count is refused BEFORE any item executes — the
+    whole batch is refused, never a partial one."""
+    try:
+        require_match(body.confirm, expected=str(len(ids)),
+                      what="Bulk confirmation")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 def _run(session: Session, ids: list[UUID], operation) -> dict:
@@ -126,6 +148,14 @@ def bulk_void_invoices(
 ):
     _owner(session, principal, business_id)
     ids = _validated_ids(body.ids)
+    _require_bulk_confirmation(body, ids)
+    # The void reason is required up front too (GUARD-002): without
+    # it every item would fail inside the loop instead of the batch
+    # being refused whole.
+    try:
+        reason = require_text(body.reason, what="A void reason", min_length=3)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     def void_one(invoice_id: UUID) -> None:
         void_invoice(
@@ -133,7 +163,7 @@ def bulk_void_invoices(
             principal=principal,
             business_id=business_id,
             invoice_id=invoice_id,
-            reason=body.reason,
+            reason=reason,
         )
         session.commit()
 
@@ -154,6 +184,7 @@ def bulk_cancel_purchase_orders(
 ):
     _owner(session, principal, business_id)
     ids = _validated_ids(body.ids)
+    _require_bulk_confirmation(body, ids)
 
     def cancel_one(order_id: UUID) -> None:
         cancel_draft_purchase_order(business_id, order_id, session, principal)
@@ -175,6 +206,7 @@ def bulk_deactivate_customers(
 ):
     _owner(session, principal, business_id)
     ids = _validated_ids(body.ids)
+    _require_bulk_confirmation(body, ids)
 
     def deactivate_one(customer_id: UUID) -> None:
         deactivate_customer(business_id, customer_id, session, principal)
@@ -196,6 +228,7 @@ def bulk_deactivate_products(
 ):
     _owner(session, principal, business_id)
     ids = _validated_ids(body.ids)
+    _require_bulk_confirmation(body, ids)
 
     def deactivate_one(product_id: UUID) -> None:
         deactivate_product(business_id, product_id, session, principal)

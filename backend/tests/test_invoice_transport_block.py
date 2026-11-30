@@ -118,7 +118,8 @@ def _issue(env, invoice_id):
 
 def _void(env, invoice_id):
     return env["client"].post(
-        f"/api/v1/businesses/{env['business_id']}/invoices/{invoice_id}/void", json={}
+        f"/api/v1/businesses/{env['business_id']}/invoices/{invoice_id}/void",
+        json={"reason": "Test void"},
     )
 
 
