@@ -36,6 +36,9 @@ Registered features and their CURRENT defaults:
   remain the live resolvers for those features and are deliberately
   NOT refactored onto this module (zero regression risk); converging
   them is the D7 continuation point.
+- ``mcp`` — the D4 MCP server (read-only tools over the Odoo
+  connector). OFF at every tier; all MCP gating goes through the
+  resolver, like ``hr``.
 
 This module only READS settings; it never writes them.
 """
@@ -60,11 +63,13 @@ DEFAULT_SIZE_TIER = "small"
 # - ledger: C1 (2026-11-29) — opt-in advanced feature, OFF.
 # - byok: D5 (2026-11-29) — activation owner-reserved, OFF.
 # - durable_engine: D2 (2026-11-29) — activation owner-reserved, OFF.
+# - mcp: D4 (2026-11-30) — additional feature, OFF.
 FEATURE_DEFAULTS: dict[str, dict[str, bool]] = {
     "hr": {"small": False, "medium": False, "large": False},
     "ledger": {"small": False, "medium": False, "large": False},
     "byok": {"small": False, "medium": False, "large": False},
     "durable_engine": {"small": False, "medium": False, "large": False},
+    "mcp": {"small": False, "medium": False, "large": False},
 }
 
 _TRUE_VALUES = ("true", "1", "yes", "on")

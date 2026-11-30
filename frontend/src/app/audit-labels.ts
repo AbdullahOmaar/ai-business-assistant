@@ -95,7 +95,8 @@ const AUDIT_ACTION_KEYS: TranslationKeyMap = {
   "hr.leave_requested": "audit.actions.m_c7a08",
   "hr.leave_approved": "audit.actions.m_c7a09",
   "hr.leave_rejected": "audit.actions.m_c7a10",
-  "payroll.self_approved": "audit.actions.m_c7a11"
+  "payroll.self_approved": "audit.actions.m_c7a11",
+  "mcp.tool_called": "audit.actions.m_d4a01"
 };
 
 const AUDIT_TARGET_KEYS: TranslationKeyMap = {
