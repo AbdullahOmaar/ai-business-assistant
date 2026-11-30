@@ -1309,6 +1309,22 @@
         "confirmRevokeHint": "Revocation is final — the key stops working and the assistant falls back to the platform key.",
         "addError": "Couldn't add the key. Check its format and try again.",
         "keyRequired": "Paste the key first."
+      },
+      "durableRuns": {
+        "title": "Durable runs",
+        "hint": "Month-end reports that run in the background. When a run finishes its steps and waits for your approval, you can approve it or request changes here.",
+        "none": "No durable runs yet.",
+        "costBasis": "Cost basis",
+        "steps": "Steps",
+        "approve": "Approve",
+        "requestChanges": "Request changes",
+        "approved": "The run was approved.",
+        "changesRequested": "Changes were requested on the run.",
+        "statusWaiting": "Waiting for approval",
+        "statusRunning": "Running",
+        "statusCompleted": "Completed",
+        "statusFailed": "Failed",
+        "statusCancelled": "Cancelled"
       }
     },
     "assistantWhatsapp": {

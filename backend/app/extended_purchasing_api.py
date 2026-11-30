@@ -6,7 +6,6 @@ imports this module in the original registration order.
 """
 import hashlib
 import json
-import os
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import UUID
@@ -20,6 +19,7 @@ from sqlalchemy import (
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app import byok_keys
 from app.core_features_api import _day_bounds
 from app.dependencies import get_principal, get_session
 from app.domain_rules import money
@@ -150,7 +150,10 @@ def operations_health(business_id: UUID, session: Session = Depends(get_session)
         "database_connected": database_connected,
         "migration_table_available": migration_table_available,
         "migration_revision": migration_revision,
-        "ai_configured": bool(os.getenv("OPENAI_API_KEY")),
+        # Wave A BYK-017: resolves through the BYOK chat resolver
+        # (see assistant_reads._system_status) — BYOK-only reads
+        # configured; a broken master key reads unconfigured.
+        "ai_configured": byok_keys.ai_configured(session, business_id=business_id),
         "notification_delivery_configured": notification_delivery_configured,
         "recurring_invoice_worker_configured": recurring_invoice_worker_configured,
     }

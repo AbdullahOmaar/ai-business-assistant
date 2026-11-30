@@ -373,6 +373,12 @@ export interface AssistantWhatsappStatus { channel_enabled: boolean; }
 // 3A-961 D5 — customer BYOK keys: the key itself is never returned;
 // the UI shows fingerprint + last 4 chars + status + dates only.
 export interface ByokKeyView { id: string; business_id: string; provider: string; status: 'active' | 'rotated' | 'revoked'; key_fingerprint: string; key_last4: string; created_at: string; updated_at: string; }
+// Wave A DRN-015 — the durable-run view the approval surface
+// lists. `status` is the DERIVED status ("waiting_for_approval"
+// when a running run has 2 steps done); `stored_status` is the row
+// status. The approve path takes the row `id` (despite the
+// `{run_id}` path name — see durable_runs_api._find_run).
+export interface DurableRunView { id: string; business_id: string; workflow: string; run_id: string | null; period: string; status: string; stored_status: string; model_tier: string; cost_basis: string; key_id: string | null; estimated_cost_cents: number | null; steps_completed: number; result: string | null; error: string | null; requester_subject: string; requester_role: string; created_at: string; updated_at: string; }
 export interface ByokModelTier { tier: 'standard' | 'premium'; provider: string; model: string; }
 export interface ByokToggleResult { enabled: boolean; }
 export interface ByokKeyVerifyResult { ok: boolean; model_count: number; }
@@ -1573,6 +1579,19 @@ export class ApiService {
   verifyByokKey(businessId: string, keyId: string): Promise<ByokKeyVerifyResult> {
     return this.request<ByokKeyVerifyResult>(
       `/api/v1/businesses/${encodeURIComponent(businessId)}/byok-keys/${encodeURIComponent(keyId)}/verify`, 'POST', {}
+    );
+  }
+  // Wave A DRN-015 — durable-run approval surface (the approval
+  // mechanism stays the existing API; these are the list + approve
+  // calls the assistant settings panel rides on).
+  listDurableRuns(businessId: string): Promise<DurableRunView[]> {
+    return this.request<DurableRunView[]>(
+      `/api/v1/businesses/${encodeURIComponent(businessId)}/durable-runs`
+    );
+  }
+  approveDurableRun(businessId: string, runId: string, decision: 'approved' | 'changes'): Promise<DurableRunView> {
+    return this.request<DurableRunView>(
+      `/api/v1/businesses/${encodeURIComponent(businessId)}/durable-runs/${encodeURIComponent(runId)}/approve`, 'POST', { decision }
     );
   }
 }
