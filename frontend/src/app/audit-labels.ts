@@ -83,7 +83,19 @@ const AUDIT_ACTION_KEYS: TranslationKeyMap = {
   "summary.read": "audit.actions.m_d1a21",
   "assistant.action_executed": "audit.actions.m_d1a22",
   "assistant.opt_out_created": "audit.actions.m_d1a23",
-  "assistant.opt_out_deleted": "audit.actions.m_d1a24"
+  "assistant.opt_out_deleted": "audit.actions.m_d1a24",
+  // 3A-257 C7: HR lifecycle actions + the T51 self-approval.
+  "hr.shift_updated": "audit.actions.m_c7a01",
+  "hr.attendance_registered": "audit.actions.m_c7a02",
+  "hr.attendance_approved": "audit.actions.m_c7a03",
+  "hr.attendance_rejected": "audit.actions.m_c7a04",
+  "hr.absence_recorded": "audit.actions.m_c7a05",
+  "hr.attendance_link_rotated": "audit.actions.m_c7a06",
+  "hr.leave_recorded": "audit.actions.m_c7a07",
+  "hr.leave_requested": "audit.actions.m_c7a08",
+  "hr.leave_approved": "audit.actions.m_c7a09",
+  "hr.leave_rejected": "audit.actions.m_c7a10",
+  "payroll.self_approved": "audit.actions.m_c7a11"
 };
 
 const AUDIT_TARGET_KEYS: TranslationKeyMap = {
@@ -116,7 +128,12 @@ const AUDIT_TARGET_KEYS: TranslationKeyMap = {
   "stock_count_session": "audit.targets.m_d1t03",
   "customer_order": "audit.targets.m_d1t04",
   "credit_note": "audit.targets.m_d1t05",
-  "assistant_confirmation_opt_out": "audit.targets.m_d1t06"
+  "assistant_confirmation_opt_out": "audit.targets.m_d1t06",
+  // 3A-257 C7: HR targets.
+  "attendance_record": "audit.targets.m_c7t01",
+  "leave_request": "audit.targets.m_c7t02",
+  "business_shift": "audit.targets.m_c7t03",
+  "attendance_link": "audit.targets.m_c7t04"
 };
 
 export function auditActionLabel(action: string): string {

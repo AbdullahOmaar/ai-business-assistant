@@ -5,8 +5,9 @@ import { LocalizationService } from './localization.service';
 import { AbaRecordTableComponent, type AbaRecordTableActionEvent, type AbaRecordTableColumn, type AbaRecordTableRow } from './shared/ui/aba-record-table.component';
 import { AbaFilterBarComponent } from './shared/ui/aba-filter-bar.component';
 import { AbaSearchFieldComponent } from './shared/ui/aba-search-field.component';
-import { ApiService, DriverTripRow, EmployeePayrollRecord, EmployeeRecord, TransportEntitlement } from './api.service';
+import { ApiService, DriverTripRow, EmployeePayrollRecord, EmployeeRecord, HrAbsenceSummary, HrAttendanceRecord, HrLeaveBalance, HrLeaveRequest, HrShift, TransportEntitlement } from './api.service';
 import { DEFAULT_DAILY_DIVISOR, dailyDivisorFromSettings, transportEnabledFromSettings } from './transport-settings';
+import { hrEnabledFromSettings } from './hr-settings';
 
 @Component({
   selector: 'aba-employee-payroll',
@@ -25,10 +26,13 @@ import { DEFAULT_DAILY_DIVISOR, dailyDivisorFromSettings, transportEnabledFromSe
       @if (error) { <p class="error" role="alert">{{ error }}</p> }
       @if (message) { <p class="notice success-notice" role="status">{{ message }}</p> }
 
-      <nav class="mobile-hr-nav" [attr.aria-label]="t('ui.m_1ntfciq')">
+      <nav class="mobile-hr-nav" [class.with-hr]="hrEnabled" [attr.aria-label]="t('ui.m_1ntfciq')">
         <button type="button" [class.active]="mobileSection === 'employees'" [attr.aria-current]="mobileSection === 'employees' ? 'page' : null" (click)="setMobileSection('employees')">{{ t('ui.m_1whxhp7') }}</button>
         <button type="button" [class.active]="mobileSection === 'prepare'" [attr.aria-current]="mobileSection === 'prepare' ? 'page' : null" (click)="setMobileSection('prepare')">{{ t('ui.m_12qqxbq') }}</button>
         <button type="button" [class.active]="mobileSection === 'history'" [attr.aria-current]="mobileSection === 'history' ? 'page' : null" (click)="setMobileSection('history')">{{ t('ui.m_g4qggl') }}</button>
+        @if (hrEnabled) {
+        <button type="button" [class.active]="mobileSection === 'hr'" [attr.aria-current]="mobileSection === 'hr' ? 'page' : null" (click)="setMobileSection('hr')">{{ t('hrCenter.nav') }}</button>
+        }
       </nav>
 
       <section class="employee-workspace" data-mobile-pane="employees">
@@ -238,6 +242,17 @@ import { DEFAULT_DAILY_DIVISOR, dailyDivisorFromSettings, transportEnabledFromSe
           </div>
         </aba-filter-bar>
         <aba-record-table [ariaLabel]="t('ui.m_1p3jv9d')" [columns]="payrollTableColumns" [rows]="payrollTableRows" [loading]="busy && !payrollRecords.length" [loadingDescription]="t('ui.m_1vhhn22')" [emptyTitle]="t('ui.m_kvx8t8')" [emptyDescription]="t('ui.m_1yak0g9')" [actionsHeading]="t('ui.m_1dbhmlo')" (rowAction)="onPayrollRecordAction($event)" />
+        @if (selfApprovalCandidate) {
+          <section class="self-approval-box" role="group" [attr.aria-label]="t('hrCenter.selfApproval.title')">
+            <h4>{{ t('hrCenter.selfApproval.title') }}</h4>
+            <p>{{ t('hrCenter.selfApproval.explain') }}</p>
+            <p><bdi>{{ selfApprovalCandidate.employee_name }}</bdi> · <bdi dir="ltr">{{ selfApprovalCandidate.period }}</bdi> · <bdi dir="ltr">{{ selfApprovalCandidate.net_pay }} {{ currencyCode }}</bdi></p>
+            <div class="hr-actions">
+              <button class="primary" type="button" [disabled]="busy" (click)="confirmSelfApproval()">{{ t('hrCenter.selfApproval.confirm') }}</button>
+              <button class="secondary" type="button" [disabled]="busy" (click)="cancelSelfApproval()">{{ t('hrCenter.selfApproval.cancel') }}</button>
+            </div>
+          </section>
+        }
         @if (selectedPayroll) {
           <section class="payslip-detail" [attr.aria-label]="t('app.payslip.title')">
             <div class="payslip-head">
@@ -275,6 +290,130 @@ import { DEFAULT_DAILY_DIVISOR, dailyDivisorFromSettings, transportEnabledFromSe
           </section>
         }
       </section>
+
+      @if (hrEnabled) {
+      <section class="payroll-section hr-pane" data-mobile-pane="hr">
+        <div class="section-head">
+          <div>
+            <h3>{{ t('hrCenter.title') }}</h3>
+            <p>{{ t('hrCenter.hint') }}</p>
+          </div>
+        </div>
+
+        <h4 class="hr-subhead">{{ t('hrCenter.shift.title') }}</h4>
+        <form class="hr-form" (ngSubmit)="saveHrShift()">
+          <label>{{ t('hrCenter.shift.start') }}
+            <input name="hrShiftStart" type="time" required [disabled]="busy" [(ngModel)]="hrShiftStart">
+          </label>
+          <label>{{ t('hrCenter.shift.end') }}
+            <input name="hrShiftEnd" type="time" required [disabled]="busy" [(ngModel)]="hrShiftEnd">
+          </label>
+          <button class="primary" type="submit" [disabled]="busy">{{ t('hrCenter.shift.save') }}</button>
+        </form>
+
+        <h4 class="hr-subhead">{{ t('hrCenter.qr.title') }}</h4>
+        <p class="muted">{{ t('hrCenter.qr.hint') }}</p>
+        @if (hrQrPath) {
+          <p class="hr-qr-link"><bdi dir="ltr">{{ hrQrPath }}</bdi></p>
+          <div class="hr-actions">
+            <a class="secondary hr-open-link" [href]="hrQrPath" target="_blank" rel="noopener">{{ t('hrCenter.qr.open') }}</a>
+            <button class="secondary" type="button" [disabled]="busy" (click)="regenerateHrQr()">{{ t('hrCenter.qr.regenerate') }}</button>
+          </div>
+        } @else {
+          <button class="primary" type="button" [disabled]="busy" (click)="regenerateHrQr()">{{ t('hrCenter.qr.create') }}</button>
+        }
+
+        <h4 class="hr-subhead">{{ t('hrCenter.attendance.today') }}</h4>
+        @if (hrAttendance.length) {
+          <ul class="hr-list">
+            @for (record of hrAttendance; track record.id) {
+              <li>
+                <span><bdi>{{ record.employee_name }}</bdi> · {{ hrAttendanceStatusLabel(record.status) }}@if (record.source === 'qr') { · {{ t('hrCenter.attendance.viaQr') }} }</span>
+                @if (record.status === 'pending') {
+                  <span class="hr-actions">
+                    <button class="primary" type="button" [disabled]="busy" (click)="decideHrAttendance(record, 'approve')">{{ t('hrCenter.decide.approve') }}</button>
+                    <button class="secondary" type="button" [disabled]="busy" (click)="decideHrAttendance(record, 'reject')">{{ t('hrCenter.decide.reject') }}</button>
+                  </span>
+                }
+              </li>
+            }
+          </ul>
+        } @else { <p class="muted">{{ t('hrCenter.attendance.empty') }}</p> }
+
+        <h4 class="hr-subhead">{{ t('hrCenter.absence.title') }}</h4>
+        <form class="hr-form" (ngSubmit)="recordHrAbsence()">
+          <label>{{ t('hrCenter.absence.employee') }}
+            <select name="hrAbsenceEmployeeId" required [disabled]="busy" [(ngModel)]="hrAbsenceEmployeeId">
+              @for (employee of employees; track employee.id) {
+                @if (employee.is_active) { <option [value]="employee.id">{{ employee.name }}</option> }
+              }
+            </select>
+          </label>
+          <label>{{ t('hrCenter.absence.date') }}
+            <input name="hrAbsenceDate" type="date" required [disabled]="busy" [(ngModel)]="hrAbsenceDate">
+          </label>
+          <button class="primary" type="submit" [disabled]="busy || !hrAbsenceEmployeeId || !hrAbsenceDate">{{ t('hrCenter.absence.record') }}</button>
+        </form>
+        @if (hrAbsenceSummary && hrAbsenceSummary.employees.length) {
+          <p class="muted">{{ t('hrCenter.absence.referenceTitle') }} · <bdi dir="ltr">{{ hrAbsenceSummary.period }}</bdi></p>
+          <ul class="hr-list">
+            @for (row of hrAbsenceSummary.employees; track row.employee_id) {
+              <li><span><bdi>{{ row.employee_name }}</bdi></span><span>{{ row.absent_days }} {{ t('hrCenter.absence.days') }}</span></li>
+            }
+          </ul>
+          <p class="field-hint">{{ t('hrCenter.absence.referenceHint') }}</p>
+        }
+
+        <h4 class="hr-subhead">{{ t('hrCenter.leave.title') }}</h4>
+        <form class="hr-form" (ngSubmit)="createHrLeave()">
+          <label>{{ t('hrCenter.leave.employee') }}
+            <select name="hrLeaveEmployeeId" required [disabled]="busy" [(ngModel)]="hrLeaveEmployeeId">
+              @for (employee of employees; track employee.id) {
+                @if (employee.is_active) { <option [value]="employee.id">{{ employee.name }}</option> }
+              }
+            </select>
+          </label>
+          <label>{{ t('hrCenter.leave.typeLabel') }}
+            <select name="hrLeaveType" required [disabled]="busy" [(ngModel)]="hrLeaveType">
+              <option value="annual">{{ t('hrCenter.leave.type.annual') }}</option>
+              <option value="sick">{{ t('hrCenter.leave.type.sick') }}</option>
+              <option value="unpaid">{{ t('hrCenter.leave.type.unpaid') }}</option>
+            </select>
+          </label>
+          <label>{{ t('hrCenter.leave.start') }}
+            <input name="hrLeaveStart" type="date" required [disabled]="busy" [(ngModel)]="hrLeaveStart">
+          </label>
+          <label>{{ t('hrCenter.leave.end') }}
+            <input name="hrLeaveEnd" type="date" required [disabled]="busy" [(ngModel)]="hrLeaveEnd">
+          </label>
+          <button class="primary" type="submit" [disabled]="busy || !hrLeaveEmployeeId || !hrLeaveStart || !hrLeaveEnd">{{ t('hrCenter.leave.record') }}</button>
+        </form>
+        @if (hrPendingLeave.length) {
+          <ul class="hr-list">
+            @for (request of hrPendingLeave; track request.id) {
+              <li>
+                <span><bdi>{{ request.employee_name }}</bdi> · {{ hrLeaveTypeLabel(request.leave_type) }} · <bdi dir="ltr">{{ request.start_date }}</bdi> → <bdi dir="ltr">{{ request.end_date }}</bdi> ({{ request.days }})</span>
+                <span class="hr-actions">
+                  <button class="primary" type="button" [disabled]="busy" (click)="decideHrLeave(request, 'approve')">{{ t('hrCenter.decide.approve') }}</button>
+                  <button class="secondary" type="button" [disabled]="busy" (click)="decideHrLeave(request, 'reject')">{{ t('hrCenter.decide.reject') }}</button>
+                </span>
+              </li>
+            }
+          </ul>
+        }
+        @if (hrBalances.length) {
+          <h4 class="hr-subhead">{{ t('hrCenter.balance.title') }}</h4>
+          <ul class="hr-list">
+            @for (balance of hrBalances; track balance.employee_id) {
+              <li>
+                <span><bdi>{{ balance.employee_name }}</bdi></span>
+                <span>{{ t('hrCenter.balance.annual') }}: {{ balance.annual_remaining }} / {{ balance.annual_limit + balance.annual_carryover }} · {{ t('hrCenter.balance.sick') }}: {{ balance.sick_limit === null ? t('hrCenter.balance.uncapped') : balance.sick_remaining }} · {{ t('hrCenter.balance.unpaid') }}: {{ balance.unpaid_used }}</span>
+              </li>
+            }
+          </ul>
+        }
+      </section>
+      }
     </section>
   `,
   styles: [`
@@ -305,6 +444,16 @@ import { DEFAULT_DAILY_DIVISOR, dailyDivisorFromSettings, transportEnabledFromSe
     .list-row small{display:block;color:var(--aba-color-text-tertiary,#6b7280);font-size:10px;margin-top:5px;overflow-wrap:normal}
     .empty{padding:20px;text-align:center;color:var(--aba-color-text-tertiary,#9ca3af);font-size:12px}
     .employee-form,.payroll-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;min-width:0;margin:14px 0}
+    .hr-subhead{font-size:13px;margin:20px 0 8px}
+    .hr-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;align-items:end;min-width:0;margin:10px 0}
+    .hr-form label{display:grid;gap:6px;font-size:11px;font-weight:700;color:var(--aba-color-text-muted,#374151)}
+    .hr-list{list-style:none;margin:10px 0;padding:0;display:grid;gap:8px}
+    .hr-list li{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;border:1px solid var(--aba-color-border,#e5eaf1);border-radius:10px;padding:10px 12px;font-size:12px}
+    .hr-actions{display:inline-flex;gap:8px;flex-wrap:wrap}
+    .hr-qr-link{font-size:12px;word-break:break-all;background:var(--aba-color-surface-subtle,#f8fafc);border:1px solid var(--aba-color-border,#e5eaf1);border-radius:10px;padding:10px 12px}
+    .hr-open-link{text-decoration:none;display:inline-flex;align-items:center}
+    .self-approval-box{border:1px solid var(--aba-color-warning-border,#fde68a);background:var(--aba-color-warning-soft,#fffbeb);border-radius:12px;padding:14px;margin-top:14px;font-size:12px;line-height:1.7}
+    .self-approval-box h4{margin:0 0 6px;font-size:13px}
     .employee-form label,.payroll-form label,.employee-tools label{display:grid;gap:5px;min-width:0;font-size:12px;font-weight:700;color:var(--aba-color-text-muted,#334155)}
     .employee-form label.check-row{display:flex;flex-direction:row;align-items:center;gap:8px}
     .employee-form label.check-row input[type="checkbox"]{width:20px;height:20px;accent-color:var(--aba-color-primary,#0f766e)}
@@ -363,7 +512,14 @@ import { DEFAULT_DAILY_DIVISOR, dailyDivisorFromSettings, transportEnabledFromSe
       .employee-panel[data-mobile-section="prepare"] [data-mobile-pane="employees"],
       .employee-panel[data-mobile-section="prepare"] [data-mobile-pane="history"],
       .employee-panel[data-mobile-section="history"] [data-mobile-pane="employees"],
-      .employee-panel[data-mobile-section="history"] [data-mobile-pane="prepare"]{display:none}
+      .employee-panel[data-mobile-section="history"] [data-mobile-pane="prepare"],
+      .employee-panel[data-mobile-section="employees"] [data-mobile-pane="hr"],
+      .employee-panel[data-mobile-section="prepare"] [data-mobile-pane="hr"],
+      .employee-panel[data-mobile-section="history"] [data-mobile-pane="hr"],
+      .employee-panel[data-mobile-section="hr"] [data-mobile-pane="employees"],
+      .employee-panel[data-mobile-section="hr"] [data-mobile-pane="prepare"],
+      .employee-panel[data-mobile-section="hr"] [data-mobile-pane="history"]{display:none}
+      .mobile-hr-nav.with-hr{grid-template-columns:repeat(4,minmax(0,1fr))}
       .employee-row .actions,.payroll-row .actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;justify-content:stretch}
       .employee-row .actions button,.payroll-row .actions button{min-width:0;min-height:44px;padding:8px 9px;white-space:normal;overflow-wrap:normal}
       .employee-row .actions button:nth-child(3){grid-column:1/-1}
@@ -417,7 +573,29 @@ export class EmployeePayrollComponent implements OnChanges {
   driverTripsEmployeeId: string | null = null;
   tripFrom = '';
   tripTo = '';
-  mobileSection: 'employees' | 'prepare' | 'history' = 'employees';
+  mobileSection: 'employees' | 'prepare' | 'history' | 'hr' = 'employees';
+  // C7 (3A-257): the HR pane renders only while the hr feature is
+  // enabled for the business (general resolver, DEFAULT OFF) — while
+  // off, nothing HR-shaped exists in this workspace at all.
+  hrEnabled = false;
+  hrShift: HrShift | null = null;
+  hrShiftStart = '09:00';
+  hrShiftEnd = '17:00';
+  hrQrPath = '';
+  hrAttendance: HrAttendanceRecord[] = [];
+  hrLeaveRequests: HrLeaveRequest[] = [];
+  hrBalances: HrLeaveBalance[] = [];
+  hrAbsenceSummary: HrAbsenceSummary | null = null;
+  hrAbsenceEmployeeId = '';
+  hrAbsenceDate = '';
+  hrLeaveEmployeeId = '';
+  hrLeaveType = 'annual';
+  hrLeaveStart = '';
+  hrLeaveEnd = '';
+  // T51 (3A-260): after a four-eyes 409 on the creator's own record,
+  // the sole-owner exception asks for this explicit second
+  // confirmation before the approve call is retried with it.
+  selfApprovalCandidate: EmployeePayrollRecord | null = null;
   employeeFormOpen = false;
   editingEmployeeId: string | null = null;
   employeeName = '';
@@ -461,6 +639,14 @@ export class EmployeePayrollComponent implements OnChanges {
       this.entitlementPeriods = {};
       this.transportEnabled = false;
       this.dailyDivisor = DEFAULT_DAILY_DIVISOR;
+      this.hrEnabled = false;
+      this.hrShift = null;
+      this.hrQrPath = '';
+      this.hrAttendance = [];
+      this.hrLeaveRequests = [];
+      this.hrBalances = [];
+      this.hrAbsenceSummary = null;
+      this.selfApprovalCandidate = null;
       this.mobileSection = 'employees';
       this.employeeFormOpen = false;
       this.payrollEmployeeId = '';
@@ -524,7 +710,7 @@ export class EmployeePayrollComponent implements OnChanges {
     );
   }
 
-  setMobileSection(section: 'employees' | 'prepare' | 'history'): void {
+  setMobileSection(section: 'employees' | 'prepare' | 'history' | 'hr'): void {
     this.mobileSection = section;
   }
 
@@ -633,6 +819,13 @@ export class EmployeePayrollComponent implements OnChanges {
       // read, no new endpoint.
       this.transportEnabled = transportEnabledFromSettings(settings);
       this.dailyDivisor = dailyDivisorFromSettings(settings);
+      // C7: the HR block loads only while the feature is on; while
+      // off the pane is not rendered and no HR endpoint is called.
+      this.hrEnabled = hrEnabledFromSettings(settings);
+      if (this.hrEnabled) {
+        await this.loadHr(businessId);
+        if (sequence !== this.loadSequence || this.businessId !== businessId) return;
+      }
       // 3A-920 step 4: the proposed-entitlement queue loads only while
       // the switch is on; while off, stored proposals wait untouched.
       this.entitlements = this.transportEnabled ? await this.api.transportEntitlements(businessId) : [];
@@ -954,6 +1147,7 @@ export class EmployeePayrollComponent implements OnChanges {
     this.operationId = record.id;
     this.error = '';
     this.message = '';
+    this.selfApprovalCandidate = null;
     try {
       await this.api.approvePayroll(businessId, record.id);
       if (this.businessId !== businessId) return;
@@ -964,10 +1158,214 @@ export class EmployeePayrollComponent implements OnChanges {
         const failure = this.errorMessage(error);
         // A timeout may occur after the transaction committed; reload to reconcile the visible status.
         await this.loadEmployeesAndPayroll();
-        if (this.businessId === businessId) this.error = failure;
+        if (this.businessId !== businessId) return;
+        if (failure.includes('different owner')) {
+          // T51: the creator hit four-eyes. If this business has a
+          // second owner the refusal is final; if the owner is the
+          // ONLY owner, the exception path asks for the explicit
+          // second confirmation rendered under the history table.
+          this.selfApprovalCandidate = record;
+        } else {
+          this.error = failure;
+        }
       }
     } finally {
       if (this.operationId === record.id) this.operationId = '';
+    }
+  }
+
+  /** T51 (3A-260): the sole-owner exception's second step — the
+   *  owner confirms, explicitly, that he is approving his OWN
+   *  record; the server still verifies the business has exactly
+   *  one owner and audits the self-approval. */
+  async confirmSelfApproval(): Promise<void> {
+    const record = this.selfApprovalCandidate;
+    if (!record || !this.businessId) return;
+    const businessId = this.businessId;
+    this.operationId = record.id;
+    this.error = '';
+    this.message = '';
+    try {
+      await this.api.approvePayroll(businessId, record.id, { confirm_self_approval: true });
+      if (this.businessId !== businessId) return;
+      this.selfApprovalCandidate = null;
+      this.message = this.t('hrCenter.selfApproval.done');
+      await this.loadEmployeesAndPayroll();
+    } catch (error) {
+      if (this.businessId === businessId) {
+        // A second owner exists (or another refusal): the exception
+        // does not apply — surface the server's answer plainly.
+        this.selfApprovalCandidate = null;
+        this.error = this.errorMessage(error);
+      }
+    } finally {
+      if (this.operationId === record.id) this.operationId = '';
+    }
+  }
+
+  cancelSelfApproval(): void {
+    this.selfApprovalCandidate = null;
+  }
+
+  // ------------------------------------------------------------------
+  // C7 (3A-257): HR pane — shift, QR attendance, leave, balances.
+  // Every call is owner-only and switch-gated server-side; these
+  // methods only run while the pane is rendered (hrEnabled).
+  // ------------------------------------------------------------------
+
+  async loadHr(businessId: string): Promise<void> {
+    const [shift, qr, attendance, leave, balances, absence] = await Promise.all([
+      this.api.hrShift(businessId),
+      this.api.hrQr(businessId),
+      this.api.hrAttendance(businessId),
+      this.api.hrLeave(businessId),
+      this.api.hrLeaveBalances(businessId),
+      this.api.hrAbsenceSummary(businessId, this.payrollFilterPeriod || this.currentPeriod()),
+    ]);
+    if (this.businessId !== businessId) return;
+    this.hrShift = shift;
+    if (shift) {
+      this.hrShiftStart = shift.start_time;
+      this.hrShiftEnd = shift.end_time;
+    }
+    this.hrQrPath = qr.path ? `${window.location.origin}${qr.path.replace('/api/v1/attendance/', '/attendance/')}` : '';
+    this.hrAttendance = attendance;
+    this.hrLeaveRequests = leave;
+    this.hrBalances = balances;
+    this.hrAbsenceSummary = absence;
+    if (!this.hrAbsenceEmployeeId) this.hrAbsenceEmployeeId = this.employees.find(item => item.is_active)?.id || '';
+    if (!this.hrLeaveEmployeeId) this.hrLeaveEmployeeId = this.employees.find(item => item.is_active)?.id || '';
+  }
+
+  async saveHrShift(): Promise<void> {
+    if (!this.businessId || this.busy) return;
+    const businessId = this.businessId;
+    this.busy = true;
+    this.error = '';
+    this.message = '';
+    try {
+      this.hrShift = await this.api.updateHrShift(businessId, {
+        start_time: this.hrShiftStart, end_time: this.hrShiftEnd,
+      });
+      if (this.businessId !== businessId) return;
+      this.message = this.t('hrCenter.shift.saved');
+    } catch (error) {
+      if (this.businessId === businessId) this.error = this.errorMessage(error);
+    } finally {
+      if (this.businessId === businessId) this.busy = false;
+    }
+  }
+
+  async regenerateHrQr(): Promise<void> {
+    if (!this.businessId || this.busy) return;
+    const businessId = this.businessId;
+    this.busy = true;
+    this.error = '';
+    this.message = '';
+    try {
+      const qr = await this.api.regenerateHrQr(businessId);
+      if (this.businessId !== businessId) return;
+      this.hrQrPath = qr.path ? `${window.location.origin}${qr.path.replace('/api/v1/attendance/', '/attendance/')}` : '';
+      this.message = this.t('hrCenter.qr.regenerated');
+    } catch (error) {
+      if (this.businessId === businessId) this.error = this.errorMessage(error);
+    } finally {
+      if (this.businessId === businessId) this.busy = false;
+    }
+  }
+
+  hrAttendanceStatusLabel(status: HrAttendanceRecord['status']): string {
+    return this.t(`hrCenter.attendance.status.${status}`);
+  }
+
+  hrLeaveTypeLabel(type: HrLeaveRequest['leave_type']): string {
+    return this.t(`hrCenter.leave.type.${type}`);
+  }
+
+  hrLeaveStatusLabel(status: HrLeaveRequest['status']): string {
+    return this.t(`hrCenter.leave.status.${status}`);
+  }
+
+  get hrPendingAttendance(): HrAttendanceRecord[] {
+    return this.hrAttendance.filter(record => record.status === 'pending');
+  }
+
+  get hrPendingLeave(): HrLeaveRequest[] {
+    return this.hrLeaveRequests.filter(request => request.status === 'pending');
+  }
+
+  async decideHrAttendance(record: HrAttendanceRecord, decision: 'approve' | 'reject'): Promise<void> {
+    if (!this.businessId || this.busy) return;
+    const businessId = this.businessId;
+    this.busy = true;
+    this.error = '';
+    this.message = '';
+    try {
+      if (decision === 'approve') await this.api.approveHrAttendance(businessId, record.id);
+      else await this.api.rejectHrAttendance(businessId, record.id);
+      if (this.businessId !== businessId) return;
+      this.message = this.t(decision === 'approve' ? 'hrCenter.attendance.approved' : 'hrCenter.attendance.rejected');
+      await this.loadEmployeesAndPayroll();
+    } catch (error) {
+      if (this.businessId === businessId) this.error = this.errorMessage(error);
+      this.busy = false;
+    }
+  }
+
+  async recordHrAbsence(): Promise<void> {
+    if (!this.businessId || this.busy || !this.hrAbsenceEmployeeId || !this.hrAbsenceDate) return;
+    const businessId = this.businessId;
+    this.busy = true;
+    this.error = '';
+    this.message = '';
+    try {
+      await this.api.recordHrAbsence(businessId, {
+        employee_id: this.hrAbsenceEmployeeId, date: this.hrAbsenceDate,
+      });
+      if (this.businessId !== businessId) return;
+      this.message = this.t('hrCenter.absence.recorded');
+      await this.loadEmployeesAndPayroll();
+    } catch (error) {
+      if (this.businessId === businessId) this.error = this.errorMessage(error);
+      this.busy = false;
+    }
+  }
+
+  async createHrLeave(): Promise<void> {
+    if (!this.businessId || this.busy || !this.hrLeaveEmployeeId || !this.hrLeaveStart || !this.hrLeaveEnd) return;
+    const businessId = this.businessId;
+    this.busy = true;
+    this.error = '';
+    this.message = '';
+    try {
+      await this.api.createHrLeave(businessId, {
+        employee_id: this.hrLeaveEmployeeId, leave_type: this.hrLeaveType,
+        start_date: this.hrLeaveStart, end_date: this.hrLeaveEnd,
+      });
+      if (this.businessId !== businessId) return;
+      this.message = this.t('hrCenter.leave.recorded');
+      await this.loadEmployeesAndPayroll();
+    } catch (error) {
+      if (this.businessId === businessId) this.error = this.errorMessage(error);
+      this.busy = false;
+    }
+  }
+
+  async decideHrLeave(request: HrLeaveRequest, decision: 'approve' | 'reject'): Promise<void> {
+    if (!this.businessId || this.busy) return;
+    const businessId = this.businessId;
+    this.busy = true;
+    this.error = '';
+    this.message = '';
+    try {
+      if (decision === 'approve') await this.api.approveHrLeave(businessId, request.id);
+      else await this.api.rejectHrLeave(businessId, request.id);
+      if (this.businessId !== businessId) return;
+      this.message = this.t(decision === 'approve' ? 'hrCenter.leave.approved' : 'hrCenter.leave.rejected');
+      await this.loadEmployeesAndPayroll();
+    } catch (error) {
+      if (this.businessId === businessId) this.error = this.errorMessage(error);
+      this.busy = false;
     }
   }
 

@@ -1990,7 +1990,18 @@
       "m_d1a21": "Summaries marked read",
       "m_d1a22": "Assistant action executed",
       "m_d1a23": "Confirmation opt-out created",
-      "m_d1a24": "Confirmation opt-out deleted"
+      "m_d1a24": "Confirmation opt-out deleted",
+      "m_c7a01": "Fixed shift set",
+      "m_c7a02": "Attendance registered via QR",
+      "m_c7a03": "Attendance approved",
+      "m_c7a04": "Attendance rejected",
+      "m_c7a05": "Absence recorded",
+      "m_c7a06": "Attendance link regenerated",
+      "m_c7a07": "Leave recorded",
+      "m_c7a08": "Leave requested via QR",
+      "m_c7a09": "Leave approved",
+      "m_c7a10": "Leave rejected",
+      "m_c7a11": "Payroll self-approved (sole owner)"
     },
     "targets": {
       "m_1nfhuv2": "Invoice",
@@ -2021,7 +2032,11 @@
       "m_d1t03": "Stock count session",
       "m_d1t04": "Customer order",
       "m_d1t05": "Credit note",
-      "m_d1t06": "Confirmation opt-out"
+      "m_d1t06": "Confirmation opt-out",
+      "m_c7t01": "Attendance record",
+      "m_c7t02": "Leave request",
+      "m_c7t03": "Fixed shift",
+      "m_c7t04": "Attendance link"
     }
   },
   "invoiceDraft": {
@@ -2686,5 +2701,124 @@
     "askAssistantAboutProfitLoss": "Ask the assistant about this report",
     "askAssistantQuestion": "Explain the operating result for the period {start} to {end}: {parts}. What should I pay attention to most?",
     "askAssistantQuestionRow": "revenue {revenue} {currency} ({revenueCount} invoices), expenses {expenses} {currency}, operating result {result} {currency}"
+  },
+  "hrCenter": {
+    "absence": {
+      "date": "Date",
+      "days": "absent days",
+      "employee": "Employee",
+      "record": "Record absence",
+      "recorded": "Absence recorded.",
+      "referenceHint": "These days are reference information only when preparing payroll — nothing is ever deducted automatically; deduction stays a manual decision, as today.",
+      "referenceTitle": "Recorded absence days",
+      "title": "Record absence"
+    },
+    "attendance": {
+      "approved": "Attendance approved.",
+      "empty": "No attendance registrations today yet.",
+      "rejected": "Attendance registration rejected.",
+      "status": {
+        "absent": "Absent",
+        "approved": "Approved",
+        "pending": "Pending approval",
+        "rejected": "Rejected"
+      },
+      "today": "Today's attendance",
+      "viaQr": "via QR"
+    },
+    "balance": {
+      "annual": "Annual remaining",
+      "sick": "Sick remaining",
+      "title": "Leave balances",
+      "uncapped": "No cap",
+      "unpaid": "Unpaid used"
+    },
+    "decide": {
+      "approve": "Approve",
+      "reject": "Reject"
+    },
+    "hint": "The fixed shift, QR attendance registration and approvals, and leave balances from the company settings.",
+    "leave": {
+      "approved": "Leave approved.",
+      "employee": "Employee",
+      "end": "To",
+      "record": "Record request",
+      "recorded": "Leave request recorded — pending approval.",
+      "rejected": "Leave request rejected.",
+      "start": "From",
+      "status": {
+        "approved": "Approved",
+        "pending": "Pending approval",
+        "rejected": "Rejected"
+      },
+      "title": "Leave",
+      "type": {
+        "annual": "Annual",
+        "sick": "Sick",
+        "unpaid": "Unpaid"
+      },
+      "typeLabel": "Leave type"
+    },
+    "nav": "Attendance & leave",
+    "page": {
+      "alreadyRegistered": "Your attendance is already registered for today.",
+      "checkIn": "Register my attendance",
+      "checkInTitle": "Register attendance",
+      "checkedIn": "Your attendance is registered — pending the manager's approval.",
+      "employee": "Employee",
+      "errorTitle": "Could not load",
+      "invalidBody": "This attendance link is invalid, was regenerated, or attendance is not enabled for this business. Ask the manager for the current link.",
+      "invalidTitle": "Invalid link",
+      "leaveInvalid": "Check the leave details: the end date must not precede the start date.",
+      "leaveSent": "Leave request sent — pending the manager's approval.",
+      "leaveSubmit": "Send leave request",
+      "leaveTitle": "Request leave",
+      "loadFailed": "Could not reach the server. Check the connection and try again.",
+      "loading": "Loading…",
+      "pendingHint": "Every registration and request reaches the manager first and counts only after approval.",
+      "pickEmployee": "Pick your name",
+      "retry": "Retry",
+      "shift": "Shift",
+      "submitFailed": "Could not submit. Please try again."
+    },
+    "qr": {
+      "create": "Create attendance link",
+      "hint": "Print the code or share the link: the employee picks their name and registers attendance, and the registration reaches you pending approval. Regenerating the link cancels the old one immediately.",
+      "open": "Open the attendance page",
+      "regenerate": "Regenerate link",
+      "regenerated": "Attendance link regenerated — the old link no longer works.",
+      "title": "Attendance link (QR)"
+    },
+    "selfApproval": {
+      "cancel": "Cancel",
+      "confirm": "Confirm self-approval",
+      "done": "Record approved under the sole-owner exception.",
+      "explain": "You are the only owner of this business, so no second owner exists to approve this record. You can approve it yourself with an explicit confirmation step — the self-approval is recorded in the audit trail.",
+      "title": "Approve a record you created yourself"
+    },
+    "settings": {
+      "annualDays": "Paid annual leave days",
+      "carryoverDays": "Leave carryover cap (days)",
+      "enable": "Enable attendance & leave",
+      "enableHint": "Off by default. When enabled, the attendance & leave tab appears in the employees & payroll workspace and the QR attendance page works.",
+      "leaveDaysHint": "Defaults: 21 annual days and carryover up to 7 days. Leave a field blank to use the default; sick leave has no numeric cap until you set one here.",
+      "sickDays": "Sick leave cap (days)",
+      "sizeTier": "Company size tier",
+      "sizeTierHint": "Visibility and defaults follow the size tier — small companies see the basics only, and every additional feature is activated by its own switch.",
+      "tier": {
+        "large": "Large",
+        "medium": "Medium",
+        "small": "Small"
+      },
+      "title": "Attendance & leave (HR)"
+    },
+    "shift": {
+      "end": "Shift end",
+      "save": "Save shift",
+      "saved": "Shift saved.",
+      "start": "Shift start",
+      "title": "Fixed shift"
+    },
+    "title": "Attendance & leave"
   }
 }

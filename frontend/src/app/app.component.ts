@@ -33,6 +33,7 @@ import { InventoryCountComponent } from './inventory-count.component';
 import { InvoiceDetailDrawerComponent } from './invoice-detail-drawer.component';
 import { PaymentsWorkspaceComponent } from './payments-workspace.component';
 import { AuthScreenComponent } from './auth-screen.component';
+import { AttendancePageComponent } from './attendance-page.component';
 import { ExperienceCenterComponent, isDemoAccessDisabledError } from './experience-center.component';
 import { NotificationsWorkspaceComponent } from './notifications-workspace.component';
 import { transportEnabledFromSettings, transportUnitNameFromSettings } from './transport-settings';
@@ -71,7 +72,7 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
 @Component({
   selector: 'aba-root',
   standalone: true,
-  imports: [CommonModule, FormsModule, PlatformAdminComponent, EmployeePayrollComponent, ReleaseGuideComponent, CustomerWorkspaceComponent, ProductWorkspaceComponent, InventoryMovementLedgerComponent, InventoryCountComponent, PurchasingWorkspaceComponent, CreditNoteIssuanceComponent, AuditEventsWorkspaceComponent, ReportsWorkspaceComponent, AssistantWorkspaceComponent, OverviewWorkspaceComponent, ExpensesWorkspaceComponent, SuppliersWorkspaceComponent, RecurringWorkspaceComponent, IntegrityWorkspaceComponent, TaxesWorkspaceComponent, CustomerOrdersComponent, InvoiceDetailDrawerComponent, PaymentsWorkspaceComponent, AuthScreenComponent, ExperienceCenterComponent, NotificationsWorkspaceComponent, InvoiceDraftEditorComponent, WorkspaceInvitationsComponent, AbaConfirmDialogComponent, AbaCardComponent, AbaMetricCardComponent, AbaQuickAccessCardComponent, AbaSectionHeaderComponent, AbaRecordTableComponent, AbaStateMessageComponent, AbaLoadingLogoComponent, AbaSkeletonComponent, AbaDateRangeComponent, AbaFilterBarComponent, AbaSearchFieldComponent, AbaIconComponent, AbaMobileAppHeaderComponent, AbaDeferPlaceholderComponent],
+  imports: [CommonModule, FormsModule, PlatformAdminComponent, EmployeePayrollComponent, ReleaseGuideComponent, CustomerWorkspaceComponent, ProductWorkspaceComponent, InventoryMovementLedgerComponent, InventoryCountComponent, PurchasingWorkspaceComponent, CreditNoteIssuanceComponent, AuditEventsWorkspaceComponent, ReportsWorkspaceComponent, AssistantWorkspaceComponent, OverviewWorkspaceComponent, ExpensesWorkspaceComponent, SuppliersWorkspaceComponent, RecurringWorkspaceComponent, IntegrityWorkspaceComponent, TaxesWorkspaceComponent, CustomerOrdersComponent, InvoiceDetailDrawerComponent, PaymentsWorkspaceComponent, AuthScreenComponent, AttendancePageComponent, ExperienceCenterComponent, NotificationsWorkspaceComponent, InvoiceDraftEditorComponent, WorkspaceInvitationsComponent, AbaConfirmDialogComponent, AbaCardComponent, AbaMetricCardComponent, AbaQuickAccessCardComponent, AbaSectionHeaderComponent, AbaRecordTableComponent, AbaStateMessageComponent, AbaLoadingLogoComponent, AbaSkeletonComponent, AbaDateRangeComponent, AbaFilterBarComponent, AbaSearchFieldComponent, AbaIconComponent, AbaMobileAppHeaderComponent, AbaDeferPlaceholderComponent],
   template: `
     <div class="shell" [class.auth-shell]="!signedIn" [class.english]="language === 'en'" [class.keyboard-open]="keyboardOpen" [attr.lang]="language" [attr.dir]="language === 'ar' ? 'rtl' : 'ltr'" (keydown.escape)="closeMobileMoreOnEscape()">
       @if (initialized && signedIn && !startupFailed && !setupNeeded) {
@@ -85,7 +86,9 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
           <button class="secondary" type="button" (click)="dismissAppUpdate()">{{ t('ui.m_1gc2kb4') }}</button>
         </aside>
       }
-      @if (!initialized || startupFailed || setupNeeded || !signedIn) {
+      @if (attendanceToken) {
+        <aba-attendance-page [token]="attendanceToken" [language]="language" />
+      } @else if (!initialized || startupFailed || setupNeeded || !signedIn) {
         @if (experienceCenterOpen) {
           <aba-experience-center
             [loading]="loading"
@@ -1066,6 +1069,23 @@ export class AppComponent implements OnInit, OnDestroy {
   startupFailed = false;
   setupNeeded = false;
   signedIn = false;
+  // C7 (3A-257): the public QR attendance page lives OUTSIDE the
+  // signed-in shell — /attendance/<token> renders it instead of the
+  // auth screen or the workspace, whatever the sign-in state is.
+  readonly attendanceToken: string | null = (() => {
+    let match: RegExpMatchArray | null = null;
+    try {
+      match = window.location.pathname.match(/^\/attendance\/([^/]+)$/);
+    } catch {
+      return null;
+    }
+    if (!match) return null;
+    try {
+      return decodeURIComponent(match[1]);
+    } catch {
+      return null;
+    }
+  })();
   platformAdminAvailable = false;
   signingUp = false;
   // 3A-965 EXC: the Experience Center is a signed-out view state of
