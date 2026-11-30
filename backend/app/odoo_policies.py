@@ -25,14 +25,33 @@ comes from the D4 study (``d4-odoo-study.md``) or the Phase 3 plan:
   so they are skipped as unnamed drafts by the 3A-2 rule, not
   voided. An unknown state fails loudly; the sync never guesses
   a status.
+- POS state map (3B-1, scan report `3b1-pos-field-scan.md`):
+  draft -> draft, paid -> confirmed, done -> fulfilled,
+  cancel -> cancelled — verified live with synthetic orders on
+  the demo instance. There is NO ``invoiced`` POS state in
+  Odoo 19 (invoicing is ``invoice_status`` + ``is_invoiced``);
+  refund orders (``is_refund=True``) are seen, never imported
+  (negative header total, negative quantities — they would
+  violate Hasso's nonnegative-totals and quantity CHECKs);
+  unnamed drafts (name ``'/'``) are skipped like invoice
+  drafts; lines with ``qty <= 0`` are skipped (a zero-qty line
+  is legal in Odoo and would violate Hasso's quantity CHECK).
+  A POS order has no ``amount_untaxed`` header field, so the
+  subtotal is derived as the sum of the imported lines'
+  ``price_subtotal``; the line description is
+  ``full_product_name`` with fallback to the product display
+  name (the line ``name`` is only the line number).
 - Money: Odoo floats -> Decimal with ROUND_HALF_UP (2dp money,
   3dp quantity). The invoice ``discount_total`` has no header field
   in Odoo — it is computed from the lines (quantity x unit price x
   discount %) and is informational only: the discount is already
-  inside ``price_subtotal``/``amount_untaxed``.
+  inside ``price_subtotal``/``amount_untaxed``. The POS
+  ``discount_total`` is computed the same way from its lines.
 - Dates: Odoo dates ("2026-11-28") become datetimes at midnight
   UTC. (Business-timezone midnight is a later refinement; the
   study records midnight in the business timezone as the target.)
+  Odoo datetimes ("2026-11-30 08:30:56", stored UTC) become
+  aware UTC datetimes as-is.
 - Currency: ``currency_id`` arrives as [id, "USD"] — the name IS
   the ISO code. A missing currency fails loudly; money is never
   synced without its currency.
@@ -77,6 +96,21 @@ KNOWN_PAYMENT_STATES = frozenset(
         "blocked",
     }
 )
+
+#: Odoo POS order state -> Hasso CustomerOrder.status map. 3B-1
+#: (scan report ``3b1-pos-field-scan.md``): draft -> draft,
+#: paid -> confirmed, done -> fulfilled, cancel -> cancelled —
+#: verified live on the demo instance with synthetic orders.
+#: There is NO ``invoiced`` POS state in Odoo 19: invoicing is
+#: tracked by ``invoice_status`` / ``is_invoiced`` instead, so
+#: no such value is mapped here. The Hasso CHECK accepts only
+#: draft / confirmed / fulfilled / cancelled.
+POS_ORDER_STATE_MAP = {
+    "draft": "draft",
+    "paid": "confirmed",
+    "done": "fulfilled",
+    "cancel": "cancelled",
+}
 
 
 class OdooPolicyError(ValueError):
@@ -181,6 +215,42 @@ def map_invoice_state(state: object) -> str:
     )
 
 
+def map_pos_order_state(state: object) -> str:
+    """Odoo ``pos.order.state`` -> Hasso CustomerOrder.status.
+
+    3B-1: draft -> draft, paid -> confirmed, done -> fulfilled,
+    cancel -> cancelled — verified live on the demo instance with
+    synthetic orders; an unknown state raises instead of guessing.
+    The Hasso CHECK accepts only draft / confirmed / fulfilled /
+    cancelled. ``is_refund`` is deliberately NOT an input here:
+    refund orders are seen, never imported (the sync skips them
+    before mapping), so a paid refund never becomes a confirmed
+    order.
+    """
+    if isinstance(state, str) and state in POS_ORDER_STATE_MAP:
+        return POS_ORDER_STATE_MAP[state]
+    raise OdooPolicyError(
+        f"unknown Odoo POS order state '{state}'; refusing to guess "
+        "a Hasso status (map verified in 3B-1)"
+    )
+
+
+def pos_order_line_description(line: dict) -> str:
+    """One POS line's Hasso description: ``full_product_name``
+    first (the product display name the POS UI sets), falling back
+    to the product many2one display name when it is empty. The
+    line ``name`` is only the line number (``'000001'``) and is
+    NEVER a description. Returns "" when neither is present;
+    truncation at 300 chars happens in the sync mapping."""
+    name = line.get("full_product_name")
+    if isinstance(name, str) and name.strip():
+        return name.strip()
+    product_name = many2one_name(line.get("product_id"))
+    if product_name:
+        return product_name.strip()
+    return ""
+
+
 def currency_code(value: object) -> str:
     """Odoo currency many2one [id, "USD"] -> "USD". The name IS the
     ISO code (study section 3). Missing/invalid -> loud refusal."""
@@ -231,5 +301,22 @@ def odoo_date_to_datetime(value: object) -> datetime | None:
     except ValueError as exc:
         raise OdooPolicyError(
             f"cannot parse Odoo date {value!r} as YYYY-MM-DD"
+        ) from exc
+    return parsed.replace(tzinfo=UTC)
+
+
+def odoo_datetime_to_datetime(value: object) -> datetime | None:
+    """Odoo datetime "2026-11-30 08:30:56" -> aware UTC datetime.
+    Odoo stores datetimes in UTC; the string carries no offset,
+    so it is taken as UTC as-is. ``False``/``None``/empty ->
+    None."""
+    if not value or not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.strptime(value.strip(), "%Y-%m-%d %H:%M:%S")
+    except ValueError as exc:
+        raise OdooPolicyError(
+            f"cannot parse Odoo datetime {value!r} as "
+            "YYYY-MM-DD HH:MM:SS"
         ) from exc
     return parsed.replace(tzinfo=UTC)

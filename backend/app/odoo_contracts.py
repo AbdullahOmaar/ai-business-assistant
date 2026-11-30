@@ -17,6 +17,11 @@ far more fields than the connector uses (158 on ``res.partner``
 alone), so extra live fields are not deviations. A pinned field
 that is missing or whose type changed IS a deviation and fails
 the connection loudly.
+
+The POS entries (``pos.order`` / ``pos.order.line``) come from the
+3B-1 field scan (``3b1-pos-field-scan.md``), whose facts are live
+``fields_get`` reads on the demo instance after installing
+``point_of_sale`` — same rule as the D4 entries, same date.
 """
 from __future__ import annotations
 
@@ -97,6 +102,48 @@ MODEL_CONTRACTS: dict[str, dict[str, str]] = {
         "tax_ids": "many2many",
         "display_type": "selection",
         "move_id": "many2one",
+    },
+    # POS orders (3B-1 scan, `3b1-pos-field-scan.md` — live fields_get
+    # after installing point_of_sale on the demo instance, Odoo 19):
+    # 84 live fields on pos.order, 41 on pos.order.line; only the
+    # fields the sync reads are pinned. `lines` is the one2many the
+    # sync reads for the batched line fetch (the invoice pattern).
+    "pos.order": {
+        "id": "integer",
+        "name": "char",
+        "state": "selection",
+        "date_order": "datetime",
+        "partner_id": "many2one",
+        "company_id": "many2one",
+        "currency_id": "many2one",
+        "session_id": "many2one",
+        "config_id": "many2one",
+        "amount_tax": "monetary",
+        "amount_total": "monetary",
+        "amount_paid": "monetary",
+        "amount_return": "monetary",
+        "is_refund": "boolean",
+        "invoice_status": "selection",
+        "is_invoiced": "boolean",
+        "account_move": "many2one",
+        "to_invoice": "boolean",
+        "pos_reference": "char",
+        "write_date": "datetime",
+        "lines": "one2many",
+    },
+    "pos.order.line": {
+        "id": "integer",
+        "order_id": "many2one",
+        "name": "char",
+        "full_product_name": "char",
+        "product_id": "many2one",
+        "qty": "float",
+        "price_unit": "float",
+        "discount": "float",
+        "price_subtotal": "monetary",
+        "price_subtotal_incl": "monetary",
+        "company_id": "many2one",
+        "write_date": "datetime",
     },
 }
 

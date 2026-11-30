@@ -16,7 +16,10 @@ from app.odoo_policies import (
     currency_code,
     line_discount_amount,
     map_invoice_state,
+    map_pos_order_state,
     money_decimal,
+    odoo_datetime_to_datetime,
+    pos_order_line_description,
     quantity_decimal,
 )
 
@@ -97,3 +100,82 @@ def test_known_payment_states_are_documented_not_mapped():
         "blocked",
     }
     assert map_invoice_state("posted") == "issued"
+
+
+# ---------------------------------------------------------------------------
+# POS order state map (3B-1): draft/paid/done/cancel only. There is NO
+# "invoiced" POS state in Odoo 19 — invoicing is invoice_status +
+# is_invoiced — so no such value is mapped.
+# ---------------------------------------------------------------------------
+
+
+def test_pos_state_map_is_closed_to_four_values():
+    assert map_pos_order_state("draft") == "draft"
+    assert map_pos_order_state("paid") == "confirmed"
+    assert map_pos_order_state("done") == "fulfilled"
+    assert map_pos_order_state("cancel") == "cancelled"
+
+
+def test_pos_unknown_state_refuses_instead_of_guessing():
+    for bad in ("invoiced", "posted", "open", "", None, 42):
+        with pytest.raises(OdooPolicyError):
+            map_pos_order_state(bad)
+
+
+# ---------------------------------------------------------------------------
+# odoo_datetime_to_datetime — Odoo datetimes are stored UTC.
+# ---------------------------------------------------------------------------
+
+
+def test_odoo_datetime_parses_as_utc():
+    from datetime import UTC, datetime
+
+    assert odoo_datetime_to_datetime("2026-11-30 08:30:56") == datetime(
+        2026, 11, 30, 8, 30, 56, tzinfo=UTC
+    )
+    assert odoo_datetime_to_datetime(False) is None
+    assert odoo_datetime_to_datetime(None) is None
+    assert odoo_datetime_to_datetime("") is None
+
+
+def test_odoo_datetime_refuses_a_bad_format():
+    with pytest.raises(OdooPolicyError):
+        odoo_datetime_to_datetime("2026-11-30")
+    with pytest.raises(OdooPolicyError):
+        odoo_datetime_to_datetime("not a datetime")
+
+
+# ---------------------------------------------------------------------------
+# pos_order_line_description — full_product_name first, product
+# display name as fallback; the line "name" is only the line
+# number and is NEVER a description.
+# ---------------------------------------------------------------------------
+
+
+def test_pos_line_description_prefers_full_product_name():
+    line = {
+        "name": "000001",
+        "full_product_name": "[FURN_0009] Wall Shelf Unit",
+        "product_id": [55, "[FURN_0009] Wall Shelf Unit"],
+    }
+    assert (
+        pos_order_line_description(line) == "[FURN_0009] Wall Shelf Unit"
+    )
+
+
+def test_pos_line_description_falls_back_to_the_product_name():
+    line = {
+        "name": "000002",
+        "full_product_name": False,
+        "product_id": [56, "[FURN_0008] Small Shelf"],
+    }
+    assert pos_order_line_description(line) == "[FURN_0008] Small Shelf"
+
+
+def test_pos_line_description_is_empty_when_nothing_is_named():
+    assert (
+        pos_order_line_description(
+            {"name": "000003", "full_product_name": False, "product_id": False}
+        )
+        == ""
+    )

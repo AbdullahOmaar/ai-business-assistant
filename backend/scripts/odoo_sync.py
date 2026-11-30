@@ -37,9 +37,17 @@ from app.models import (
     Business,
     BusinessSetting,
     Customer,
+    CustomerOrder,
+    CustomerOrderLine,
+    Department,
+    Employee,
+    Expense,
     Invoice,
     InvoiceLine,
     OdooLink,
+    PayrollRecord,
+    Product,
+    Team,
 )
 from app.odoo_client import OdooError
 from app.odoo_money import OdooMoneyError
@@ -52,10 +60,24 @@ _SYNC_TABLES = [
     Business.__table__,
     BusinessSetting.__table__,
     Customer.__table__,
+    Department.__table__,
+    Team.__table__,
+    Employee.__table__,
+    Expense.__table__,
+    PayrollRecord.__table__,
+    Product.__table__,
     Invoice.__table__,
     InvoiceLine.__table__,
+    CustomerOrder.__table__,
+    CustomerOrderLine.__table__,
     OdooLink.__table__,
 ]
+# NOTE (3B-1): Department/Team/Employee/Expense/PayrollRecord/Product
+# are here only as the FK closure of the sync tables — migration 0030
+# (C7) added invoices.driver_employee_id -> employees and
+# invoices.transport_entitlement_payroll_id -> payroll_records, and
+# invoice_lines.product_id -> products. The sync itself never reads
+# or writes these tables.
 
 
 def _read_access_file(path: str) -> dict[str, str]:

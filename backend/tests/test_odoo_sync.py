@@ -15,7 +15,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 
 from app.models import (
@@ -23,6 +23,8 @@ from app.models import (
     Business,
     BusinessSetting,
     Customer,
+    CustomerOrder,
+    CustomerOrderLine,
     Invoice,
     InvoiceLine,
     OdooLink,
@@ -158,10 +160,12 @@ def _line(
 class FakeOdoo:
     """In-memory Odoo serving search_count/search_read/read."""
 
-    def __init__(self, partners, moves, lines):
+    def __init__(self, partners, moves, lines, orders=None, pos_lines=None):
         self.partners = {row["id"]: row for row in partners}
         self.moves = {row["id"]: row for row in moves}
         self.lines = {row["id"]: row for row in lines}
+        self.orders = {row["id"]: row for row in (orders or [])}
+        self.pos_lines = {row["id"]: row for row in (pos_lines or [])}
         self.log: list = []
         self.handshake_error: Exception | None = None
 
@@ -197,6 +201,8 @@ class FakeOdoo:
             "res.partner": self.partners,
             "account.move": self.moves,
             "account.move.line": self.lines,
+            "pos.order": self.orders,
+            "pos.order.line": self.pos_lines,
         }[model]
         if method == "search_count":
             return len(self._apply_domain(list(table.values()), args[0]))
@@ -342,6 +348,8 @@ def _make_session(tmp_path: Path):
             Customer.__table__,
             Invoice.__table__,
             InvoiceLine.__table__,
+            CustomerOrder.__table__,
+            CustomerOrderLine.__table__,
             OdooLink.__table__,
         ],
     )
@@ -949,3 +957,403 @@ def test_invoice_deletion_absorbed_by_skip_slack_is_detected(tmp_path):
         diff.action == "link_missing" and diff.odoo_id == 2
         for diff in second.diffs
     )
+
+
+# ---------------------------------------------------------------------------
+# 3B-1 — POS orders (scan report 3b1-pos-field-scan.md)
+# ---------------------------------------------------------------------------
+
+
+def _pos_order(
+    odoo_id,
+    name,
+    partner_id,
+    *,
+    state="paid",
+    is_refund=False,
+    currency="USD",
+    tax="0",
+    total="0",
+    write_date="2026-11-30 08:30:44",
+    line_ids=None,
+):
+    return {
+        "id": odoo_id,
+        "name": name,
+        "state": state,
+        "date_order": "2026-11-30 08:30:56",
+        "partner_id": [partner_id, f"Partner {partner_id}"]
+        if partner_id
+        else False,
+        "company_id": [1, "My Company (San Francisco)"],
+        "currency_id": [1, currency],
+        "session_id": [1, "Furniture Shop/Demo/01"],
+        "config_id": [1, "Furniture Shop"],
+        "amount_tax": float(tax),
+        "amount_total": float(total),
+        "amount_paid": float(total) if state in ("paid", "done") else 0.0,
+        "amount_return": 0.0,
+        "is_refund": is_refund,
+        "invoice_status": "invoiced" if state == "done" else "to_invoice",
+        "is_invoiced": state == "done",
+        "account_move": False,
+        "to_invoice": False,
+        "pos_reference": f"REF-{odoo_id}",
+        "write_date": write_date,
+        "lines": line_ids or [],
+    }
+
+
+def _pos_line(
+    line_id,
+    order_id,
+    name,
+    *,
+    full_name=False,
+    product_id=False,
+    qty=1,
+    price="0",
+    subtotal="0",
+    discount=0,
+):
+    return {
+        "id": line_id,
+        "order_id": [order_id, f"Order {order_id}"],
+        "name": name,
+        "full_product_name": full_name,
+        "product_id": product_id,
+        "qty": float(qty),
+        "price_unit": float(price),
+        "discount": float(discount),
+        "price_subtotal": float(subtotal),
+        "price_subtotal_incl": float(subtotal),
+        "company_id": [1, "My Company (San Francisco)"],
+        "write_date": "2026-11-30 08:30:44",
+    }
+
+
+def _demo_pos_fake() -> FakeOdoo:
+    """POS fake shaped like the live 3B-1 spike data: one order per
+    state, a refund, an unnamed draft, a zero-qty line, a
+    long-description line, and an order whose partner is not a
+    synced customer."""
+    partners = [
+        _partner(9, "Acme Corporation", rank=14),
+        _partner(30, "Nobody Supplier", rank=0),
+    ]
+    orders = [
+        _pos_order(
+            1,
+            "Furniture Shop - 000001",
+            False,
+            state="done",
+            total="4.81",
+            line_ids=[301, 302],
+        ),
+        _pos_order(
+            7, "/", False, state="draft", total="5.00", line_ids=[303]
+        ),
+        _pos_order(
+            9,
+            "Furniture Shop - 000007",
+            9,
+            state="paid",
+            total="21.00",
+            line_ids=[304, 305],
+        ),
+        _pos_order(
+            10,
+            "Furniture Shop - 000008",
+            9,
+            state="done",
+            total="7.50",
+            line_ids=[306],
+        ),
+        _pos_order(
+            11, "/", False, state="cancel", total="2.00", line_ids=[307]
+        ),
+        _pos_order(
+            12,
+            "Furniture Shop - 000007 REFUND",
+            9,
+            state="paid",
+            is_refund=True,
+            total="-21.00",
+            line_ids=[308, 309],
+        ),
+        _pos_order(
+            13,
+            "Furniture Shop - 000011",
+            False,
+            state="paid",
+            total="0.00",
+            line_ids=[310],
+        ),
+        _pos_order(
+            14,
+            "Furniture Shop - 000014",
+            30,
+            state="done",
+            total="9.99",
+            line_ids=[311],
+        ),
+    ]
+    pos_lines = [
+        _pos_line(
+            301, 1, "000001", product_id=[55, "[FURN_7777] Office Chair"],
+            qty=1, price="1.98", subtotal="1.98",
+        ),
+        _pos_line(
+            302, 1, "000002", product_id=[56, "[FURN_8888] Office Lamp"],
+            qty=1, price="2.83", subtotal="2.83",
+        ),
+        _pos_line(
+            303, 7, "000001", product_id=[55, "[FURN_7777] Office Chair"],
+            qty=1, price="5.00", subtotal="5.00",
+        ),
+        _pos_line(
+            304, 9, "000001", product_id=[55, "[FURN_7777] Office Chair"],
+            qty=2, price="10.00", subtotal="18.00", discount=10,
+        ),
+        _pos_line(
+            305, 9, "000002", product_id=[56, "[FURN_8888] Office Lamp"],
+            qty=1, price="3.00", subtotal="3.00",
+        ),
+        _pos_line(
+            306, 10, "000001", full_name="X" * 350,
+            product_id=[161, "3B1-LONG " + "x" * 340],
+            qty=1, price="7.50", subtotal="7.50",
+        ),
+        _pos_line(
+            307, 11, "000001", product_id=[56, "[FURN_8888] Office Lamp"],
+            qty=1, price="2.00", subtotal="2.00",
+        ),
+        _pos_line(
+            308, 12, "000001", product_id=[55, "[FURN_7777] Office Chair"],
+            qty=-2, price="10.00", subtotal="18.00", discount=10,
+        ),
+        _pos_line(
+            309, 12, "000002", product_id=[56, "[FURN_8888] Office Lamp"],
+            qty=-1, price="3.00", subtotal="3.00",
+        ),
+        _pos_line(
+            310, 13, "000001", product_id=[55, "[FURN_7777] Office Chair"],
+            qty=0, price="4.00", subtotal="0.00",
+        ),
+        _pos_line(
+            311, 14, "000001", product_id=[55, "[FURN_7777] Office Chair"],
+            qty=1, price="9.99", subtotal="9.99",
+        ),
+    ]
+    return FakeOdoo(partners, [], [], orders, pos_lines)
+
+
+def _pos_orders(session, business_id):
+    return {
+        order.order_number: order
+        for order in session.scalars(
+            select(CustomerOrder).where(
+                CustomerOrder.business_id == business_id
+            )
+        )
+    }
+
+
+def test_pos_full_sync_creates_orders_and_matches_counts(tmp_path):
+    session = _make_session(tmp_path)
+    business = _business(session)
+    fake = _demo_pos_fake()
+    report = sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+
+    assert report.matched
+    assert report.pos_orders.odoo_total == 8
+    assert report.pos_orders.created == 4
+    assert report.pos_orders.skipped == 3
+    assert report.pos_orders.refunds_seen == 1
+    assert report.lines_filtered == 1  # the zero-qty line
+    assert report.pos_orders.linked_total == 4
+    assert report.pos_orders.skipped_total == 3
+
+    orders = _pos_orders(session, business.id)
+    assert sorted(orders) == [
+        "Furniture Shop - 000001",
+        "Furniture Shop - 000007",
+        "Furniture Shop - 000008",
+        "Furniture Shop - 000011",
+    ]
+    # The cancelled '/' draft is skipped like every unnamed
+    # draft (same rule as invoices, 3A-2): Hasso's order_number
+    # is unique per business, so an unnamed order has no number
+    # to sync under — its final state does not change that.
+
+    walk_in = orders["Furniture Shop - 000001"]
+    assert walk_in.status == "fulfilled"
+    assert walk_in.customer_id is None  # walk-in, no partner
+    assert walk_in.subtotal == Decimal("4.81")
+    assert walk_in.total == Decimal("4.81")
+    # sqlite strips tzinfo on read-back (PostgreSQL keeps it) —
+    # compare the wall-clock value.
+    assert walk_in.created_at.replace(tzinfo=None) == datetime(
+        2026, 11, 30, 8, 30, 56
+    )
+    assert len(walk_in.lines) == 2
+    # The line "name" is only the line number: the description
+    # comes from the product display name (fallback path).
+    assert walk_in.lines[0].description == "[FURN_7777] Office Chair"
+
+    paid = orders["Furniture Shop - 000007"]
+    assert paid.status == "confirmed"
+    assert paid.customer_id is not None
+    assert paid.subtotal == Decimal("21.00")
+    assert paid.discount_total == Decimal("2.00")
+    assert paid.total == Decimal("21.00")
+    assert len(paid.lines) == 2
+
+    invoiced = orders["Furniture Shop - 000008"]
+    assert invoiced.status == "fulfilled"
+    assert len(invoiced.lines[0].description) == 300  # cut, not guessed
+
+    zero = orders["Furniture Shop - 000011"]
+    assert zero.status == "confirmed"
+    assert zero.total == Decimal("0.00")
+    assert len(zero.lines) == 0  # the zero-qty line was filtered out
+
+    # The refund is seen, never imported — no order carries its
+    # negative total, and no negative quantity ever reaches Hasso.
+    assert "Furniture Shop - 000007 REFUND" not in orders
+    assert (
+        session.scalar(
+            select(CustomerOrder).where(
+                CustomerOrder.business_id == business.id,
+                CustomerOrder.total < 0,
+            )
+        )
+        is None
+    )
+    actions = {(d.entity, d.action) for d in report.diffs}
+    assert ("pos_order", "refund_seen") in actions
+    assert (
+        session.scalar(
+            select(OdooLink).where(
+                OdooLink.business_id == business.id,
+                OdooLink.entity_type == "pos_order",
+            )
+        )
+        is not None
+    )
+    assert (
+        session.scalar(
+            select(func.count())
+            .select_from(OdooLink)
+            .where(
+                OdooLink.business_id == business.id,
+                OdooLink.entity_type == "pos_order",
+            )
+        )
+        == 4
+    )
+
+
+def test_pos_second_run_has_empty_diff_and_no_duplicates(tmp_path):
+    session = _make_session(tmp_path)
+    business = _business(session)
+    fake = _demo_pos_fake()
+    first = sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+    assert first.matched and first.diffs
+    second = sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+    assert second.matched
+    assert second.diffs == []
+    assert second.pos_orders.created == 0
+    assert len(_pos_orders(session, business.id)) == 4
+
+
+def test_pos_incremental_draft_then_paid_syncs(tmp_path):
+    # The unnamed draft is skipped in run 1; paying it assigns
+    # the number and moves write_date, so run 2 links it.
+    session = _make_session(tmp_path)
+    business = _business(session)
+    fake = _demo_pos_fake()
+    first = sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+    assert first.matched
+    assert first.pos_orders.skipped == 3
+    fake.orders[7]["name"] = "Furniture Shop - 000015"
+    fake.orders[7]["state"] = "paid"
+    fake.orders[7]["amount_paid"] = 5.0
+    fake.orders[7]["write_date"] = "2026-11-30 09:00:00"
+    second = sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+    assert second.matched
+    assert second.pos_orders.created == 1
+    # `skipped` counts what THIS run did: only order 7 was fetched
+    # (watermark), so the two still-skipped rows are not re-counted
+    # here — they live in skipped_total.
+    assert second.pos_orders.skipped == 0
+    assert second.pos_orders.skipped_total == 2
+    assert second.pos_orders.linked_total == 5
+    orders = _pos_orders(session, business.id)
+    assert orders["Furniture Shop - 000015"].status == "confirmed"
+    assert orders["Furniture Shop - 000015"].total == Decimal("5.00")
+
+
+def test_pos_unknown_state_refuses_loudly(tmp_path):
+    session = _make_session(tmp_path)
+    business = _business(session)
+    fake = _demo_pos_fake()
+    fake.orders[9]["state"] = "weird"
+    with pytest.raises(OdooPolicyError):
+        sync_business(session, business_id=business.id, client=fake)
+
+
+def test_pos_deletion_absorbed_by_skip_slack_is_detected(tmp_path):
+    # Same hole as invoices (AB-T-ODO-015): run 1 has two skipped
+    # rows (slack 2), so deleting one synced order between runs
+    # leaves the remainder >= 0 — the per-row existence check
+    # must fail the run and name the missing id.
+    session = _make_session(tmp_path)
+    business = _business(session)
+    fake = _demo_pos_fake()
+    first = sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+    assert first.matched
+    assert first.pos_orders.skipped_total == 3
+    assert first.pos_orders.missing_links == ()
+    del fake.orders[9]  # Furniture Shop - 000007 — synced in run 1
+    second = sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+    assert second.pos_orders.odoo_total == 7
+    assert second.pos_orders.linked_total == 4
+    assert second.pos_orders.skipped_total == 2
+    assert second.pos_orders.missing_links == (9,)
+    assert second.pos_orders.matched is False
+    assert second.matched is False
+    assert any(
+        diff.action == "link_missing" and diff.odoo_id == 9
+        for diff in second.diffs
+    )
+
+
+def test_pos_watermark_and_summary_persist(tmp_path):
+    session = _make_session(tmp_path)
+    business = _business(session)
+    fake = _demo_pos_fake()
+    sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+    values = {
+        row.setting_key: row.setting_value
+        for row in session.scalars(
+            select(BusinessSetting).where(
+                BusinessSetting.business_id == business.id
+            )
+        )
+    }
+    assert values["odoo.watermark.pos.order"] == "2026-11-30 08:30:44"
+    import json
+
+    summary = json.loads(values["odoo.last_sync_report"])
+    assert summary["matched"] is True
+    assert summary["pos_orders"]["linked_total"] == 4
+    assert summary["pos_orders"]["refunds_seen_total"] == 1
