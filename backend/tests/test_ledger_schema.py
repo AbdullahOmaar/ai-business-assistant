@@ -10,8 +10,9 @@ these tests pin the database contract from section 2 of
   FKs, source-event / idempotency uniqueness, status/type domains);
 - the fixed template v1.0 seed: exactly 9 accounts, idempotent,
   per-business, with inventory/COGS/FX deferred by decision;
-- migration 0028: single head on top of 0027, and its offline SQL
-  creates/drops exactly the three tables (the live PostgreSQL
+- migration 0028: single head on top of 0027 at C1 time (C7 moved
+  the head to 0029, pinned in the head test below), and its offline
+  SQL creates/drops exactly the three tables (the live PostgreSQL
   upgrade + ``alembic check`` run in CI);
 - migration 0029 (products.reorder_point repair, live /products 500):
   the new single head, on top of 0028.
@@ -334,6 +335,23 @@ def test_seed_is_idempotent_and_business_scoped(session) -> None:
 
 
 # --- migration 0028 -------------------------------------------------------
+# C7 (3A-257) added migration 0029 on top of 0028, so the single head
+# moved: the chain below is pinned at 0029, with 0028's link to 0027
+# still asserted so the chain stays linear and unbranched.
+
+
+def test_migration_0029_is_the_single_head_on_top_of_0028() -> None:
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    config = Config()
+    config.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
+    script = ScriptDirectory.from_config(config)
+    assert script.get_heads() == ["0029_hr_employee_lifecycle"]
+    revision = script.get_revision("0029_hr_employee_lifecycle")
+    assert revision.down_revision == "0028_ledger_schema"
+    ledger = script.get_revision("0028_ledger_schema")
+    assert ledger.down_revision == "0027_byok_keys"
 
 
 def _offline_sql(*args: str) -> str:
