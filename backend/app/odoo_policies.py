@@ -109,6 +109,9 @@ PRODUCT_NAME_CAP = 160
 PRODUCT_DESCRIPTION_CAP = 1000
 PRODUCT_SKU_CAP = 80
 PRODUCT_UNIT_CAP = 32
+#: Employee free-text caps (3B-4): department + job_title share
+#: the Hasso 120-char cap (models/people.py).
+EMPLOYEE_TEXT_CAP = 120
 
 #: Odoo state -> Hasso Invoice.status map. CLOSED in 3A-3 with
 #: synthetic data on the demo instance (spike report

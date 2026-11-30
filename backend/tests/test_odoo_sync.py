@@ -27,6 +27,7 @@ from app.models import (
     Customer,
     CustomerOrder,
     CustomerOrderLine,
+    Employee,
     Invoice,
     InvoiceLine,
     OdooLink,
@@ -180,6 +181,8 @@ class FakeOdoo:
         uoms=None,
         purchase_orders=None,
         purchase_lines=None,
+        employees=None,
+        versions=None,
     ):
         self.partners = {row["id"]: row for row in partners}
         self.moves = {row["id"]: row for row in moves}
@@ -195,6 +198,8 @@ class FakeOdoo:
         self.purchase_lines = {
             row["id"]: row for row in (purchase_lines or [])
         }
+        self.employees = {row["id"]: row for row in (employees or [])}
+        self.versions = {row["id"]: row for row in (versions or [])}
         self.log: list = []
         self.handshake_error: Exception | None = None
 
@@ -237,6 +242,8 @@ class FakeOdoo:
             "uom.uom": self.uoms,
             "purchase.order": self.purchase_orders,
             "purchase.order.line": self.purchase_lines,
+            "hr.employee": self.employees,
+            "hr.version": self.versions,
         }[model]
         if method == "search_count":
             return len(self._apply_domain(list(table.values()), args[0]))
@@ -389,6 +396,7 @@ def _make_session(tmp_path: Path):
             Supplier.__table__,
             PurchaseOrder.__table__,
             PurchaseOrderLine.__table__,
+            Employee.__table__,
             OdooLink.__table__,
         ],
     )
@@ -2359,3 +2367,287 @@ def test_purchase_watermark_and_summary_persist(tmp_path):
     assert summary["suppliers"]["linked_total"] == 2
     assert summary["purchase_orders"]["linked_total"] == 12
     assert summary["purchase_orders"]["bills_seen_total"] == 3
+
+
+# 3B-4 — Employees (scan report 3b4-hr-field-scan.md)
+# ---------------------------------------------------------------------------
+
+
+def _employee(
+    odoo_id,
+    name,
+    version_id,
+    *,
+    email=None,
+    phone="+1 555-555-5555",
+    mobile=False,
+    department=None,
+    job=None,
+    job_title=None,
+    active=True,
+    write_date="2026-11-30 12:07:04",
+):
+    # Only the pinned contract fields. email=False means no
+    # work_email (NULL); email=None generates a default.
+    return {
+        "id": odoo_id,
+        "name": name,
+        "work_email": (
+            False if email is False else (email or f"emp{odoo_id}@example.test")
+        ),
+        "work_phone": phone,
+        "mobile_phone": mobile,
+        "department_id": department,
+        "job_id": job,
+        "job_title": (
+            job_title if job_title is not None else (job[1] if job else False)
+        ),
+        "active": active,
+        "current_version_id": (
+            [version_id, f"Version {version_id}"] if version_id else False
+        ),
+        "write_date": write_date,
+    }
+
+
+def _version(version_id, employee_id, *, wage="0",
+             write_date="2026-11-30 12:07:04"):
+    # Only the pinned contract fields.
+    return {
+        "id": version_id,
+        "employee_id": (
+            [employee_id, f"Employee {employee_id}"] if employee_id else False
+        ),
+        "wage": float(wage),
+        "currency_id": [1, "USD"],
+        "write_date": write_date,
+    }
+
+
+def _demo_hr_fake() -> FakeOdoo:
+    """HR fake shaped like the live 3B-4 shaped data: a normal
+    employee, an inactive one, one with no work_email, one with
+    a duplicate work_email, one with wage 0, one with a >160-char
+    name, and one with no current version."""
+    employees = [
+        _employee(
+            1,
+            "Mitchell Admin",
+            1,
+            email="admin@example.com",
+            department=[2, "Management"],
+            job=[1, "Chief Technical Officer"],
+        ),
+        _employee(
+            2,
+            "Hasso Inactive Tester",
+            24,
+            email="inactive.tester@example.test",
+            department=[4, "Management / Sales"],
+            job=[5, "Sales Representative"],
+            active=False,
+        ),
+        _employee(
+            3,
+            "Hasso Noemail Tester",
+            25,
+            email=False,
+            job=[5, "Sales Representative"],
+            job_title=False,
+        ),
+        _employee(
+            4,
+            "Hasso Dupemail Tester",
+            26,
+            email="admin@example.com",
+        ),
+        _employee(5, "Eli Lambert", 9),
+        _employee(
+            6,
+            "Hasso Longname Tester " + "X" * 150,
+            27,
+            email="longname.tester@example.test",
+        ),
+        _employee(
+            7,
+            "No Version Tester",
+            False,
+            email="noversion@example.test",
+        ),
+    ]
+    versions = [
+        _version(1, 1, wage="7540"),
+        _version(9, 5, wage="0"),
+        _version(24, 2, wage="4200"),
+        _version(25, 3, wage="3100"),
+        _version(26, 4, wage="2900"),
+        _version(27, 6, wage="3500"),
+    ]
+    return FakeOdoo([], [], [], employees=employees, versions=versions)
+
+
+def _employees(session, business_id):
+    return {
+        employee.name: employee
+        for employee in session.scalars(
+            select(Employee).where(Employee.business_id == business_id)
+        )
+    }
+
+
+def test_employees_full_sync_creates_and_matches_counts(tmp_path):
+    session = _make_session(tmp_path)
+    business = _business(session)
+    fake = _demo_hr_fake()
+    report = sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+
+    assert report.matched
+    # Employees: 7 total, 4 linked, 3 skipped (duplicate email,
+    # wage 0, no current version).
+    assert report.employees.odoo_total == 7
+    assert report.employees.created == 4
+    assert report.employees.skipped == 3
+    assert report.employees.updated == 0
+    assert report.employees.linked_total == 4
+    assert report.employees.skipped_total == 3
+    assert report.employees.missing_links == ()
+
+    employees = _employees(session, business.id)
+    # The long name is stored truncated at 160 chars: 22 + 138.
+    longname_key = "Hasso Longname Tester " + "X" * 138
+    assert sorted(employees) == [
+        "Hasso Inactive Tester",
+        longname_key,
+        "Hasso Noemail Tester",
+        "Mitchell Admin",
+    ]
+    assert "Hasso Dupemail Tester" not in employees
+    assert "Eli Lambert" not in employees
+    assert "No Version Tester" not in employees
+
+    mitchell = employees["Mitchell Admin"]
+    assert mitchell.email == "admin@example.com"
+    assert mitchell.phone == "+1 555-555-5555"
+    assert mitchell.department == "Management"
+    assert mitchell.job_title == "Chief Technical Officer"
+    assert mitchell.monthly_salary == Decimal("7540.00")
+    assert mitchell.is_active is True
+    # No Odoo source for the code: never written, stays NULL.
+    assert mitchell.employee_code is None
+
+    inactive = employees["Hasso Inactive Tester"]
+    assert inactive.is_active is False
+    assert inactive.monthly_salary == Decimal("4200.00")
+    # Department display name is Odoo's complete path.
+    assert inactive.department == "Management / Sales"
+
+    noemail = employees["Hasso Noemail Tester"]
+    assert noemail.email is None
+    assert noemail.monthly_salary == Decimal("3100.00")
+    # job_title char empty -> job display name fallback.
+    assert noemail.job_title == "Sales Representative"
+
+    longname = employees[longname_key]
+    assert len(longname.name) == 160
+    assert longname.monthly_salary == Decimal("3500.00")
+
+    # Second run: nothing new, empty diff.
+    report2 = sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+    assert report2.matched
+    assert report2.employees.created == 0
+    assert report2.employees.updated == 0
+    assert report2.employees.skipped == 0
+    assert report2.diffs == []
+
+
+def test_employees_wage_change_via_version_watermark(tmp_path):
+    """A wage edit moves only the version's write_date — the
+    employee row's write_date does NOT move — and run 2 still
+    picks the new salary up through the version watermark
+    (scan §6)."""
+    session = _make_session(tmp_path)
+    business = _business(session)
+    fake = _demo_hr_fake()
+    sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+
+    # Wage edit on the version only (the employee row untouched).
+    fake.versions[1]["wage"] = 8000.0
+    fake.versions[1]["write_date"] = "2026-11-30 14:00:00"
+    assert fake.employees[1]["write_date"] == "2026-11-30 12:07:04"
+
+    report = sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+    assert report.matched
+    assert report.employees.created == 0
+    assert report.employees.updated == 1
+    assert report.employees.skipped == 0
+    assert len(report.diffs) == 1
+    assert report.diffs[0].action == "updated"
+    assert "monthly_salary" in report.diffs[0].detail
+
+    employees = _employees(session, business.id)
+    assert employees["Mitchell Admin"].monthly_salary == Decimal("8000.00")
+    # The version watermark advanced past the edit.
+    values = {
+        row.setting_key: row.setting_value
+        for row in session.scalars(
+            select(BusinessSetting).where(
+                BusinessSetting.business_id == business.id
+            )
+        )
+    }
+    assert values["odoo.watermark.hr.version"] == "2026-11-30 14:00:00"
+    assert values["odoo.watermark.hr.employee"] == "2026-11-30 12:07:04"
+
+
+def test_employees_duplicate_email_on_update_is_refused(tmp_path):
+    session = _make_session(tmp_path)
+    business = _business(session)
+    fake = _demo_hr_fake()
+    sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+
+    # Employee 2 takes employee 1's email in Odoo (row moves).
+    fake.employees[2]["work_email"] = "admin@example.com"
+    fake.employees[2]["write_date"] = "2026-11-30 13:00:00"
+
+    report = sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+    assert report.matched
+    assert report.employees.updated == 0
+    assert report.employees.skipped == 1
+    assert report.employees.linked_total == 4
+
+    employees = _employees(session, business.id)
+    assert (
+        employees["Hasso Inactive Tester"].email
+        == "inactive.tester@example.test"
+    )
+
+
+def test_employees_watermarks_and_summary_saved(tmp_path):
+    session = _make_session(tmp_path)
+    business = _business(session)
+    fake = _demo_hr_fake()
+    sync_business(session, business_id=business.id, client=fake)
+    session.commit()
+    values = {
+        row.setting_key: row.setting_value
+        for row in session.scalars(
+            select(BusinessSetting).where(
+                BusinessSetting.business_id == business.id
+            )
+        )
+    }
+    assert values["odoo.watermark.hr.employee"] == "2026-11-30 12:07:04"
+    assert values["odoo.watermark.hr.version"] == "2026-11-30 12:07:04"
+
+    import json
+
+    summary = json.loads(values["odoo.last_sync_report"])
+    assert summary["matched"] is True
+    assert summary["employees"]["linked_total"] == 4
+    assert summary["employees"]["skipped_total"] == 3

@@ -142,6 +142,28 @@ Sync semantics (all documented decisions):
   customer-invoice stream must stay clean (the plan's
   "structurally separate" point); the credit-note decision stays
   owner-frozen.
+- Employees (3B-4, scan report ``3b4-hr-field-scan.md``): the same
+  contract, one more entity. ``hr.employee`` rows become Hasso
+  Employees (name / email / phone / department / job_title /
+  ``monthly_salary`` / is_active); the wage is read from the
+  employee's current ``hr.version`` row (``hr.employee`` has no
+  salary field in Odoo 19), in ONE batched read by
+  ``current_version_id``. A wage change lands on the version's
+  ``write_date``, not the employee's — so the stream keeps TWO
+  watermarks (``hr.employee`` + ``hr.version``) and re-reads
+  employees whose version changed. A wage ``<= 0`` or a missing
+  version is skipped + counted (Hasso's ``monthly_salary > 0``
+  CHECK); a duplicate work_email is skipped + counted (Hasso's
+  per-business email unique); a missing work_email syncs as
+  NULL. ``employee_code`` has no Odoo source and is never
+  written (a manual code survives the sync untouched). The
+  employee reads pass ``active_test: False`` — the default
+  context hides inactive employees entirely (scan §2), and an
+  inactive employee is a real Hasso row (``is_active=False``),
+  not a deletion; this is the opposite of the products posture,
+  where archived rows leave the domain and are flagged missing.
+  Payroll-adjacent fields beyond the wage (contract type,
+  salary structure) are seen, never imported.
 """
 from __future__ import annotations
 
@@ -159,6 +181,7 @@ from app.models import (
     Customer,
     CustomerOrder,
     CustomerOrderLine,
+    Employee,
     Invoice,
     InvoiceLine,
     OdooLink,
@@ -173,6 +196,7 @@ from app.odoo_money import partition_customer_moves
 from app.odoo_policies import (
     CUSTOMER_NAME_CAP,
     CUSTOMER_NOTES_CAP,
+    EMPLOYEE_TEXT_CAP,
     INVOICE_NOTES_CAP,
     LINE_DESCRIPTION_CAP,
     PRODUCT_DESCRIPTION_CAP,
@@ -243,6 +267,23 @@ PURCHASE_DOMAIN: list = []
 PURCHASE_BILL_DOMAIN: list = [
     ("move_type", "in", ["in_invoice", "in_refund"])
 ]
+#: Employees: the whole company scope the API user can see —
+#: same reasoning as POS_DOMAIN (3B-4 scan §2: an explicit
+#: company-2 domain returns 0 on both hr.employee and
+#: hr.version, re-verified after the Manager grant). Unlike
+#: products, inactive employees STAY in this domain: the sync
+#: passes `active_test: False` on every employee read (scan §2
+#: — the default context hides inactive employees entirely),
+#: because an inactive employee syncs as is_active=False.
+EMPLOYEE_DOMAIN: list = []
+#: Contract versions: the whole company scope — read only for
+#: their write_date watermark (a wage change moves the version,
+#: not the employee) and for the batched wage fetch. Versions
+#: with no employee (templates / orphans after an employee
+#: delete — employee_id ondelete is SET NULL, scan §2) are
+#: never read through this domain: the sync only ever resolves
+#: a version through an employee's current_version_id.
+VERSION_DOMAIN: list = []
 
 #: Read page size (the study's pagination pattern).
 PAGE_SIZE = 100
@@ -260,6 +301,7 @@ ENTITY_PRODUCT = "product"
 ENTITY_STOCK_MOVE = "stock_move"
 ENTITY_SUPPLIER = "supplier"
 ENTITY_PURCHASE_ORDER = "purchase_order"
+ENTITY_EMPLOYEE = "employee"
 
 #: Contact-line marker: "[Odoo #<id>]" makes a folded line
 #: findable and replaceable on later changes.
@@ -395,6 +437,7 @@ class SyncReport:
     stock_moves: EntityCounts = field(default_factory=EntityCounts)
     suppliers: EntityCounts = field(default_factory=EntityCounts)
     purchase_orders: EntityCounts = field(default_factory=EntityCounts)
+    employees: EntityCounts = field(default_factory=EntityCounts)
     #: Products whose balance check ran (linked products with a
     #: live `qty_available` read-back).
     balances_checked: int = 0
@@ -419,6 +462,7 @@ class SyncReport:
             and self.stock_moves.matched
             and self.suppliers.matched
             and self.purchase_orders.matched
+            and self.employees.matched
             and self.balances_matched
         )
 
@@ -435,6 +479,7 @@ class SyncReport:
             "stock_moves": self.stock_moves.as_dict(),
             "suppliers": self.suppliers.as_dict(),
             "purchase_orders": self.purchase_orders.as_dict(),
+            "employees": self.employees.as_dict(),
             "balances_checked": self.balances_checked,
             "balances_matched": self.balances_matched,
             "balance_mismatches": [
@@ -506,6 +551,7 @@ def _missing_link_ids(
     model: str,
     domain: list,
     linked_ids: set[int],
+    context: dict | None = None,
 ) -> list[int]:
     """Per-row existence check (3A-3, catalog AB-T-ODO-015): the
     linked ids the FULL live domain no longer returns, in one
@@ -513,14 +559,20 @@ def _missing_link_ids(
     no new write_date to fetch). A missing id means the row left
     the domain — deleted in Odoo, archived, or out of scope — and
     is reported, never auto-fixed; the check does not distinguish
-    the causes. Empty when nothing is linked."""
+    the causes. Empty when nothing is linked. ``context`` is
+    passed through when given — the employee check passes
+    ``{"active_test": False}`` so an inactive employee is not
+    reported missing (it syncs as ``is_active=False``)."""
     if not linked_ids:
         return []
+    kwargs: dict = {"fields": ["id"]}
+    if context is not None:
+        kwargs["context"] = context
     rows = client.execute_kw(
         model,
         "search_read",
         [list(domain) + [("id", "in", sorted(linked_ids))]],
-        {"fields": ["id"]},
+        kwargs,
     )
     present = {int(row["id"]) for row in rows}
     return sorted(linked_ids - present)
@@ -635,9 +687,12 @@ def _save_summary(
 ) -> None:
     """Persist the compact last-sync summary (counts only — the
     full diff list lives in the returned report, not in settings).
-    Capped to the 1000-char setting value like the scan report."""
+    Capped to the 1000-char setting value like the scan report:
+    the business id is NOT repeated inside the payload (the
+    setting row is already scoped to the business) — with the
+    3B-4 employees block the stored payload measures 959 chars,
+    and the redundant uuid would have pushed it past the cap."""
     payload = {
-        "business_id": report.business_id,
         "ran_at": report.ran_at,
         "customers": {
             "linked_total": report.customers.linked_total,
@@ -684,6 +739,12 @@ def _save_summary(
             "bills_seen_total": report.purchase_orders.bills_seen,
             "missing_links": len(report.purchase_orders.missing_links),
             "matched": report.purchase_orders.matched,
+        },
+        "employees": {
+            "linked_total": report.employees.linked_total,
+            "skipped_total": report.employees.skipped_total,
+            "missing_links": len(report.employees.missing_links),
+            "matched": report.employees.matched,
         },
         "balances": {
             "checked": report.balances_checked,
@@ -1262,22 +1323,29 @@ def _read_pages(
     model: str,
     domain: list,
     fields: list[str],
+    context: dict | None = None,
 ) -> list[dict]:
     """All rows of a domain, in id order, page by page (the study's
-    count-then-read pattern)."""
+    count-then-read pattern). ``context`` is passed through to
+    ``search_read`` when given — the employee stream passes
+    ``{"active_test": False}`` (3B-4 scan §2: the default context
+    hides inactive employees entirely)."""
     rows: list[dict] = []
     offset = 0
     while True:
+        kwargs: dict = {
+            "fields": fields,
+            "order": "id",
+            "limit": PAGE_SIZE,
+            "offset": offset,
+        }
+        if context is not None:
+            kwargs["context"] = context
         page = client.execute_kw(
             model,
             "search_read",
             [domain],
-            {
-                "fields": fields,
-                "order": "id",
-                "limit": PAGE_SIZE,
-                "offset": offset,
-            },
+            kwargs,
         )
         rows.extend(page)
         if len(page) < PAGE_SIZE:
@@ -3193,6 +3261,354 @@ def _sync_purchase_orders(
     return new_watermark, new_bill_watermark
 
 
+def _employee_fields(row: dict, *, wage: Decimal) -> tuple[dict, list[str]]:
+    """Map one hr.employee row + its current version's wage to
+    Employee fields. Returns (fields, truncation notes). Only
+    Odoo-sourced fields are returned: ``employee_code`` has no
+    Odoo source and is deliberately ABSENT (a manual code must
+    survive the sync untouched — writing None on every update
+    would wipe it); ``wage_basis`` / ``is_driver`` /
+    ``trip_wage`` likewise keep their Hasso defaults. The
+    department display name is Odoo's complete path
+    (``Management / Sales``)."""
+    name, name_truncated = truncate_text(
+        (row.get("name") or "").strip(), CUSTOMER_NAME_CAP
+    )
+    department, department_truncated = truncate_text(
+        many2one_name(row.get("department_id")) or "", EMPLOYEE_TEXT_CAP
+    )
+    job_title, job_title_truncated = truncate_text(
+        (row.get("job_title") or "").strip()
+        or many2one_name(row.get("job_id"))
+        or "",
+        EMPLOYEE_TEXT_CAP,
+    )
+    truncations: list[str] = []
+    if name_truncated:
+        truncations.append("name cut at 160 chars")
+    if department_truncated:
+        truncations.append("department cut at 120 chars")
+    if job_title_truncated:
+        truncations.append("job_title cut at 120 chars")
+    phone = (row.get("work_phone") or row.get("mobile_phone") or "")
+    phone = (phone or "").strip() or None
+    if phone and len(phone) > 32:
+        phone, _ = truncate_text(phone, 32)
+        truncations.append("phone cut at 32 chars")
+    email = (row.get("work_email") or "").strip() or None
+    return {
+        "name": name,
+        "email": email,
+        "phone": phone,
+        "department": department or None,
+        "job_title": job_title or None,
+        "monthly_salary": wage,
+        "is_active": bool(row.get("active", True)),
+    }, truncations
+
+
+def _sync_employees(
+    session: Session,
+    *,
+    business_id: UUID,
+    client: OdooClient,
+    report: SyncReport,
+) -> tuple[str | None, str | None]:
+    """Sync employees (3B-4) on the customer sync's contract:
+    explicit pinned fields, ``order="id"``, ``search_count``
+    before reading, incremental ``write_date`` watermark + count
+    matching + diff report, and the per-row existence check
+    (3A-3). Read-only: no Odoo write method is ever called.
+
+    Returns ``(employee_watermark, version_watermark)`` — a
+    wage change lands on the version's ``write_date``, not the
+    employee's, so the version stream has its own watermark
+    key (``hr.version``). Employees whose version changed since
+    the version watermark are re-read even when their employee
+    row did not move (scan §6).
+
+    Every employee read passes ``active_test: False`` — the
+    default context hides inactive employees entirely (scan
+    §2), and an inactive employee syncs as ``is_active=False``.
+    The wage comes from ONE batched ``read`` of the current
+    versions by id; a wage ``<= 0`` or a missing version is
+    skipped + counted (Hasso's ``monthly_salary > 0`` CHECK),
+    as is a duplicate work_email (Hasso's per-business email
+    unique). A missing work_email syncs as NULL.
+    ``employee_code`` has no Odoo source and is never written.
+    """
+    from app.odoo_contracts import MODEL_CONTRACTS
+
+    employee_context = {"active_test": False}
+    watermark = _get_watermark(
+        session, business_id=business_id, model="hr.employee"
+    )
+    domain = list(EMPLOYEE_DOMAIN)
+    if watermark:
+        domain.append(("write_date", ">", watermark))
+    total = client.execute_kw(
+        "hr.employee",
+        "search_count",
+        [EMPLOYEE_DOMAIN],
+        {"context": employee_context},
+    )
+    report.employees.odoo_total = int(total)
+    rows = _read_pages(
+        client,
+        model="hr.employee",
+        domain=domain,
+        fields=list(MODEL_CONTRACTS["hr.employee"].keys()),
+        context=employee_context,
+    )
+    new_watermark = _max_write_date(rows, watermark)
+    # Version stream: versions changed since their watermark —
+    # their employees re-sync even when the employee row itself
+    # did not move (a wage edit moves only the version).
+    version_watermark = _get_watermark(
+        session, business_id=business_id, model="hr.version"
+    )
+    version_domain = list(VERSION_DOMAIN)
+    if version_watermark:
+        version_domain.append(("write_date", ">", version_watermark))
+    version_rows = _read_pages(
+        client,
+        model="hr.version",
+        domain=version_domain,
+        fields=list(MODEL_CONTRACTS["hr.version"].keys()),
+        context=employee_context,
+    )
+    new_version_watermark = _max_write_date(version_rows, version_watermark)
+    # Employees whose version changed but whose row is NOT on
+    # this page (their write_date did not move): re-read them by
+    # id so the new wage lands. Their write_dates predate the
+    # employee watermark by construction (the page holds every
+    # row newer than it), so the watermark above is unaffected.
+    page_ids = {int(row["id"]) for row in rows}
+    changed_employee_ids = {
+        many2one_id(version.get("employee_id")) for version in version_rows
+    } - {None}
+    extra_ids = sorted(changed_employee_ids - page_ids)
+    if extra_ids:
+        rows.extend(
+            client.execute_kw(
+                "hr.employee",
+                "read",
+                [extra_ids],
+                {
+                    "fields": list(MODEL_CONTRACTS["hr.employee"].keys()),
+                    "context": employee_context,
+                },
+            )
+        )
+    # One batched read for every current version these rows
+    # point at (the purchase-order line pattern).
+    version_ids = sorted(
+        {many2one_id(row.get("current_version_id")) for row in rows}
+        - {None}
+    )
+    wages: dict[int, Decimal | None] = {}
+    if version_ids:
+        for version in client.execute_kw(
+            "hr.version",
+            "read",
+            [version_ids],
+            {"fields": ["id", "wage"]},
+        ):
+            raw_wage = version.get("wage")
+            wages[int(version["id"])] = (
+                money_decimal(raw_wage) if raw_wage is not None else None
+            )
+    # Existing emails of this business (Hasso-side), keyed by
+    # email so an update of the same row is not mistaken for a
+    # collision (the product SKU pattern).
+    email_owner: dict[str, UUID] = {}
+    for employee_id, email in session.execute(
+        select(Employee.id, Employee.email).where(
+            Employee.business_id == business_id,
+            Employee.email.isnot(None),
+        )
+    ):
+        email_owner[str(email)] = employee_id
+    for row in rows:
+        odoo_id = int(row["id"])
+        version_id = many2one_id(row.get("current_version_id"))
+        if version_id is None:
+            report.employees.skipped += 1
+            report.diffs.append(
+                SyncDiff(
+                    entity="employee",
+                    odoo_id=odoo_id,
+                    action="skipped",
+                    detail=(
+                        "no current version — no wage to sync; "
+                        "monthly_salary has no default"
+                    ),
+                )
+            )
+            continue
+        if version_id not in wages:
+            report.employees.skipped += 1
+            report.diffs.append(
+                SyncDiff(
+                    entity="employee",
+                    odoo_id=odoo_id,
+                    action="skipped",
+                    detail=(
+                        f"current version {version_id} was not "
+                        "returned by the batched read; refusing "
+                        "to sync without a wage"
+                    ),
+                )
+            )
+            continue
+        wage = wages[version_id]
+        if wage is None or wage <= 0:
+            report.employees.skipped += 1
+            report.diffs.append(
+                SyncDiff(
+                    entity="employee",
+                    odoo_id=odoo_id,
+                    action="skipped",
+                    detail=(
+                        f"wage {wage} on current version {version_id} "
+                        "cannot satisfy monthly_salary > 0"
+                    ),
+                )
+            )
+            continue
+        fields, truncations = _employee_fields(row, wage=wage)
+        email = fields.get("email")
+        link = _find_link(
+            session,
+            business_id=business_id,
+            entity_type=ENTITY_EMPLOYEE,
+            odoo_id=odoo_id,
+        )
+        if link is None:
+            if email is not None and email in email_owner:
+                report.employees.skipped += 1
+                report.diffs.append(
+                    SyncDiff(
+                        entity="employee",
+                        odoo_id=odoo_id,
+                        action="skipped",
+                        detail=(
+                            f"duplicate work_email {email!r} — already "
+                            "used by a Hasso employee; no email is "
+                            "ever invented"
+                        ),
+                    )
+                )
+                continue
+            employee = Employee(business_id=business_id, **fields)
+            session.add(employee)
+            session.flush()
+            _create_link(
+                session,
+                business_id=business_id,
+                entity_type=ENTITY_EMPLOYEE,
+                odoo_id=odoo_id,
+                hasso_id=employee.id,
+            )
+            if email is not None:
+                email_owner[email] = employee.id
+            report.employees.created += 1
+            detail = f"employee {fields['name']!r} created"
+            if truncations:
+                detail += f" ({'; '.join(truncations)})"
+            report.diffs.append(
+                SyncDiff(
+                    entity="employee",
+                    odoo_id=odoo_id,
+                    action="created",
+                    detail=detail,
+                )
+            )
+            continue
+        employee = session.get(Employee, link.hasso_id)
+        if employee is None or employee.business_id != business_id:
+            raise OdooSyncError(
+                f"link for Odoo employee {odoo_id} points at a missing "
+                "or foreign Employee; refusing to recreate silently"
+            )
+        if (
+            email is not None
+            and email in email_owner
+            and email_owner[email] != employee.id
+        ):
+            report.employees.skipped += 1
+            report.diffs.append(
+                SyncDiff(
+                    entity="employee",
+                    odoo_id=odoo_id,
+                    action="skipped",
+                    detail=(
+                        f"duplicate work_email {email!r} — already used "
+                        "by another Hasso employee; update refused"
+                    ),
+                )
+            )
+            continue
+        changed = [
+            key
+            for key, value in fields.items()
+            if _field_changed(getattr(employee, key), value)
+        ]
+        if changed:
+            old_email = employee.email
+            for key, value in fields.items():
+                setattr(employee, key, value)
+            session.flush()
+            if (
+                old_email is not None
+                and old_email in email_owner
+                and email_owner[old_email] == employee.id
+            ):
+                del email_owner[old_email]
+            if email is not None:
+                email_owner[email] = employee.id
+            report.employees.updated += 1
+            detail = f"fields changed: {', '.join(sorted(changed))}"
+            if truncations:
+                detail += f" ({'; '.join(truncations)})"
+            report.diffs.append(
+                SyncDiff(
+                    entity="employee",
+                    odoo_id=odoo_id,
+                    action="updated",
+                    detail=detail,
+                )
+            )
+    report.employees.linked_total = _link_count(
+        session, business_id=business_id, entity_type=ENTITY_EMPLOYEE
+    )
+    # Current-state reconciliation (same reason as customers):
+    # a row can move from skipped to linked (a wage-0 employee
+    # gains a wage), so the totals are derived from what Hasso
+    # holds NOW against the live domain.
+    report.employees.skipped_total = (
+        report.employees.odoo_total - report.employees.linked_total
+    )
+    # Per-row existence check (3A-3): same hole as customers.
+    # The check passes the employee context — with the default
+    # context an inactive employee would read as missing.
+    _report_missing_links(
+        report.employees,
+        entity="employee",
+        missing=_missing_link_ids(
+            client,
+            model="hr.employee",
+            domain=EMPLOYEE_DOMAIN,
+            linked_ids=_link_ids(
+                session, business_id=business_id, entity_type=ENTITY_EMPLOYEE
+            ),
+            context=employee_context,
+        ),
+        report=report,
+    )
+    return new_watermark, new_version_watermark
+
+
 # ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
@@ -3272,6 +3688,12 @@ def sync_business(
             report=report,
         )
     )
+    employee_watermark, version_watermark = _sync_employees(
+        session,
+        business_id=business_id,
+        client=client,
+        report=report,
+    )
     _check_stock_balances(
         session,
         business_id=business_id,
@@ -3333,6 +3755,20 @@ def sync_business(
             business_id=business_id,
             model="account.move.purchase_bills",
             value=purchase_bill_watermark,
+        )
+    if employee_watermark is not None:
+        _set_watermark(
+            session,
+            business_id=business_id,
+            model="hr.employee",
+            value=employee_watermark,
+        )
+    if version_watermark is not None:
+        _set_watermark(
+            session,
+            business_id=business_id,
+            model="hr.version",
+            value=version_watermark,
         )
     _save_summary(session, business_id=business_id, report=report)
     session.flush()
