@@ -1,7 +1,7 @@
 """Odoo external link store (Phase 3 task 3A-2).
 
 Revision ID: 0031_odoo_links
-Revises: 0029_reorder_point_repair
+Revises: 0030_hr_employee_lifecycle
 Create Date: 2026-11-30
 
 One new table, additive — no existing table changes, no data
@@ -24,18 +24,18 @@ SQL review and disposable PostgreSQL CI validation first); the app
 does not auto-run migrations at startup.
 
 Numbering note: this migration takes 0031 — the in-flight
-products fix claims 0029 and C7 plans 0030 at rebase, so this
+products fix claims 0029 and C7 claims 0030, so this
 revision takes the next free number on main to avoid an id
-collision. Rebased onto main 46739d61 after #521 merged, so it
-chains on top of 0029 (down_revision
-0029_reorder_point_repair), not 0028.
+collision. Rebased onto main 157fd882 after #523 merged, so it
+chains on top of 0030 (down_revision
+0030_hr_employee_lifecycle), not 0029.
 """
 
 import sqlalchemy as sa
 from alembic import op
 
 revision = "0031_odoo_links"
-down_revision = "0029_reorder_point_repair"
+down_revision = "0030_hr_employee_lifecycle"
 branch_labels = None
 depends_on = None
 
