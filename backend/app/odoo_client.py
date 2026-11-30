@@ -1,0 +1,287 @@
+"""Odoo XML-RPC connector core (Phase 3 task 3A-1).
+
+The minimal client core the multi-instance connector wraps — the
+D4 study's verified pattern (study section 4): XML-RPC first
+(stdlib ``xmlrpc.client``, no new dependency), authenticate once
+and reuse the uid, explicit field lists on every read, and a
+``fields_get`` handshake at connect time that fails LOUDLY before
+any data read when the instance deviates from the pinned contract
+(``app.odoo_contracts``).
+
+Safety properties, by construction:
+
+- READ-ONLY: ``execute_kw`` enforces a method allowlist (search,
+  search_read, read, search_count, fields_get). Write methods
+  (create/write/unlink/action_*) are refused locally — write
+  capabilities are a later, separately gated phase (3C).
+- The API key lives only in memory on the config object. It is
+  excluded from ``repr``, from every error message, and from the
+  scan report. Connection and auth failures surface as designed
+  errors (``OdooUnavailableError`` / ``OdooAuthError``), never as
+  raw transport tracebacks.
+- One connection = one Odoo company = one Hasso business (the
+  study's proven isolation: record rules confine the API user to
+  its company). The client never attempts cross-company reads.
+"""
+from __future__ import annotations
+
+import json
+import xmlrpc.client
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+
+from app.odoo_contracts import (
+    CONTRACT_VERSION,
+    MODEL_CONTRACTS,
+    ContractDeviation,
+    compare_fields_get,
+    server_version_deviation,
+)
+
+#: The only model methods this read connector may call.
+READ_METHODS = frozenset(
+    {"search", "search_read", "read", "search_count", "fields_get"}
+)
+
+_DEFAULT_TIMEOUT_SECONDS = 30.0
+
+
+class OdooError(RuntimeError):
+    """Base for designed Odoo connector errors."""
+
+
+class OdooUnavailableError(OdooError):
+    """The instance cannot be reached (transport failure) — a
+    designed error, never a raw socket/XML-RPC traceback."""
+
+
+class OdooAuthError(OdooError):
+    """Authentication against the instance failed."""
+
+
+class OdooContractError(OdooError):
+    """The instance deviates from the pinned field contract.
+
+    Carries the completed scan report so the caller can persist
+    the documented deviation (the plan requires a deviation report,
+    not a silent skip)."""
+
+    def __init__(self, report: ScanReport) -> None:
+        self.report = report
+        detail = "; ".join(d.describe() for d in report.deviations)
+        super().__init__(
+            "Odoo instance deviates from the pinned contract "
+            f"({len(report.deviations)} deviation(s)): {detail}"
+        )
+
+
+@dataclass(frozen=True)
+class OdooConfig:
+    """Connection settings for ONE Odoo instance (one company).
+
+    ``api_key`` is the only secret; it is excluded from ``repr``
+    and must never be logged or placed in an error message."""
+
+    base_url: str
+    database: str
+    username: str
+    api_key: str = field(repr=False)
+    timeout_seconds: float = _DEFAULT_TIMEOUT_SECONDS
+
+    @property
+    def common_url(self) -> str:
+        return f"{self.base_url.rstrip('/')}/xmlrpc/2/common"
+
+    @property
+    def object_url(self) -> str:
+        return f"{self.base_url.rstrip('/')}/xmlrpc/2/object"
+
+
+@dataclass(frozen=True)
+class ScanReport:
+    """The per-instance scan record produced by every handshake:
+    server version, per-model pinned/live field counts, and every
+    deviation found. Contains no credentials."""
+
+    instance_url: str
+    database: str
+    server_version: str
+    contract_version: str
+    scanned_at: str
+    models: dict[str, dict[str, int]]
+    deviations: tuple[ContractDeviation, ...]
+
+    @property
+    def ok(self) -> bool:
+        return not self.deviations
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "instance_url": self.instance_url,
+            "database": self.database,
+            "server_version": self.server_version,
+            "contract_version": self.contract_version,
+            "scanned_at": self.scanned_at,
+            "status": "ok" if self.ok else "deviation",
+            "models": self.models,
+            "deviations": [d.as_dict() for d in self.deviations],
+        }
+
+    def to_json(self) -> str:
+        return json.dumps(self.as_dict(), ensure_ascii=False, sort_keys=True)
+
+
+class _TimeoutTransport(xmlrpc.client.Transport):
+    """XML-RPC transport carrying the configured timeout."""
+
+    def __init__(self, timeout: float) -> None:
+        super().__init__()
+        self._timeout = timeout
+
+    def make_connection(self, host):
+        connection = super().make_connection(host)
+        connection.timeout = self._timeout
+        return connection
+
+
+class OdooClient:
+    """Read-only XML-RPC client for one Odoo instance."""
+
+    def __init__(self, config: OdooConfig) -> None:
+        self._config = config
+        self._uid: int | None = None
+        transport = _TimeoutTransport(config.timeout_seconds)
+        self._common = xmlrpc.client.ServerProxy(
+            config.common_url, transport=transport
+        )
+        # A second proxy needs its own transport instance (a
+        # Transport holds per-connection state).
+        self._models = xmlrpc.client.ServerProxy(
+            config.object_url,
+            transport=_TimeoutTransport(config.timeout_seconds),
+        )
+
+    # -- transport-level calls ------------------------------------
+
+    def server_version(self) -> str:
+        try:
+            info = self._common.version()
+        except (xmlrpc.client.Error, OSError) as exc:
+            raise OdooUnavailableError(
+                "Odoo instance is unreachable "
+                f"({self._config.base_url})"
+            ) from exc
+        return str(info.get("server_version") or "")
+
+    def authenticate(self) -> int:
+        """Authenticate once and cache the uid (study pattern)."""
+        if self._uid is not None:
+            return self._uid
+        try:
+            uid = self._common.authenticate(
+                self._config.database,
+                self._config.username,
+                self._config.api_key,
+                {},
+            )
+        except (xmlrpc.client.Error, OSError) as exc:
+            raise OdooUnavailableError(
+                "Odoo authentication could not reach the instance "
+                f"({self._config.base_url})"
+            ) from exc
+        if not uid:
+            raise OdooAuthError(
+                "Odoo authentication failed for user "
+                f"'{self._config.username}' on database "
+                f"'{self._config.database}'"
+            )
+        self._uid = int(uid)
+        return self._uid
+
+    def execute_kw(
+        self,
+        model: str,
+        method: str,
+        args: list | None = None,
+        kwargs: dict | None = None,
+    ):
+        """Call a READ method on a model. Write methods are refused
+        locally: this connector is read-only by construction."""
+        if method not in READ_METHODS:
+            raise OdooError(
+                f"method '{method}' is not available on the read-only "
+                "Odoo connector"
+            )
+        uid = self.authenticate()
+        try:
+            return self._models.execute_kw(
+                self._config.database,
+                uid,
+                self._config.api_key,
+                model,
+                method,
+                args or [],
+                kwargs or {},
+            )
+        except xmlrpc.client.Fault as exc:
+            # A Fault can quote the request (including field names)
+            # but never the password — execute_kw faults do not echo
+            # credentials. Surface the fault string only.
+            raise OdooError(
+                f"Odoo call {model}.{method} failed: {exc.faultString}"
+            ) from exc
+        except OSError as exc:
+            raise OdooUnavailableError(
+                "Odoo instance became unreachable during "
+                f"{model}.{method} ({self._config.base_url})"
+            ) from exc
+
+    def fields_get(self, model: str) -> dict[str, dict[str, object]]:
+        """Live field map for one model (type attribute only — the
+        handshake compares types, and the full attribute set is
+        heavy)."""
+        return self.execute_kw(
+            model, "fields_get", [], {"attributes": ["type"]}
+        )
+
+    # -- the handshake ---------------------------------------------
+
+    def handshake(
+        self,
+        *,
+        contract: dict[str, dict[str, str]] | None = None,
+    ) -> ScanReport:
+        """Version scan + ``fields_get`` comparison against the
+        pinned contract. Performs NO data read: only version,
+        authenticate and fields_get calls happen here. Returns the
+        scan report on success; raises ``OdooContractError``
+        (carrying the report) on ANY deviation."""
+        pinned = contract if contract is not None else MODEL_CONTRACTS
+        version = self.server_version()
+        self.authenticate()
+        deviations: list[ContractDeviation] = []
+        version_deviation = server_version_deviation(version)
+        if version_deviation is not None:
+            deviations.append(version_deviation)
+        models: dict[str, dict[str, int]] = {}
+        for model in pinned:
+            live_fields = self.fields_get(model)
+            models[model] = {
+                "pinned": len(pinned[model]),
+                "live": len(live_fields),
+            }
+            deviations.extend(
+                compare_fields_get(model, live_fields, contract=pinned)
+            )
+        report = ScanReport(
+            instance_url=self._config.base_url,
+            database=self._config.database,
+            server_version=version,
+            contract_version=CONTRACT_VERSION,
+            scanned_at=datetime.now(UTC).isoformat(),
+            models=models,
+            deviations=tuple(deviations),
+        )
+        if deviations:
+            raise OdooContractError(report)
+        return report
