@@ -163,6 +163,13 @@ class AssistantMessage(Base):
             "role IN ('user', 'assistant')",
             name="ck_assistant_messages_role",
         ),
+        # Wave A BYK-022 (3A-971, migration 0033): which key paid for
+        # the turn — the platform key, a customer BYOK key, or no key
+        # at all. Mirrors durable_runs.cost_basis (migration 0027).
+        CheckConstraint(
+            "cost_basis IN ('platform', 'byok', 'unconfigured')",
+            name="ck_assistant_messages_cost_basis",
+        ),
         Index("ix_assistant_messages_conversation_created", "conversation_id", "created_at"),
     )
 
@@ -177,6 +184,12 @@ class AssistantMessage(Base):
     )
     role: Mapped[str] = mapped_column(String(16), nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
+    # Wave A BYK-022 (3A-971, migration 0033): which key paid for this
+    # turn. Recorded on the assistant reply row only; the user message
+    # row of the same turn keeps the default 'unconfigured'.
+    cost_basis: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="unconfigured"
+    )
     proposal_id: Mapped[UUID | None] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("assistant_proposals.id", ondelete="SET NULL"),

@@ -370,6 +370,14 @@ async def chat(
     returned WITHOUT a conversation id — the client then treats the
     thread as in-memory only instead of believing it was saved."""
     result = await _answer_chat(business_id, body, session, principal)
+    # Wave A BYK-022: the resolved cost basis rides the result dict
+    # and is popped here — it never reaches the HTTP response; it is
+    # recorded on the assistant reply row. Local-fallback paths carry
+    # no key and record 'unconfigured'.
+    cost_basis = (
+        result.pop("cost_basis", "unconfigured")
+        if isinstance(result, dict) else "unconfigured"
+    )
     proposal_id = None
     proposal = result.get("proposal") if isinstance(result, dict) else None
     if isinstance(proposal, dict) and proposal.get("id"):
@@ -386,6 +394,7 @@ async def chat(
             user_message=body.message,
             assistant_answer=result.get("answer", "") if isinstance(result, dict) else "",
             proposal_id=proposal_id,
+            cost_basis=cost_basis,
         )
     except persistence.ConversationNotFound as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -585,13 +594,17 @@ async def _answer_chat(
     # business's ACTIVE key when byok.enabled, else the platform key,
     # else unconfigured (the local fallback below). A master-key
     # problem fails closed with a designed 503, never a silent
-    # platform-key fallback. The chat itself records no cost_basis /
-    # key_id (it is a read); those live on durable run rows.
+    # platform-key fallback. Wave A BYK-022 (3A-971, migration
+    # 0033): the resolved basis IS recorded now — on the assistant
+    # reply row, via the ``cost_basis`` key popped by the ``chat``
+    # wrapper (local-fallback paths carry no key and record
+    # 'unconfigured'); ``key_id`` still lives on durable run rows
+    # only, never on chat turns.
     # 3A-967: the resolution also names the provider (the business's
     # active openai key, else its active gemini key, else the
     # platform openai key) — the chat URL + model below follow it.
     try:
-        api_key, provider, _cost_basis, _key_id = (
+        api_key, provider, cost_basis, _key_id = (
             byok_keys.resolve_chat_provider_key(
                 session, business_id=business_id
             )
@@ -888,6 +901,11 @@ async def _answer_chat(
             "model": model,
             "grounding": "business-records",
             "suggestions": suggestions,
+            # Wave A BYK-022: the resolved basis rides the result dict
+            # and is popped by the chat wrapper before the HTTP
+            # response — it never reaches the client in the chat
+            # payload; it surfaces on the recorded message (GET-one).
+            "cost_basis": cost_basis,
         }
     except HTTPException:
         raise

@@ -428,17 +428,17 @@ def test_migration_0031_upgrade_and_downgrade_sql() -> None:
 
 # --- migration 0032 -------------------------------------------------------
 # Phase 3 3C-2: the odoo_write_proposals table (B6 confirmation
-# pattern). Single head, on top of 0031.
+# pattern). (Its single-head assertion was superseded when 0033
+# landed on top; the chain link is still pinned here.)
 
 
-def test_migration_0032_is_the_single_head_on_top_of_0031() -> None:
+def test_migration_0032_chains_on_top_of_0031() -> None:
     from alembic.config import Config
     from alembic.script import ScriptDirectory
 
     config = Config()
     config.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
     script = ScriptDirectory.from_config(config)
-    assert script.get_heads() == ["0032_odoo_write_proposals"]
     revision = script.get_revision("0032_odoo_write_proposals")
     assert revision.down_revision == "0031_odoo_links"
 
@@ -448,3 +448,32 @@ def test_migration_0032_upgrade_and_downgrade_sql() -> None:
     assert "CREATE TABLE odoo_write_proposals" in upgrade_sql
     downgrade_sql = _offline_sql("downgrade", "0032_odoo_write_proposals:0031_odoo_links")
     assert "DROP TABLE odoo_write_proposals" in downgrade_sql
+
+
+# --- migration 0033 -------------------------------------------------------
+# Wave A batch 2 BYK-022 (3A-971, manager decision #230): the
+# assistant_messages.cost_basis column — which key paid for a chat
+# turn. Single head, on top of 0032. (The revision id is
+# 0033_assistant_cost_basis, not 0033_assistant_messages_cost_basis:
+# alembic_version.version_num is VARCHAR(32) and the full name is 34
+# chars — the stamp update fails with StringDataRightTruncation.)
+
+
+def test_migration_0033_is_the_single_head_on_top_of_0032() -> None:
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    config = Config()
+    config.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
+    script = ScriptDirectory.from_config(config)
+    assert script.get_heads() == ["0033_assistant_cost_basis"]
+    revision = script.get_revision("0033_assistant_cost_basis")
+    assert revision.down_revision == "0032_odoo_write_proposals"
+
+
+def test_migration_0033_upgrade_and_downgrade_sql() -> None:
+    upgrade_sql = _offline_sql("upgrade", "0032_odoo_write_proposals:0033_assistant_cost_basis")
+    assert "ADD COLUMN cost_basis" in upgrade_sql
+    assert "ck_assistant_messages_cost_basis" in upgrade_sql
+    downgrade_sql = _offline_sql("downgrade", "0033_assistant_cost_basis:0032_odoo_write_proposals")
+    assert "DROP COLUMN cost_basis" in downgrade_sql
