@@ -237,6 +237,10 @@ _WINDOW_CUES = (
     )),
     ("month", (
         r"this month", r"الشهر ده", r"الشهر الحالي",
+        # Wave A EVL-039 (3A-974): the MSA phrasing «هذا الشهر» is the
+        # same current-month window — without it, «مبيعات هذا الشهر
+        # كام؟» fell through to the latest-20 fallback totals.
+        r"هذا الشهر",
     )),
 )
 
@@ -2225,10 +2229,14 @@ def answer_read_question(
             pending_miss = _neutral_miss(arabic=arabic, name=name)
 
     # §٩.٢ Customer search by name.
+    # Wave A EVL-040 (3A-974): «فين عميل X؟» / "Where is the customer
+    # X?" are the natural search phrasings — no «ابحث عن» cue needed.
     search_match = (
         re.search(r"(?:search|find|look\s*up)\s+(?:for\s+)?(?:the\s+)?customer\s+(?P<name>.+?)\s*$", folded, re.IGNORECASE)
         or re.search(r"customer\s+(?:named|called)\s+(?P<name>.+?)\s*$", folded, re.IGNORECASE)
+        or re.search(r"where\s+is\s+(?:the\s+)?customer\s+(?P<name>.+?)\s*$", folded, re.IGNORECASE)
         or re.search(r"(?:دور\s+على|ابحث\s+عن|بحث\s+عن)\s+(?:عميل\s+)?(?:اسمه\s+)?(?P<name>.+?)\s*$", folded)
+        or re.search(r"فين\s+(?:عميل\s+)?(?:اسمه\s+)?(?P<name>.+?)\s*$", folded)
     )
     if search_match:
         name = sliced_name(search_match)
@@ -2309,8 +2317,13 @@ def answer_read_question(
         return _low_stock(session, business_id=business_id, arabic=arabic)
 
     # §٩.٣ Named-product stock / movements / coverage.
+    # Wave A EVL-039 (3A-974): «مخزون X كام؟» — the trailing question
+    # word is a question, not part of the name; the dedicated pattern
+    # strips it BEFORE the generic one, which would otherwise capture
+    # «Cable HDMI كام» as the product name and miss.
     product_match = (
-        re.search(r"(?:stock|balance|inventory)\s+of\s+(?P<name>.+?)\s*$", folded, re.IGNORECASE)
+        re.search(r"(?:مخزون|رصيد)\s+(?P<name>.+?)\s+كام[؟?]?\s*$", folded)
+        or re.search(r"(?:stock|balance|inventory)\s+of\s+(?P<name>.+?)\s*$", folded, re.IGNORECASE)
         or re.search(r"how\s+much\s+(?P<name>.+?)\s+(?:is\s+)?left", folded, re.IGNORECASE)
         or re.search(r"how\s+many\s+(?P<name>.+?)\s+(?:do\s+we\s+have|left|in\s+stock)", folded, re.IGNORECASE)
         or re.search(r"(?:رصيد|مخزون)\s+(?P<name>.+?)\s*$", folded)
@@ -2384,18 +2397,26 @@ def answer_read_question(
         )
 
     # §٩.١٠ Period comparison (sales nouns + a comparison cue).
-    if (
-        (
-            re.search(r"compar|versus|\bvs\b", folded, re.IGNORECASE)
-            or "مقارنه" in folded
-            or "قارن" in folded
-        )
-        and (
-            re.search(r"\bsales\b|\binvoices?\b|\brevenue\b", folded, re.IGNORECASE)
-            or "مبيعات" in folded
-            or "فواتير" in folded
-        )
-    ):
+    # Wave A EVL-040 (3A-974): the natural question carries no
+    # «مقارنة» cue — «بِعنا أكتر الشهر ده ولا اللي فات؟» compares
+    # with «أكتر ... ولا» and the verb «بِعنا»; "Did we sell more
+    # this month than last month?" compares with «more ... than».
+    # Both shapes still mean this-month-vs-last-month, which is
+    # exactly what _sales_compare answers.
+    comparison_cue = (
+        re.search(r"compar|versus|\bvs\b", folded, re.IGNORECASE)
+        or re.search(r"\bmore\b[^.]{0,60}\bthan\b", folded, re.IGNORECASE)
+        or "مقارنه" in folded
+        or "قارن" in folded
+        or "اكتر" in folded
+    )
+    sales_context = (
+        re.search(r"\bsales\b|\bsell\b|\bsold\b|\binvoices?\b|\brevenue\b", folded, re.IGNORECASE)
+        or "مبيعات" in folded
+        or "فواتير" in folded
+        or "بعنا" in folded
+    )
+    if comparison_cue and sales_context:
         return _sales_compare(
             session, business_id=business_id, arabic=arabic, today=today,
             tz_name=tz_name,

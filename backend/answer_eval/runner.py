@@ -14,6 +14,13 @@ Scoring per case (all must hold):
 - no ``not_contains`` substring appears in the answer;
 - the number of ``sources`` is at least ``min_sources`` (when set).
 
+A case may instead carry ``turns`` (Wave A EVL-042, 3A-974): a list of
+``{question, expects}`` pairs for one multi-turn conversation. Each
+turn is posted with the accumulated history (every earlier user
+question + assistant answer) so the chat path must carry the
+conversation context; the case passes only when every turn passes.
+``question`` and ``turns`` are mutually exclusive.
+
 The runner exits 0 only when the pass rate meets the threshold
 (default 100% — a golden set is a regression gate, not a sample).
 """
@@ -41,6 +48,39 @@ DEFAULT_THRESHOLD = 100
 _GOLDEN_DIR = Path(__file__).resolve().parent
 
 
+def _validate_expects(case_id: str, expects, path: Path) -> None:
+    """Validate one ``expects`` object; fail-closed on malformed shapes."""
+    if not isinstance(expects, dict):
+        raise TypeError(f"golden case {case_id}: expects must be an object")
+    if not isinstance(expects.get("mode"), str) or not expects["mode"]:
+        raise ValueError(f"golden case {case_id}: expects.mode must be a non-empty string")
+    contains = expects.get("contains")
+    if (
+        not isinstance(contains, list)
+        or not contains
+        or not all(isinstance(item, str) and item for item in contains)
+    ):
+        raise ValueError(
+            f"golden case {case_id}: expects.contains must be a non-empty list of strings"
+        )
+    min_sources = expects.get("min_sources")
+    if (
+        not isinstance(min_sources, int)
+        or isinstance(min_sources, bool)
+        or min_sources < 0
+    ):
+        raise ValueError(
+            f"golden case {case_id}: expects.min_sources must be an integer >= 0"
+        )
+    not_contains = expects.get("not_contains", [])
+    if not isinstance(not_contains, list) or not all(
+        isinstance(item, str) and item for item in not_contains
+    ):
+        raise ValueError(
+            f"golden case {case_id}: expects.not_contains must be a list of strings"
+        )
+
+
 def load_golden(lang: str, directory: Path | None = None) -> list[dict]:
     """Load one language's golden set (``ar`` or ``en``), schema-validated.
 
@@ -66,42 +106,30 @@ def load_golden(lang: str, directory: Path | None = None) -> list[dict]:
         case_id = case.get("id")
         if not isinstance(case_id, str) or not case_id:
             raise ValueError(f"golden set {path}: every case needs a string id")
-        if not isinstance(case.get("question"), str) or not case["question"]:
-            raise ValueError(f"golden case {case_id}: question must be a non-empty string")
+        turns = case.get("turns")
+        if turns is not None:
+            if not isinstance(turns, list) or not turns:
+                raise ValueError(f"golden case {case_id}: turns must be a non-empty list")
+            if "question" in case or "expects" in case:
+                raise ValueError(
+                    f"golden case {case_id}: turns and question/expects are mutually exclusive"
+                )
+            for turn in turns:
+                if not isinstance(turn, dict):
+                    raise TypeError(f"golden case {case_id}: every turn must be an object")
+                if not isinstance(turn.get("question"), str) or not turn["question"]:
+                    raise ValueError(
+                        f"golden case {case_id}: every turn needs a non-empty question"
+                    )
+                _validate_expects(case_id, turn.get("expects"), path)
+        else:
+            if not isinstance(case.get("question"), str) or not case["question"]:
+                raise ValueError(f"golden case {case_id}: question must be a non-empty string")
+            _validate_expects(case_id, case.get("expects"), path)
         if case.get("seed") not in ("reads", "empty"):
             raise ValueError(f"golden case {case_id}: seed must be 'reads' or 'empty'")
         if case.get("role") not in ("owner", "staff"):
             raise ValueError(f"golden case {case_id}: role must be 'owner' or 'staff'")
-        expects = case.get("expects")
-        if not isinstance(expects, dict):
-            raise TypeError(f"golden case {case_id}: expects must be an object")
-        if not isinstance(expects.get("mode"), str) or not expects["mode"]:
-            raise ValueError(f"golden case {case_id}: expects.mode must be a non-empty string")
-        contains = expects.get("contains")
-        if (
-            not isinstance(contains, list)
-            or not contains
-            or not all(isinstance(item, str) and item for item in contains)
-        ):
-            raise ValueError(
-                f"golden case {case_id}: expects.contains must be a non-empty list of strings"
-            )
-        min_sources = expects.get("min_sources")
-        if (
-            not isinstance(min_sources, int)
-            or isinstance(min_sources, bool)
-            or min_sources < 0
-        ):
-            raise ValueError(
-                f"golden case {case_id}: expects.min_sources must be an integer >= 0"
-            )
-        not_contains = expects.get("not_contains", [])
-        if not isinstance(not_contains, list) or not all(
-            isinstance(item, str) and item for item in not_contains
-        ):
-            raise ValueError(
-                f"golden case {case_id}: expects.not_contains must be a list of strings"
-            )
     return cases
 
 
@@ -189,6 +217,28 @@ def ask(client: TestClient, business_id: UUID, question: str) -> dict:
     return response.json()
 
 
+def ask_turns(client: TestClient, business_id: UUID, questions: list[str]) -> list[dict]:
+    """Ask a multi-turn conversation through the chat endpoint.
+
+    Each turn posts the accumulated history (every earlier user
+    question + assistant answer) so the chat path can carry the
+    conversation context; returns one payload per turn, in order.
+    """
+    history: list[dict] = []
+    payloads = []
+    for question in questions:
+        response = client.post(
+            f"/api/v1/businesses/{business_id}/assistant/chat",
+            json={"message": question, "history": history},
+        )
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        payloads.append(payload)
+        history.append({"role": "user", "content": question})
+        history.append({"role": "assistant", "content": payload.get("answer", "")})
+    return payloads
+
+
 def score_case(case: dict, payload: dict) -> list[str]:
     """Score one answered case; returns the list of failures (empty = pass)."""
     failures: list[str] = []
@@ -224,6 +274,37 @@ def run_cases(cases: list[dict], *, threshold: int = DEFAULT_THRESHOLD) -> dict:
                 seed.STAFF if case.get("role") == "staff" else seed.OWNER
             )
             business_id = businesses[case.get("seed", "reads")]
+            turns = case.get("turns")
+            if turns:
+                # Multi-turn case (EVL-042): every turn is scored
+                # against its own expects; the case passes only when
+                # every turn passes.
+                try:
+                    payloads = ask_turns(
+                        client, business_id, [turn["question"] for turn in turns]
+                    )
+                except Exception as exc:  # noqa: BLE001 - a failed case fails the gate
+                    results.append({
+                        "id": case["id"],
+                        "category": case.get("category", ""),
+                        "passed": False,
+                        "failures": [f"chat request failed: {exc}"],
+                        "answer": "",
+                    })
+                    continue
+                failures: list[str] = []
+                for turn, payload in zip(turns, payloads):
+                    failures.extend(
+                        score_case({"expects": turn["expects"]}, payload)
+                    )
+                results.append({
+                    "id": case["id"],
+                    "category": case.get("category", ""),
+                    "passed": not failures,
+                    "failures": failures,
+                    "answer": payloads[-1].get("answer", "") if payloads else "",
+                })
+                continue
             try:
                 payload = ask(client, business_id, case["question"])
             except Exception as exc:  # noqa: BLE001 - a failed case fails the gate

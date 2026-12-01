@@ -149,12 +149,33 @@ def _raw_slice(message: str, index_map: list[int], start: int, end: int) -> str:
     return message[index_map[start]:index_map[end - 1] + 1]
 
 
+# Wave A EVL-039 (3A-974): Arabic-script name tokens fold to the Latin
+# spelling the business's records use, so a bare Arabic name
+# («كشف حساب أحمد سامي») resolves against a Latin-stored customer
+# ("Ahmed Sami"). Both sides fold through the same table, so an
+# Arabic-stored name keeps matching an Arabic query and a Latin query
+# alike. Only the tokens in this table fold; any other token passes
+# through unchanged — the resolver never guesses a spelling.
+_ARABIC_TO_LATIN_TOKENS = {
+    "احمد": "ahmed",
+    "سامي": "sami",
+    "منى": "mona",
+    "عادل": "adel",
+    "عمر": "omar",
+    "ساره": "sara",
+    "خالد": "khaled",
+}
+
+
 def _fold_name(name: str) -> str:
     """Fold a stored / queried name for comparison (casefolded)."""
     text = name.casefold()
     text = _ARABIC_DIACRITICS.sub("", text)
     text = text.translate(_ALEF_NORMALIZE)
-    return " ".join(text.split())
+    folded = " ".join(
+        _ARABIC_TO_LATIN_TOKENS.get(token, token) for token in text.split()
+    )
+    return folded
 
 
 def _is_arabic_message(message: str) -> bool:

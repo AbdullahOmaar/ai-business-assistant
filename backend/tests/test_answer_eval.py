@@ -27,24 +27,47 @@ def eval_session():
 
 
 def test_golden_set_schema() -> None:
-    assert len(_CASES) == 38
+    assert len(_CASES) == 55
     ar_cases = [case for case in _CASES if case["id"].startswith("EVL-AR-")]
     en_cases = [case for case in _CASES if case["id"].startswith("EVL-EN-")]
-    assert len(ar_cases) == 18
-    assert len(en_cases) == 20
-    assert len({case["id"] for case in _CASES}) == 38
+    assert len(ar_cases) == 31
+    assert len(en_cases) == 24
+    assert len({case["id"] for case in _CASES}) == 55
+    # Wave A EVL-042 (3A-974): four multi-turn cases carry turns.
+    turn_cases = [case for case in _CASES if "turns" in case]
+    assert len(turn_cases) == 4
     for case in _CASES:
         assert case["seed"] in ("reads", "empty")
         assert case["role"] in ("owner", "staff")
-        assert case["expects"]["mode"] == "local-fallback"
-        assert case["expects"]["contains"]
-        assert case["expects"]["min_sources"] >= 0
+        expects_list = (
+            [turn["expects"] for turn in case["turns"]]
+            if "turns" in case
+            else [case["expects"]]
+        )
+        for expects in expects_list:
+            assert expects["mode"] == "local-fallback"
+            assert expects["contains"]
+            assert expects["min_sources"] >= 0
 
 
 @pytest.mark.parametrize("case", _CASES, ids=[case["id"] for case in _CASES])
 def test_golden_case(eval_session, case) -> None:
     client, businesses, subject = eval_session
     subject["value"] = seed.STAFF if case["role"] == "staff" else seed.OWNER
+    if "turns" in case:
+        # Wave A EVL-042 (3A-974): every turn is asked with the
+        # accumulated history and scored against its own expects.
+        payloads = runner.ask_turns(
+            client, businesses[case["seed"]],
+            [turn["question"] for turn in case["turns"]],
+        )
+        for turn, payload in zip(case["turns"], payloads):
+            failures = runner.score_case({"expects": turn["expects"]}, payload)
+            assert not failures, (
+                f"{case['id']} turn {turn['question']!r} failed: {'; '.join(failures)}\n"
+                f"answer was: {payload.get('answer', '')!r}"
+            )
+        return
     payload = runner.ask(client, businesses[case["seed"]], case["question"])
     failures = runner.score_case(case, payload)
     assert not failures, (
@@ -152,4 +175,27 @@ def test_load_golden_rejects_negative_min_sources(tmp_path) -> None:
     data = _valid_golden()
     data["cases"][0]["expects"]["min_sources"] = -1
     with pytest.raises(ValueError, match="min_sources"):
+        runner.load_golden("ar", directory=_write_golden(tmp_path, data))
+
+
+def test_load_golden_accepts_turns(tmp_path) -> None:
+    # Wave A EVL-042 (3A-974): a case may carry turns instead of a
+    # single question/expects pair.
+    data = _valid_golden()
+    case = data["cases"][0]
+    del case["question"]
+    del case["expects"]
+    case["turns"] = [
+        {"question": "q1", "expects": {"mode": "local-fallback", "contains": ["x"], "min_sources": 0}},
+        {"question": "q2", "expects": {"mode": "local-fallback", "contains": ["y"], "min_sources": 0}},
+    ]
+    assert len(runner.load_golden("ar", directory=_write_golden(tmp_path, data))) == 1
+
+
+def test_load_golden_rejects_turns_with_question(tmp_path) -> None:
+    data = _valid_golden()
+    data["cases"][0]["turns"] = [
+        {"question": "q2", "expects": {"mode": "local-fallback", "contains": ["y"], "min_sources": 0}},
+    ]
+    with pytest.raises(ValueError, match="mutually exclusive"):
         runner.load_golden("ar", directory=_write_golden(tmp_path, data))
