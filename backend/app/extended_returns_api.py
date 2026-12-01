@@ -24,7 +24,7 @@ from app.extended_common import (
     _dict,
     router,
 )
-from app.ledger_hooks import post_credit_note_issued
+from app.ledger_hooks import credit_note_tax_amount, post_credit_note_issued
 from app.models import (
     AuditEvent,
     CreditNote,
@@ -397,10 +397,16 @@ def issue_credit_note_for_return(
             raise
         note = existing
 
-    return _dict(note, (
-        "id", "business_id", "sales_return_id", "invoice_id", "customer_id",
-        "credit_note_number", "currency_code", "total", "created_by_subject", "created_at",
-    ))
+    # Wave B batch 1 (LEDG-027): the note carries no tax column —
+    # the component is the same local helper the hook posts, so
+    # the response exposes it without storing it twice.
+    return {
+        **_dict(note, (
+            "id", "business_id", "sales_return_id", "invoice_id", "customer_id",
+            "credit_note_number", "currency_code", "total", "created_by_subject", "created_at",
+        )),
+        "tax_amount": str(credit_note_tax_amount(session, note=note)),
+    }
 
 
 @router.get("/credit-notes")

@@ -9,12 +9,13 @@ operator-run procedure, not an in-app surface.
 The three tools:
 
 1. ``audit_sources`` — a READ-ONLY reconciliation of the
-   operational records (issued invoices, payments, credit notes)
-   against what the ledger holds, reporting every discrepancy by
-   source record. The expected entry for each record is recomputed
-   from the record itself with the exact posting map of
-   ``app.ledger_hooks`` and compared against the entry stored
-   under the record's deterministic ``source_event``.
+   operational records (issued invoices, payments, credit notes,
+   later allocations) against what the ledger holds, reporting
+   every discrepancy by source record. The expected entry for
+   each record is recomputed from the record itself with the
+   exact posting map of ``app.ledger_hooks`` and compared
+   against the entry stored under the record's deterministic
+   ``source_event``.
 2. ``post_opening_balances`` — posts ONE opening journal entry per
    currency, dated the cutover date, carrying the net per-account
    position implied by all pre-cutover operational activity that
@@ -78,6 +79,7 @@ from app.ledger_hooks import (
     SALES_REVENUE,
     TAX_PAYABLE,
     UNAPPLIED_RECEIPTS,
+    credit_note_tax_amount,
 )
 from app.ledger_posting import (
     LedgerError,
@@ -147,6 +149,7 @@ class SourceAudit:
     credit_notes_checked: int
     historical_records: int  # pre-from_date records covered by opening balances
     discrepancies: tuple[AuditDiscrepancy, ...]
+    allocations_checked: int = 0  # later allocations with a held event-3 entry
 
     @property
     def clean(self) -> bool:
@@ -189,10 +192,64 @@ def _expected_payment_lines(
     return expected
 
 
-def _expected_credit_note_lines(note: CreditNote) -> dict[str, tuple[Decimal, Decimal]]:
-    """The posting map of hook event 4, recomputed from the record."""
+def _expected_credit_note_lines(
+    session: Session, note: CreditNote
+) -> dict[str, tuple[Decimal, Decimal]]:
+    """The posting map of hook event 4, recomputed from the record
+    and its invoice — the tax component is the same local helper
+    the hook uses, so the audit and the hook can never disagree."""
     total = Decimal(str(note.total))
-    return {SALES_RETURNS: (total, ZERO), RECEIVABLES: (ZERO, total)}
+    tax = credit_note_tax_amount(session, note=note)
+    expected = {SALES_RETURNS: (total - tax, ZERO), RECEIVABLES: (ZERO, total)}
+    if tax > ZERO:
+        expected[TAX_PAYABLE] = (tax, ZERO)
+    return expected
+
+
+def _later_allocated_amounts(
+    session: Session, *, business_id: UUID
+) -> tuple[dict[UUID, Decimal], set[UUID]]:
+    """Per-payment totals already covered by their own event-3
+    entries, plus the set of allocation ids that hold one.
+
+    A later allocation posts its own entry (Dr 1150 / Cr 1100),
+    so the event-2 expectation for a payment must count only
+    the allocations made AT RECORD time — a later allocation is
+    a different event, not part of the receipt's split. The
+    at-record amount is the payment's total allocations minus
+    the amounts of the allocations that hold an event-3 entry.
+
+    Allocations created while the ledger was OFF hold no entry
+    and are treated as at-record here: the audit cannot tell
+    them apart from record-time allocations. That is a real
+    discrepancy, not a false flag — if the ledger is ON at audit
+    time, the payment's stored event-2 entry (at-record split)
+    no longer matches the total allocations and the audit reports
+    the amount mismatch, which is exactly the missing allocation
+    event. The opening balances treat them the same way.
+    """
+    held: set[UUID] = set()
+    for entry in session.scalars(
+        select(JournalEntry).where(
+            JournalEntry.business_id == business_id,
+            JournalEntry.status.in_(COUNTED_STATUSES),
+            JournalEntry.source_event.like("payment_allocation:%"),
+        )
+    ):
+        try:
+            held.add(UUID((entry.source_event or "").split(":", 1)[1]))
+        except (ValueError, IndexError):
+            continue
+    totals: dict[UUID, Decimal] = {}
+    for allocation in session.scalars(
+        select(PaymentAllocation).where(PaymentAllocation.business_id == business_id)
+    ):
+        if allocation.id in held:
+            totals[allocation.payment_id] = (
+                totals.get(allocation.payment_id, ZERO)
+                + Decimal(str(allocation.amount))
+            )
+    return totals, held
 
 
 def _entry_lines_by_code(
@@ -400,6 +457,12 @@ def audit_sources(
             allocations_by_payment.get(allocation.payment_id, ZERO)
             + Decimal(str(allocation.amount))
         )
+    # Later allocations hold their own event-3 entries; the
+    # payment's event-2 expectation counts at-record allocations
+    # only (LEDG-026).
+    later_amounts, held_allocations = _later_allocated_amounts(
+        session, business_id=business_id
+    )
 
     for invoice in session.scalars(
         select(Invoice).where(Invoice.business_id == business_id)
@@ -456,7 +519,9 @@ def audit_sources(
             source_event=f"payment_recorded:{payment.id}",
             currency_code=payment.currency_code,
             expected=_expected_payment_lines(
-                payment, allocations_by_payment.get(payment.id, ZERO)
+                payment,
+                allocations_by_payment.get(payment.id, ZERO)
+                - later_amounts.get(payment.id, ZERO),
             ),
             discrepancies=discrepancies,
         )
@@ -475,7 +540,50 @@ def audit_sources(
             source_id=note.id,
             source_event=f"credit_note_issued:{note.id}",
             currency_code=note.currency_code,
-            expected=_expected_credit_note_lines(note),
+            expected=_expected_credit_note_lines(session, note),
+            discrepancies=discrepancies,
+        )
+
+    # Later allocations (LEDG-026): each allocation that holds an
+    # event-3 entry is checked against its own posting map
+    # (Dr 1150 / Cr 1100 for the allocation amount). Allocations
+    # without an entry (ledger was OFF when they were made) are
+    # not checked here — the payment's event-2 expectation above
+    # already flags the missing amount (see _later_allocated_amounts).
+    allocations_checked = 0
+    for allocation in session.scalars(
+        select(PaymentAllocation).where(PaymentAllocation.business_id == business_id)
+    ):
+        if allocation.id not in held_allocations:
+            continue
+        payment = session.scalar(
+            select(Payment).where(
+                Payment.id == allocation.payment_id,
+                Payment.business_id == business_id,
+            )
+        )
+        if payment is None:
+            continue  # the unexpected-entry scan reports the orphan entry
+        alloc_date = (
+            allocation.created_at.date()
+            if allocation.created_at is not None
+            else payment.received_at.date()
+        )
+        if from_date is not None and alloc_date < from_date:
+            historical += 1
+            continue
+        allocations_checked += 1
+        _check_expected_entry(
+            session,
+            business_id=business_id,
+            source_type="payment_allocation",
+            source_id=allocation.id,
+            source_event=f"payment_allocation:{allocation.id}",
+            currency_code=payment.currency_code,
+            expected={
+                UNAPPLIED_RECEIPTS: (Decimal(str(allocation.amount)), ZERO),
+                RECEIVABLES: (ZERO, Decimal(str(allocation.amount))),
+            },
             discrepancies=discrepancies,
         )
 
@@ -488,6 +596,7 @@ def audit_sources(
         invoices_checked=invoices_checked,
         payments_checked=payments_checked,
         credit_notes_checked=credit_notes_checked,
+        allocations_checked=allocations_checked,
         historical_records=historical,
         discrepancies=tuple(discrepancies),
     )
@@ -540,6 +649,14 @@ def _opening_nets(
             allocations_by_payment.get(allocation.payment_id, ZERO)
             + Decimal(str(allocation.amount))
         )
+    # Later allocations hold their own event-3 entries; the
+    # payment's opening split counts at-record allocations only
+    # (LEDG-026) — the held later allocations are already in the
+    # trial balance, the unheld pre-cutover ones get their own
+    # block below.
+    later_amounts, held_allocations = _later_allocated_amounts(
+        session, business_id=business_id
+    )
 
     for invoice in session.scalars(
         select(Invoice).where(
@@ -581,13 +698,69 @@ def _opening_nets(
         ):
             continue
         amount = Decimal(str(payment.amount))
-        allocated = allocations_by_payment.get(payment.id, ZERO)
+        allocated = allocations_by_payment.get(
+            payment.id, ZERO
+        ) - later_amounts.get(payment.id, ZERO)
         add(payment.currency_code, CASH, debit=amount)
         if allocated > ZERO:
             add(payment.currency_code, RECEIVABLES, credit=allocated)
         remainder = amount - allocated
         if remainder > ZERO:
             add(payment.currency_code, UNAPPLIED_RECEIPTS, credit=remainder)
+
+    # Pre-cutover later allocations whose event-3 entry is NOT
+    # held (the ledger was OFF when they were made) AND whose
+    # payment's event-2 entry IS held: their split (Dr 1150 /
+    # Cr 1100) belongs in the opening balances, or the opening
+    # position would overstate unapplied receipts and understate
+    # receivables by the allocation amount. A later allocation is
+    # one created in a transaction AFTER the payment's own:
+    # at-record allocations share the payment's received_at
+    # (record_payment creates them together), so a strictly
+    # greater created_at proves it is later; same-timestamp rows
+    # are at-record. Held ones are already in the trial balance
+    # through their entry; allocations whose payment's event-2 is
+    # NOT held are already covered by the payment block above (it
+    # counts total allocations), so they are skipped here —
+    # adding them again would double-count.
+    for payment in session.scalars(
+        select(Payment).where(Payment.business_id == business_id)
+    ):
+        if payment.received_at.date() >= cutover_date:
+            continue
+        if not _has_counted_entry(
+            session,
+            business_id=business_id,
+            source_event=f"payment_recorded:{payment.id}",
+        ):
+            continue
+        for allocation in session.scalars(
+            select(PaymentAllocation).where(
+                PaymentAllocation.business_id == business_id,
+                PaymentAllocation.payment_id == payment.id,
+            )
+        ):
+            if allocation.id in held_allocations:
+                continue
+            if (
+                allocation.created_at is None
+                or payment.received_at is None
+                or allocation.created_at <= payment.received_at
+            ):
+                continue  # at-record (or unprovable): not a later allocation
+            if allocation.created_at.date() >= cutover_date:
+                continue
+            nets.setdefault(payment.currency_code, {})
+            add(
+                payment.currency_code,
+                UNAPPLIED_RECEIPTS,
+                debit=Decimal(str(allocation.amount)),
+            )
+            add(
+                payment.currency_code,
+                RECEIVABLES,
+                credit=Decimal(str(allocation.amount)),
+            )
 
     for note in session.scalars(
         select(CreditNote).where(CreditNote.business_id == business_id)
@@ -602,7 +775,10 @@ def _opening_nets(
         ):
             continue
         total = Decimal(str(note.total))
-        add(note.currency_code, SALES_RETURNS, debit=total)
+        tax = credit_note_tax_amount(session, note=note)
+        add(note.currency_code, SALES_RETURNS, debit=total - tax)
+        if tax > ZERO:
+            add(note.currency_code, TAX_PAYABLE, debit=tax)
         add(note.currency_code, RECEIVABLES, credit=total)
 
     return nets

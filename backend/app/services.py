@@ -22,6 +22,7 @@ from app.domain_rules import (
 from app.ledger_hooks import (
     post_invoice_issued,
     post_invoice_voided,
+    post_receipt_allocation,
     post_receipt_recorded,
 )
 from app.models import (
@@ -946,6 +947,104 @@ def record_payment(
         actor_subject=principal.subject,
     )
     return payment
+
+
+def allocate_payment(
+    session: Session, *, principal: AuthenticatedPrincipal, business_id: UUID,
+    payment_id: UUID, invoice_id: UUID, amount: Decimal,
+) -> PaymentAllocation:
+    """Allocate a previously unapplied receipt remainder to an
+    issued invoice (Wave B batch 1, LEDG-026).
+
+    The operational mutation point for ledger event 3: allocations
+    are otherwise created atomically inside ``record_payment``
+    and never mutated, so a remainder can only be allocated later
+    through here. Owner-only, same validation as the record-time
+    path (issued invoice, same business/customer/currency, the
+    payment remainder and the invoice outstanding via
+    ``validate_payment_allocation``), amount in whole cents —
+    never silently rounded.
+
+    Idempotency is natural on the (payment, invoice) pair: a
+    replay with the same amount returns the existing row (no new
+    audit event, no new entry — the hook's source-event
+    idempotency is the backstop); a different amount is a 422,
+    because the delta needs its own allocation event. A
+    concurrent double-submit for the same pair surfaces the
+    unique-constraint conflict as a 409; the client retries and
+    gets the existing row. Effects — the allocation row, one
+    ``payment.allocated`` audit event, and the event-3 entry
+    (Dr 1150 / Cr 1100, no-op while the ledger is OFF) — happen
+    in one transaction, so a posting failure rolls the
+    allocation back.
+    """
+    _membership(session, principal, business_id, owner_only=True)
+    amount = Decimal(str(amount))
+    if amount <= ZERO or amount != money(amount):
+        raise WorkflowError("Allocation amount must be a positive amount in whole cents")
+    payment = session.scalars(select(Payment).where(
+        Payment.id == payment_id, Payment.business_id == business_id,
+    ).with_for_update()).one_or_none()
+    if payment is None:
+        raise WorkflowError("Payment not found in this business")
+    invoice = session.scalars(select(Invoice).where(
+        Invoice.id == invoice_id, Invoice.business_id == business_id,
+    ).with_for_update()).one_or_none()
+    if invoice is None or invoice.status != "issued":
+        raise WorkflowError("Payment can only be allocated to an issued invoice in this business")
+    if invoice.customer_id != payment.customer_id:
+        raise WorkflowError("Payment customer must match the allocated invoice customer")
+    if invoice.currency_code != payment.currency_code:
+        raise WorkflowError("Payment and invoice currencies must match")
+    existing = session.scalars(select(PaymentAllocation).where(
+        PaymentAllocation.business_id == business_id,
+        PaymentAllocation.payment_id == payment.id,
+        PaymentAllocation.invoice_id == invoice.id,
+    ).with_for_update()).one_or_none()
+    if existing is not None:
+        if Decimal(str(existing.amount)) == amount:
+            return existing
+        raise WorkflowError(
+            "This payment is already allocated to that invoice; "
+            "allocate the remaining amount to a different invoice."
+        )
+    already_allocated = session.scalar(select(func.coalesce(
+        func.sum(PaymentAllocation.amount), 0
+    )).where(PaymentAllocation.payment_id == payment.id,
+             PaymentAllocation.business_id == business_id)) or ZERO
+    already_on_invoice = session.scalar(select(func.coalesce(
+        func.sum(PaymentAllocation.amount), 0
+    )).where(PaymentAllocation.invoice_id == invoice.id,
+             PaymentAllocation.business_id == business_id)) or ZERO
+    try:
+        validate_payment_allocation(
+            payment_amount=Decimal(str(payment.amount)),
+            already_allocated=Decimal(str(already_allocated)),
+            requested_allocation=amount,
+            invoice_outstanding=max(
+                ZERO,
+                Decimal(str(invoice.total)) - Decimal(str(already_on_invoice)),
+            ),
+        )
+    except ValueError as exc:
+        # One uniform rejection type from this service (the endpoint
+        # maps both to 422, as it does for record_payment).
+        raise WorkflowError(str(exc)) from exc
+    allocation = PaymentAllocation(
+        business_id=business_id, payment_id=payment.id,
+        invoice_id=invoice.id, amount=amount,
+    )
+    session.add(allocation)
+    session.flush()
+    _audit(session, business_id=business_id, principal=principal,
+           action="payment.allocated", target_type="payment_allocation",
+           target_id=allocation.id,
+           summary=f"{payment.currency_code} {amount} to invoice {invoice.invoice_number}")
+    post_receipt_allocation(
+        session, payment=payment, allocation=allocation,
+        invoice=invoice, actor_subject=principal.subject,
+    )
+    return allocation
 
 
 def create_expense(

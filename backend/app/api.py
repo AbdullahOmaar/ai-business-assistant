@@ -25,6 +25,7 @@ from app.security import (
 )
 from app.services import (
     WorkflowError,
+    allocate_payment,
     create_customer,
     create_invoice,
     create_product,
@@ -131,6 +132,14 @@ class PaymentCreate(BaseModel):
     allocations: list[PaymentAllocationInput] = Field(default_factory=list, max_length=500)
     method: str | None = Field(default=None, max_length=32)
     reference: str | None = Field(default=None, max_length=128)
+
+
+class PaymentAllocationCreate(BaseModel):
+    """Wave B batch 1 (LEDG-026): allocate a previously
+    unapplied receipt remainder to an issued invoice, later."""
+
+    invoice_id: UUID
+    amount: Decimal = Field(gt=0, max_digits=14, decimal_places=2)
 
 
 def _require_owner(session: Session, principal: AuthenticatedPrincipal, business_id: UUID) -> None:
@@ -271,8 +280,6 @@ def post_issue_invoice(business_id: UUID, invoice_id: UUID,
         )
     result = _run(session, op)
     return _record(result)
-
-
 @router.patch("/businesses/{business_id}/invoices/{invoice_id}")
 def patch_draft_invoice(business_id: UUID, invoice_id: UUID, body: InvoiceDraftUpdate,
                         session: Session = Depends(get_session),
@@ -420,3 +427,29 @@ def post_payment(business_id: UUID, body: PaymentCreate,
         )
     result = _run(session, op)
     return _record(result)
+
+
+@router.post("/businesses/{business_id}/payments/{payment_id}/allocations", status_code=201)
+def post_payment_allocation(business_id: UUID, payment_id: UUID, body: PaymentAllocationCreate,
+                            session: Session = Depends(get_session),
+                            principal: AuthenticatedPrincipal = Depends(get_principal)):
+    """Wave B batch 1 (LEDG-026): allocate a previously
+    unapplied receipt remainder to an issued invoice. Owner-only;
+    a replay with the same amount returns the existing row."""
+    def op():
+        _require_owner(session, principal, business_id)
+        return allocate_payment(
+            session, principal=principal, business_id=business_id,
+            payment_id=payment_id, invoice_id=body.invoice_id, amount=body.amount,
+        )
+    allocation = _run(session, op)
+    # Explicit dict (not _record): the serializer has no
+    # payment_id / invoice_id fields.
+    return {
+        "id": str(allocation.id),
+        "business_id": str(allocation.business_id),
+        "payment_id": str(allocation.payment_id),
+        "invoice_id": str(allocation.invoice_id),
+        "amount": str(allocation.amount),
+        "created_at": allocation.created_at.isoformat() if allocation.created_at else None,
+    }
