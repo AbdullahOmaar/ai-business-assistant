@@ -43,6 +43,12 @@ Contract:
   another business's account. Inactive accounts and the
   posting-disabled template codes (``POSTING_DISABLED_CODES``:
   2000 suppliers, 5000 operating expenses) are rejected.
+- Period locks (Wave B batch 2, LEDG-028): a locked period refuses
+  any posting — and any reversal — dated inside it
+  (``ledger_period_locks.require_period_open``), so a reviewed
+  trial balance can never be rewritten by a late entry. The guard
+  runs after the idempotent-replay return, so replaying an
+  already-posted entry still returns it unchanged.
 """
 from __future__ import annotations
 
@@ -55,6 +61,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.ledger_period_locks import require_period_open
 from app.ledger_settings import ledger_enabled
 from app.ledger_template import POSTING_DISABLED_CODES, seed_chart_of_accounts
 from app.models import AuditEvent, JournalEntry, JournalLine, LedgerAccount
@@ -527,6 +534,10 @@ def post_draft_entry(
     if entry.status != "draft":
         raise LedgerError(f"A {entry.status} entry cannot be posted.")
     _require_enabled(session, business_id=business_id)
+    # A locked period refuses the posting outright (LEDG-028) — after
+    # the idempotent replay above, so a replay still returns the
+    # already-posted entry unchanged.
+    require_period_open(session, business_id=business_id, entry_date=entry.entry_date)
     total = _validate_postable(session, business_id=business_id, entry=entry)
     entry.status = "posted"
     entry.posted_at = datetime.now(UTC)
@@ -670,6 +681,13 @@ def reverse_entry(
     if original.status != "posted":
         raise LedgerError(f"A {original.status} entry cannot be reversed.")
     _require_enabled(session, business_id=business_id)
+    # A reversal is itself a posting dated on its effective date
+    # (LEDG-028): a locked period refuses it outright — after the
+    # idempotent replay above, so re-reversing still returns the
+    # existing reversal unchanged.
+    require_period_open(
+        session, business_id=business_id, entry_date=entry_date or date.today()
+    )
 
     accounts = {
         account.id: account
