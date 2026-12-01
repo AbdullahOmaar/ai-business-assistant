@@ -49,11 +49,16 @@ CENTS_PER_STEP = {"standard": 2, "premium": 10}
 #: The approval hook wait is free — it consumes no step.
 MONTH_END_STEP_COUNT = 3
 
+#: Steps an audit-preparation run executes (collect + build draft +
+#: publish) — the same shape as month-end (Wave A batch 3, DRN-017).
+AUDIT_PREPARATION_STEP_COUNT = 3
+
 #: Code defaults: one entry per task type (tier + monthly budget cents).
 #: $100/month at the standard rate is ~1,250 month-end runs — generous
 #: for a trial; an owner tightens it per business with a PUT.
 DEFAULT_ROUTING: dict[str, dict[str, int | str]] = {
     "month_end_report": {"model_tier": "standard", "monthly_budget_cents": 10_000},
+    "audit_preparation": {"model_tier": "standard", "monthly_budget_cents": 10_000},
 }
 
 #: Code defaults for the tier -> provider-model mapping (D5, 3A-961).

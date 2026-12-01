@@ -453,22 +453,56 @@ def test_migration_0032_upgrade_and_downgrade_sql() -> None:
 # --- migration 0033 -------------------------------------------------------
 # Wave A batch 2 BYK-022 (3A-971, manager decision #230): the
 # assistant_messages.cost_basis column — which key paid for a chat
-# turn. Single head, on top of 0032. (The revision id is
+# turn. (Its single-head assertion was superseded when 0034 landed
+# on top; the chain link is still pinned here. The revision id is
 # 0033_assistant_cost_basis, not 0033_assistant_messages_cost_basis:
 # alembic_version.version_num is VARCHAR(32) and the full name is 34
 # chars — the stamp update fails with StringDataRightTruncation.)
 
 
-def test_migration_0033_is_the_single_head_on_top_of_0032() -> None:
+def test_migration_0033_chains_on_top_of_0032() -> None:
     from alembic.config import Config
     from alembic.script import ScriptDirectory
 
     config = Config()
     config.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
     script = ScriptDirectory.from_config(config)
-    assert script.get_heads() == ["0033_assistant_cost_basis"]
     revision = script.get_revision("0033_assistant_cost_basis")
     assert revision.down_revision == "0032_odoo_write_proposals"
+
+
+# --- migration 0034 -------------------------------------------------------
+# Wave A batch 3 DRN-017 (3A-973, manager decision #244): widen the
+# two durable check constraints (same names) to admit the second
+# workflow task type, audit_preparation, alongside month_end_report.
+# Single head, on top of 0033.
+
+
+def test_migration_0034_is_the_single_head_on_top_of_0033() -> None:
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    config = Config()
+    config.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
+    script = ScriptDirectory.from_config(config)
+    assert script.get_heads() == ["0034_audit_preparation"]
+    revision = script.get_revision("0034_audit_preparation")
+    assert revision.down_revision == "0033_assistant_cost_basis"
+
+
+def test_migration_0034_upgrade_and_downgrade_sql() -> None:
+    upgrade_sql = _offline_sql("upgrade", "0033_assistant_cost_basis:0034_audit_preparation")
+    assert "ck_durable_runs_workflow" in upgrade_sql
+    assert "ck_model_routing_task_type" in upgrade_sql
+    assert "audit_preparation" in upgrade_sql
+    downgrade_sql = _offline_sql("downgrade", "0034_audit_preparation:0033_assistant_cost_basis")
+    assert "ck_durable_runs_workflow" in downgrade_sql
+    assert "ck_model_routing_task_type" in downgrade_sql
+    # The downgrade restores the narrow single-value lists (the
+    # revision id itself still names audit_preparation in the SQL
+    # header, so the absence check would be the wrong assertion).
+    assert "workflow IN ('month_end_report')" in downgrade_sql
+    assert "task_type IN ('month_end_report')" in downgrade_sql
 
 
 def test_migration_0033_upgrade_and_downgrade_sql() -> None:

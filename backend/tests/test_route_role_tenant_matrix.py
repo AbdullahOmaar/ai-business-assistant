@@ -253,7 +253,10 @@ MATRIX = [
     # changing the routing and approving a run are owner-only, and
     # cancelling is the requester or an owner (the seeded run's
     # requester is owner-a, so STAFF is denied on both).
+    # Wave A batch 3 (DRN-017): the audit-preparation start is the
+    # same member-level shape as month-end.
     ("POST", "/api/v1/businesses/{business_id}/durable-runs/month-end", "allow"),
+    ("POST", "/api/v1/businesses/{business_id}/durable-runs/audit-preparation", "allow"),
     ("GET", "/api/v1/businesses/{business_id}/durable-runs", "allow"),
     ("GET", "/api/v1/businesses/{business_id}/durable-runs/model-routing", "allow"),
     ("PUT", "/api/v1/businesses/{business_id}/durable-runs/model-routing", "deny"),
@@ -852,6 +855,10 @@ def test_full_route_role_tenant_denial_matrix():
                 # rows expect 403 (owner-only), not a 422 from body
                 # validation, for every denied actor.
                 ("POST", "/api/v1/businesses/{business_id}/durable-runs/month-end"): {"period": "2026-01"},
+                # Wave A batch 3 (DRN-017): the audit-preparation start
+                # is member-level ("allow") but fires through the same
+                # body — the staff pass expects a 201, not a 422.
+                ("POST", "/api/v1/businesses/{business_id}/durable-runs/audit-preparation"): {"period": "2026-01"},
                 ("PUT", "/api/v1/businesses/{business_id}/durable-runs/model-routing"): {
                     "model_tier": "standard", "monthly_budget_cents": 10000,
                 },
@@ -995,8 +1002,11 @@ def test_full_route_role_tenant_denial_matrix():
                         f"staff {method} {template}: expected success, "
                         f"got {response.status_code}: {response.text}"
                     )
-                    if (method, template) == (
-                        "POST", "/api/v1/businesses/{business_id}/durable-runs/month-end"
+                    if (method, template) in (
+                        ("POST", "/api/v1/businesses/{business_id}/durable-runs/month-end"),
+                        # Wave A batch 3 (DRN-017): the audit run parks
+                        # at its own approval hook the same way.
+                        ("POST", "/api/v1/businesses/{business_id}/durable-runs/audit-preparation"),
                     ):
                         # The run's steps keep writing after the 201; wait
                         # for the park (collect + build done) before the
@@ -1588,6 +1598,9 @@ def test_owner_positive_matrix():
                 # 3A-960 D2: the durable bodies (same values as the denial
                 # pass — the positive rows must succeed on them).
                 ("POST", "/api/v1/businesses/{business_id}/durable-runs/month-end"): {"period": "2026-01"},
+                # Wave A batch 3 (DRN-017): the audit-preparation start
+                # takes the same period body.
+                ("POST", "/api/v1/businesses/{business_id}/durable-runs/audit-preparation"): {"period": "2026-01"},
                 ("PUT", "/api/v1/businesses/{business_id}/durable-runs/model-routing"): {
                     "model_tier": "standard", "monthly_budget_cents": 10000,
                 },
@@ -1784,7 +1797,14 @@ def test_owner_positive_matrix():
                 # 3A-960 D2: the run exists only after the month-end row
                 # fires — the id rows below use it, and the approve row
                 # needs it parked at its approval hook first.
-                if (method, template) == ("POST", "/api/v1/businesses/{business_id}/durable-runs/month-end"):
+                # Wave A batch 3 (DRN-017): the audit-preparation row
+                # fires the same way (it comes right after month-end in
+                # MATRIX, so it overwrites run_id with the audit run —
+                # the approve row below approves that parked run).
+                if (method, template) in (
+                    ("POST", "/api/v1/businesses/{business_id}/durable-runs/month-end"),
+                    ("POST", "/api/v1/businesses/{business_id}/durable-runs/audit-preparation"),
+                ):
                     ids["run_id"] = response.json()["id"]
                     deadline = time.monotonic() + 30
                     while True:

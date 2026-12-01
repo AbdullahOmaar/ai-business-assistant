@@ -104,11 +104,17 @@ from vercel import workflow
 from vercel.workflow._internal.py_sandbox import SandboxPolicy
 
 from app import byok_keys, durable_env
+from app.audit_preparation import (
+    build_audit_preparation_draft,
+    collect_audit_inputs,
+)
 from app.database import create_database_engine
 from app.durable_policies import (
+    AUDIT_PREPARATION_STEP_COUNT,
     MONTH_END_STEP_COUNT,
     estimate_run_cost_cents,
     lifecycle_version,
+    model_for_provider,
 )
 from app.models import DurableRun
 from app.month_end import build_month_end_draft, collect_month_end
@@ -128,6 +134,16 @@ wf = workflow.Workflows(
 class MonthEndApproval(pydantic.BaseModel, workflow.BaseHook):
     """Human approval for a month-end draft (B6 shape: one use, bound
     to the run's approval token, audited on resume)."""
+
+    decision: Literal["approved", "changes"]
+    notes: str | None = None
+
+
+class AuditPreparationApproval(pydantic.BaseModel, workflow.BaseHook):
+    """Human approval for an audit-preparation draft (Wave A batch 3,
+    DRN-017) — the same B6 shape as MonthEndApproval: one use, bound
+    to the run's approval token, audited on resume. A distinct class
+    so the waiting workflow and the resume path name the same hook."""
 
     decision: Literal["approved", "changes"]
     notes: str | None = None
@@ -225,11 +241,27 @@ async def publish_month_end_step(*, draft: dict, durable_run_id: str) -> dict:
         # proves both reads work inside the sandbox. A master-key
         # problem fails the run: it is a server misconfiguration,
         # not a run error to hide behind a silent fallback.
-        _step_api_key, step_cost_basis, step_key_id = (
-            byok_keys.resolve_provider_key(
+        # Wave A batch 3 (3A-973 / DRN-019): the re-resolution is
+        # the REAL chat resolution (resolve_chat_provider_key) — the
+        # same path the chat uses — and the published record names
+        # the provider + model that actually served the run, so a
+        # gemini-only business no longer reads as openai/platform.
+        # model_for_provider lives in durable_policies, already
+        # imported at module top (its sibling helpers run in this
+        # step today), so the call is sandbox-safe.
+        _step_api_key, step_provider, step_cost_basis, step_key_id = (
+            byok_keys.resolve_chat_provider_key(
                 session, business_id=row.business_id
             )
         )
+        _resolved_provider, step_model = model_for_provider(
+            session, step_provider, row.model_tier
+        )
+        published = {
+            **published,
+            "provider": step_provider,
+            "model": step_model,
+        }
         row.cost_basis = step_cost_basis
         row.key_id = step_key_id
         cost = estimate_run_cost_cents(
@@ -247,6 +279,7 @@ async def publish_month_end_step(*, draft: dict, durable_run_id: str) -> dict:
             summary=(
                 f"Month-end report for {row.period} published"
                 f" (run {row.id}, tier {row.model_tier},"
+                f" provider {step_provider} ({step_model}),"
                 f" cost basis {row.cost_basis}"
                 + (f", key {row.key_id}" if row.key_id is not None else "")
                 + f", policy v{lifecycle_version(session)})."
@@ -260,6 +293,7 @@ async def publish_month_end_step(*, draft: dict, durable_run_id: str) -> dict:
                 f"Estimated cost {cost}c for run {row.id}"
                 f" ({MONTH_END_STEP_COUNT} steps x"
                 f" {cost // MONTH_END_STEP_COUNT}c, tier {row.model_tier},"
+                f" provider {step_provider} ({step_model}),"
                 f" cost basis {row.cost_basis},"
                 f" rate card v1 — estimate, not a provider bill)."
             ),
@@ -315,6 +349,162 @@ async def month_end_report_workflow(
                 draft=draft, durable_run_id=durable_run_id
             )
         return await record_changes_requested_step(
+            draft=draft, durable_run_id=durable_run_id, notes=event.notes
+        )
+    return {"status": "no_decision"}
+
+
+@wf.step
+async def collect_audit_inputs_step(*, durable_run_id: str) -> dict:
+    """Step 1 (audit preparation): tenant-scoped gathering of the
+    audit inputs for the run's business+period.
+
+    Writes the inputs onto the run row (steps_completed=1) so the API
+    can show the bundle while the run waits for approval.
+    """
+    with _step_session() as session:
+        row = _load_run(session, durable_run_id)
+        inputs = collect_audit_inputs(
+            session, business_id=row.business_id, period=row.period,
+            requester_role=row.requester_role,
+        )
+        row.result = inputs
+        row.steps_completed = 1
+        session.commit()
+        return inputs
+
+
+@wf.step
+async def build_audit_draft_step(*, inputs: dict, durable_run_id: str) -> dict:
+    """Step 2 (audit preparation): pure transform — the draft names
+    the prepared sections.
+
+    The draft is recorded as the step result (replayed, never
+    recomputed) and stored on the run row (steps_completed=2). The
+    run is now waiting at the approval hook.
+    """
+    draft = build_audit_preparation_draft(inputs)
+    with _step_session() as session:
+        row = _load_run(session, durable_run_id)
+        row.result = draft
+        row.steps_completed = 2
+        session.commit()
+        return draft
+
+
+@wf.step
+async def publish_audit_preparation_step(*, draft: dict, durable_run_id: str) -> dict:
+    """Step 3 (audit preparation): publish the approved bundle.
+
+    The only outward effect of the workflow: the run completes, the
+    estimated cost is recorded on the row AND in the audit log
+    (``durable_run.cost``), and the publish is audited
+    (``durable_run.published``). The key re-resolution is the same
+    real chat resolution the month-end publish uses (DRN-019).
+    """
+    published = {**draft, "draft": False, "status": "published"}
+    with _step_session() as session:
+        row = _load_run(session, durable_run_id)
+        _step_api_key, step_provider, step_cost_basis, step_key_id = (
+            byok_keys.resolve_chat_provider_key(
+                session, business_id=row.business_id
+            )
+        )
+        _resolved_provider, step_model = model_for_provider(
+            session, step_provider, row.model_tier
+        )
+        published = {
+            **published,
+            "provider": step_provider,
+            "model": step_model,
+        }
+        row.cost_basis = step_cost_basis
+        row.key_id = step_key_id
+        cost = estimate_run_cost_cents(
+            model_tier=row.model_tier, steps=AUDIT_PREPARATION_STEP_COUNT
+        )
+        row.result = published
+        row.steps_completed = AUDIT_PREPARATION_STEP_COUNT
+        row.estimated_cost_cents = cost
+        row.status = "completed"
+        principal = _principal_for(row)
+        _service_audit(
+            session, business_id=row.business_id, principal=principal,
+            action="durable_run.published", target_type="durable_run",
+            target_id=row.id,
+            summary=(
+                f"Audit preparation for {row.period} published"
+                f" (run {row.id}, tier {row.model_tier},"
+                f" provider {step_provider} ({step_model}),"
+                f" cost basis {row.cost_basis}"
+                + (f", key {row.key_id}" if row.key_id is not None else "")
+                + f", policy v{lifecycle_version(session)})."
+            ),
+        )
+        _service_audit(
+            session, business_id=row.business_id, principal=principal,
+            action="durable_run.cost", target_type="durable_run",
+            target_id=row.id,
+            summary=(
+                f"Estimated cost {cost}c for run {row.id}"
+                f" ({AUDIT_PREPARATION_STEP_COUNT} steps x"
+                f" {cost // AUDIT_PREPARATION_STEP_COUNT}c, tier {row.model_tier},"
+                f" provider {step_provider} ({step_model}),"
+                f" cost basis {row.cost_basis},"
+                f" rate card v1 — estimate, not a provider bill)."
+            ),
+        )
+        session.commit()
+        return published
+
+
+@wf.step
+async def record_audit_changes_requested_step(
+    *, draft: dict, durable_run_id: str, notes: str | None
+) -> dict:
+    """The non-publish path (audit preparation): the owner asked for
+    changes. Nothing is published; the run closes as
+    ``changes_requested`` and the request is audited."""
+    with _step_session() as session:
+        row = _load_run(session, durable_run_id)
+        row.result = {**draft, "draft": True, "status": "changes_requested"}
+        row.steps_completed = 2
+        row.status = "changes_requested"
+        _service_audit(
+            session, business_id=row.business_id,
+            principal=_principal_for(row),
+            action="durable_run.changes_requested", target_type="durable_run",
+            target_id=row.id,
+            summary=(
+                f"Audit preparation for {row.period} sent back for changes"
+                f" (run {row.id})" + (f": {notes}" if notes else ".")
+            ),
+        )
+        session.commit()
+        return {"status": "changes_requested", "draft": draft}
+
+
+@wf.workflow
+async def audit_preparation_workflow(
+    *, durable_run_id: str, business_id: str, period: str, approval_token: str
+) -> dict:
+    """Audit preparation, end to end: collect -> draft -> human
+    approval -> publish (or back for changes).
+
+    The same shape as ``month_end_report_workflow``: ``business_id``
+    / ``period`` are recorded inputs; the steps re-derive the tenant
+    from the run row, never from ambient state.
+    """
+    inputs = await collect_audit_inputs_step(durable_run_id=durable_run_id)
+    draft = await build_audit_draft_step(
+        inputs=inputs, durable_run_id=durable_run_id
+    )
+    async for event in AuditPreparationApproval.wait(token=approval_token):
+        if event.decision == "approved":
+            return await publish_audit_preparation_step(
+                draft=draft, durable_run_id=durable_run_id
+            )
+        return await record_audit_changes_requested_step(
             draft=draft, durable_run_id=durable_run_id, notes=event.notes
         )
     return {"status": "no_decision"}

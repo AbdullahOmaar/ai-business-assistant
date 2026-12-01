@@ -7,6 +7,10 @@ writes (approve + routing override):
   member (it is a read). Refuses 409 when the master switch is off
   or the monthly budget would be exceeded. Creates the run row, then
   starts the workflow; the Vercel run id is written back right after.
+- ``POST /durable-runs/audit-preparation`` — start an audit
+  preparation run (Wave A batch 3, DRN-017). The same shape as
+  month-end: member-level, same approval gate, same audit event,
+  own step definition + dispatch, own workflow task type.
 - ``GET /durable-runs`` — runs, newest first.
 - ``GET /durable-runs/{run_id}`` — one run. Syncs the stored status
   from the SDK when the run already ended (best-effort: an SDK read
@@ -48,7 +52,12 @@ from vercel import workflow as wf_sdk
 from app import byok_keys
 from app import durable_policies as policies
 from app.dependencies import get_principal, get_session
-from app.durable_engine import MonthEndApproval, month_end_report_workflow
+from app.durable_engine import (
+    AuditPreparationApproval,
+    MonthEndApproval,
+    audit_preparation_workflow,
+    month_end_report_workflow,
+)
 from app.durable_settings import durable_engine_enabled
 from app.extended_common import _authorized, _dict
 from app.models import DurableRun
@@ -193,14 +202,24 @@ async def start_month_end(
         # now (the run records it) and re-resolved in the publish
         # step (the owner may rotate between start and publish).
         # Unconfigured is fine: a run needs no provider key yet.
+        # Wave A batch 3 (3A-973 / DRN-019): the resolution is the
+        # REAL chat resolution (byok_keys.resolve_chat_provider_key)
+        # — the same path the chat uses — so a gemini-only business
+        # records provider gemini, not the openai default; the model
+        # is resolved for that provider + tier the same way.
         try:
-            _run_api_key, run_cost_basis, run_key_id = byok_keys.resolve_provider_key(
-                session, business_id=business_id
+            _run_api_key, run_provider, run_cost_basis, run_key_id = (
+                byok_keys.resolve_chat_provider_key(
+                    session, business_id=business_id
+                )
             )
         except byok_keys.ByokUnavailableError as exc:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
             ) from exc
+        _resolved_provider, run_model = policies.model_for_provider(
+            session, run_provider, str(routing["model_tier"])
+        )
         row.cost_basis = run_cost_basis
         row.key_id = run_key_id
         session.add(row)
@@ -232,6 +251,103 @@ async def start_month_end(
             summary=(
                 f"Month-end run started for {body.period}"
                 f" (run {row.id}, tier {row.model_tier},"
+                f" provider {run_provider} ({run_model}),"
+                f" cost basis {row.cost_basis}"
+                + (f", key {row.key_id}" if row.key_id is not None else "")
+                + f", policy v{policies.lifecycle_version(session)})."
+            ),
+        )
+        return _run_view(row)
+
+    return await _run_async(session, op)
+
+
+@router.post("/audit-preparation", status_code=status.HTTP_201_CREATED)
+async def start_audit_preparation(
+    business_id: UUID, body: StartMonthEndBody,
+    session: Session = Depends(get_session),
+    principal: AuthenticatedPrincipal = Depends(get_principal),
+):
+    """Start an audit-preparation run (Wave A batch 3, DRN-017).
+
+    Mirrors ``start_month_end`` step for step — the same member-level
+    start, the same engine switch + budget gates, the same real
+    provider resolution (DRN-019) — with the audit-preparation task
+    type, workflow and audit wording. The period body is shared: an
+    audit bundle is gathered for one ``YYYY-MM`` month, like the
+    month-end report.
+    """
+    async def op():
+        membership = _authorized(session, principal, business_id)
+        month_period_bounds(body.period)  # ValueError -> 422 on a bad period
+        if not durable_engine_enabled(session, business_id=business_id):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Durable engine is off for this business.",
+            )
+        try:
+            routing = policies.check_budget(
+                session, business_id=business_id, task_type="audit_preparation"
+            )
+        except policies.RoutingError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+            ) from exc
+        row = DurableRun(
+            business_id=business_id,
+            workflow="audit_preparation",
+            period=body.period,
+            requester_subject=principal.subject,
+            requester_role=membership.role.name,
+            model_tier=str(routing["model_tier"]),
+        )
+        # The same real chat resolution as month-end (DRN-019): the
+        # run records the provider + cost basis that would serve it.
+        try:
+            _run_api_key, run_provider, run_cost_basis, run_key_id = (
+                byok_keys.resolve_chat_provider_key(
+                    session, business_id=business_id
+                )
+            )
+        except byok_keys.ByokUnavailableError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+            ) from exc
+        _resolved_provider, run_model = policies.model_for_provider(
+            session, run_provider, str(routing["model_tier"])
+        )
+        row.cost_basis = run_cost_basis
+        row.key_id = run_key_id
+        session.add(row)
+        session.flush()
+        # Commit before start(): the collect step loads this row from
+        # its own session, so the row must be visible first.
+        session.commit()
+        try:
+            run = await wf_sdk.start(
+                audit_preparation_workflow,
+                durable_run_id=str(row.id),
+                business_id=str(business_id),
+                period=body.period,
+                approval_token=row.approval_token,
+            )
+        except Exception as exc:
+            row.status = "failed"
+            row.error = str(exc)[:1000]
+            session.commit()
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Durable engine unavailable.",
+            ) from exc
+        row.run_id = run.run_id
+        _service_audit(
+            session, business_id=business_id, principal=principal,
+            action="durable_run.started", target_type="durable_run",
+            target_id=row.id,
+            summary=(
+                f"Audit preparation run started for {body.period}"
+                f" (run {row.id}, tier {row.model_tier},"
+                f" provider {run_provider} ({run_model}),"
                 f" cost basis {row.cost_basis}"
                 + (f", key {row.key_id}" if row.key_id is not None else "")
                 + f", policy v{policies.lifecycle_version(session)})."
@@ -401,7 +517,14 @@ async def approve_run(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Run has not reached the approval step yet — retry shortly.",
             )
-        approval = MonthEndApproval(decision=body.decision, notes=body.notes)
+        # The resume uses the hook class the run's workflow waits on:
+        # month-end waits on MonthEndApproval, audit preparation on
+        # AuditPreparationApproval (same B6 shape, distinct class).
+        approval = (
+            AuditPreparationApproval(decision=body.decision, notes=body.notes)
+            if row.workflow == "audit_preparation"
+            else MonthEndApproval(decision=body.decision, notes=body.notes)
+        )
         try:
             await approval.resume(row.approval_token)
         except Exception as exc:
@@ -411,13 +534,17 @@ async def approve_run(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Approval is not available right now — retry shortly.",
             ) from exc
+        draft_label = (
+            "audit preparation" if row.workflow == "audit_preparation"
+            else "month-end"
+        )
         _service_audit(
             session, business_id=business_id, principal=principal,
             action="durable_run.approved", target_type="durable_run",
             target_id=row.id,
             summary=(
                 f"Owner {principal.subject} decided '{body.decision}' on"
-                f" the month-end draft for {row.period} (run {row.id})."
+                f" the {draft_label} draft for {row.period} (run {row.id})."
             ),
         )
         return _run_view(row)
@@ -453,11 +580,15 @@ async def cancel_run(
             except Exception as exc:  # noqa: BLE001 - terminate is best-effort
                 logger.debug("durable run %s terminate skipped: %s", row.id, exc)
         row.status = "cancelled"
+        run_label = (
+            "Audit preparation" if row.workflow == "audit_preparation"
+            else "Month-end"
+        )
         _service_audit(
             session, business_id=business_id, principal=principal,
             action="durable_run.cancelled", target_type="durable_run",
             target_id=row.id,
-            summary=f"Month-end run for {row.period} cancelled (run {row.id}).",
+            summary=f"{run_label} run for {row.period} cancelled (run {row.id}).",
         )
         return _run_view(row)
 
