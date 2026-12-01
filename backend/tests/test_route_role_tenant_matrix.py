@@ -96,6 +96,9 @@ MATRIX = [
     ("POST", "/api/v1/businesses/{business_id}/invoices/{invoice_id}/void", "deny"),
     ("POST", "/api/v1/businesses/{business_id}/stock-movements", "deny"),
     ("POST", "/api/v1/businesses/{business_id}/payments", "deny"),
+    # Wave B batch 1 (LEDG-026): later allocation of an unapplied
+    # receipt remainder — owner-only, like the receipt itself.
+    ("POST", "/api/v1/businesses/{business_id}/payments/{payment_id}/allocations", "deny"),
     ("POST", "/api/v1/businesses/{business_id}/expenses", "allow"),
     ("GET", "/api/v1/businesses/{business_id}/expenses", "allow"),
     ("POST", "/api/v1/businesses/{business_id}/cashbox/entries", "allow"),
@@ -713,6 +716,7 @@ def test_full_route_role_tenant_denial_matrix():
                 "supplier_id": supplier_id,
                 "product_id": product_id,
                 "invoice_id": draft_invoice_id,
+                "payment_id": random_id,
                 "order_id": purchase_order_id,
                 "customer_order_id": customer_order_id,
                 "count_session_id": count_session_id,
@@ -794,6 +798,13 @@ def test_full_route_role_tenant_denial_matrix():
                 ("POST", "/api/v1/businesses/{business_id}/payments"): {
                     "amount": "1.00", "currency_code": "EGP", "idempotency_key": "matrix-probe",
                     "customer_id": customer_id, "allocations": [],
+                },
+                # Wave B batch 1 (LEDG-026): the denial pass expects
+                # 403 (owner-only), not a 422 — the body is valid
+                # against the issued invoice (the payment id is a
+                # random uuid, so no row is touched either way).
+                ("POST", "/api/v1/businesses/{business_id}/payments/{payment_id}/allocations"): {
+                    "invoice_id": issued_invoice_id, "amount": "1.00",
                 },
                 ("POST", "/api/v1/businesses/{business_id}/expenses"): {
                     "category": "ops", "description": "probe", "amount": "1.00",
@@ -1456,6 +1467,7 @@ def test_owner_positive_matrix():
                 "supplier_id": supplier_id,
                 "product_id": product_id,
                 "invoice_id": draft_a_id,
+                "payment_id": str(uuid4()),
                 "order_id": po_a_id,
                 "customer_order_id": order_a_id,
                 # 3A-255 C5: the positive fixture seeds nothing for
@@ -1534,6 +1546,15 @@ def test_owner_positive_matrix():
                 ("POST", "/api/v1/businesses/{business_id}/payments"): {
                     "amount": "1.00", "currency_code": "EGP", "idempotency_key": "matrix-probe",
                     "customer_id": customer_id, "allocations": [],
+                },
+                # Wave B batch 1 (LEDG-026): the positive pass allocates
+                # the 1.00 remainder of the payment above to the
+                # still-issued return invoice (10.00 EGP, customer A).
+                # The return invoice stays issued (its own matrix row
+                # voids the probe invoice, not this one), so the row
+                # posts a real allocation.
+                ("POST", "/api/v1/businesses/{business_id}/payments/{payment_id}/allocations"): {
+                    "invoice_id": return_invoice_id, "amount": "1.00",
                 },
                 ("POST", "/api/v1/businesses/{business_id}/expenses"): {
                     "category": "ops", "description": "probe", "amount": "1.00",
@@ -1782,6 +1803,11 @@ def test_owner_positive_matrix():
                         ids["invitation_id"] = items[0]["id"]
                 if (method, template) == ("POST", "/api/v1/businesses/{business_id}/sales-returns"):
                     ids["return_id"] = response.json()["id"]
+                # Wave B batch 1 (LEDG-026): the payment exists only
+                # after its POST row fires — the allocations row below
+                # uses its id.
+                if (method, template) == ("POST", "/api/v1/businesses/{business_id}/payments"):
+                    ids["payment_id"] = response.json()["id"]
                 # 3A-255 C5: the session and the transfer exist only after
                 # their POST rows fire — the id rows below use these.
                 if (method, template) == ("POST", "/api/v1/businesses/{business_id}/count-sessions"):

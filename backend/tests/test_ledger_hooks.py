@@ -12,10 +12,11 @@ assert the exact journal entries:
 - receipt recorded: Dr 1000 for the FULL amount / Cr 1100 for the
   allocated portion / Cr 1150 for the unallocated remainder, once;
 - later allocation: Dr 1150 / Cr 1100 for the newly allocated
-  amount only (hook-level: no operational mutation point exists
-  yet — allocations are created inside record_payment and never
-  mutated afterwards);
-- credit note issued: Dr 4100 / Cr 1100 — returns are never
+  amount only (Wave B batch 1, LEDG-026: the operational
+  mutation point is ``services.allocate_payment`` behind
+  ``POST /payments/{payment_id}/allocations``);
+- credit note issued: Dr 4100 (net) + Dr 2100 (tax, computed
+  locally from the invoice) / Cr 1100 — returns are never
   netted against revenue (4000);
 - invoice voided: the posted issue entry is reversed, linked.
 
