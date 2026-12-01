@@ -99,6 +99,10 @@ MATRIX = [
     # Wave B batch 1 (LEDG-026): later allocation of an unapplied
     # receipt remainder — owner-only, like the receipt itself.
     ("POST", "/api/v1/businesses/{business_id}/payments/{payment_id}/allocations", "deny"),
+    # Wave B batch 2 (LEDG-028): period locks — lock and unlock are
+    # owner-only (unlock owner-only per manager decision #251 (د)).
+    ("POST", "/api/v1/businesses/{business_id}/ledger/period-locks", "deny"),
+    ("DELETE", "/api/v1/businesses/{business_id}/ledger/period-locks/{period}", "deny"),
     ("POST", "/api/v1/businesses/{business_id}/expenses", "allow"),
     ("GET", "/api/v1/businesses/{business_id}/expenses", "allow"),
     ("POST", "/api/v1/businesses/{business_id}/cashbox/entries", "allow"),
@@ -740,6 +744,7 @@ def test_full_route_role_tenant_denial_matrix():
                 "conversation_id": conversation_id,
                 "link_id": wa_link_id,
                 "action": "payment.record",
+                "period": "2026-11",
             }
             bodies = {
                 ("POST", "/api/v1/businesses/{business_id}/invitations"): {"email": "inv@example.com"},
@@ -805,6 +810,12 @@ def test_full_route_role_tenant_denial_matrix():
                 # random uuid, so no row is touched either way).
                 ("POST", "/api/v1/businesses/{business_id}/payments/{payment_id}/allocations"): {
                     "invoice_id": issued_invoice_id, "amount": "1.00",
+                },
+                # Wave B batch 2 (LEDG-028): the denial pass expects
+                # 403 (owner-only), not a 422 — the period label is
+                # valid; no lock row is created for any denied actor.
+                ("POST", "/api/v1/businesses/{business_id}/ledger/period-locks"): {
+                    "period": "2026-11",
                 },
                 ("POST", "/api/v1/businesses/{business_id}/expenses"): {
                     "category": "ops", "description": "probe", "amount": "1.00",
@@ -1494,6 +1505,7 @@ def test_owner_positive_matrix():
                 "conversation_id": conversation_id,
                 "link_id": wa_link_id,
                 "action": "payment.record",
+                "period": "2026-11",
             }
             bodies = {
                 ("POST", "/api/v1/businesses/{business_id}/invitations"): {"email": "inv@example.com"},
@@ -1555,6 +1567,12 @@ def test_owner_positive_matrix():
                 # posts a real allocation.
                 ("POST", "/api/v1/businesses/{business_id}/payments/{payment_id}/allocations"): {
                     "invoice_id": return_invoice_id, "amount": "1.00",
+                },
+                # Wave B batch 2 (LEDG-028): the positive pass locks
+                # 2026-11 as the owner; the DELETE row fires last and
+                # unlocks the same period, so it must find the lock.
+                ("POST", "/api/v1/businesses/{business_id}/ledger/period-locks"): {
+                    "period": "2026-11",
                 },
                 ("POST", "/api/v1/businesses/{business_id}/expenses"): {
                     "category": "ops", "description": "probe", "amount": "1.00",

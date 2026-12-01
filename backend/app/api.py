@@ -16,6 +16,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.dependencies import get_principal, get_session
+from app.ledger_period_locks import (
+    lock_period,
+    parse_period,
+    period_label,
+    unlock_period,
+)
 from app.models import Product, StockMovementIdempotency
 from app.security import (
     AuthenticatedPrincipal,
@@ -140,6 +146,14 @@ class PaymentAllocationCreate(BaseModel):
 
     invoice_id: UUID
     amount: Decimal = Field(gt=0, max_digits=14, decimal_places=2)
+
+
+class PeriodLockCreate(BaseModel):
+    """Wave B batch 2 (LEDG-028): lock a calendar month of the
+    ledger. ``period`` is a strict ``YYYY-MM`` label; anything else
+    is refused with a designed 422."""
+
+    period: str = Field(min_length=7, max_length=7)
 
 
 def _require_owner(session: Session, principal: AuthenticatedPrincipal, business_id: UUID) -> None:
@@ -452,4 +466,52 @@ def post_payment_allocation(business_id: UUID, payment_id: UUID, body: PaymentAl
         "invoice_id": str(allocation.invoice_id),
         "amount": str(allocation.amount),
         "created_at": allocation.created_at.isoformat() if allocation.created_at else None,
+    }
+
+
+@router.post("/businesses/{business_id}/ledger/period-locks", status_code=201)
+def lock_ledger_period(business_id: UUID, body: PeriodLockCreate,
+                       session: Session = Depends(get_session),
+                       principal: AuthenticatedPrincipal = Depends(get_principal)):
+    """Wave B batch 2 (LEDG-028): lock a calendar month of the
+    ledger. Owner-only; locking an already-locked period returns
+    the existing lock. While locked, the posting guard refuses any
+    posting — and any reversal — dated inside the period."""
+    def op():
+        _require_owner(session, principal, business_id)
+        return lock_period(
+            session, business_id=business_id,
+            period=parse_period(body.period),
+            actor_subject=principal.subject,
+        )
+    lock = _run(session, op)
+    return {
+        "id": str(lock.id),
+        "business_id": str(lock.business_id),
+        "period": period_label(lock.period_start),
+        "locked_by_subject": lock.locked_by_subject,
+        "locked_at": lock.locked_at.isoformat() if lock.locked_at else None,
+    }
+
+
+@router.delete("/businesses/{business_id}/ledger/period-locks/{period}")
+def unlock_ledger_period(business_id: UUID, period: str,
+                         session: Session = Depends(get_session),
+                         principal: AuthenticatedPrincipal = Depends(get_principal)):
+    """Wave B batch 2 (LEDG-028): unlock a locked period. Owner
+    ONLY (decision #251 (د)) — unlocking deletes the lock row; the
+    unlock audit event carries the history. Unlocking a period
+    that is not locked is a designed 422."""
+    def op():
+        _require_owner(session, principal, business_id)
+        return unlock_period(
+            session, business_id=business_id,
+            period=parse_period(period),
+            actor_subject=principal.subject,
+        )
+    start = _run(session, op)
+    return {
+        "business_id": str(business_id),
+        "period": period_label(start),
+        "unlocked": True,
     }

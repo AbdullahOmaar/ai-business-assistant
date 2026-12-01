@@ -48,7 +48,7 @@ from app.models.identity import (
     PlatformRoleGrant,
     Team,
 )
-from app.models.ledger import JournalEntry, JournalLine, LedgerAccount
+from app.models.ledger import JournalEntry, JournalLine, LedgerAccount, LedgerPeriodLock
 from app.models.odoo import OdooLink, OdooWriteProposal
 from app.models.people import (
     AttendanceLink,
@@ -112,6 +112,7 @@ __all__ = [
     "JournalLine",
     "LeaveRequest",
     "LedgerAccount",
+    "LedgerPeriodLock",
     "MembershipRole",
     "ModelLifecyclePolicy",
     "ModelRoutingPolicy",

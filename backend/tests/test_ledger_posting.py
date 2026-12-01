@@ -59,6 +59,7 @@ from app.models import (
     JournalEntry,
     JournalLine,
     LedgerAccount,
+    LedgerPeriodLock,
 )
 
 _TMP = tempfile.mkdtemp(prefix="aiba-ledger-posting-test-")
@@ -81,6 +82,10 @@ Base.metadata.create_all(
         LedgerAccount.__table__,
         JournalEntry.__table__,
         JournalLine.__table__,
+        # Wave B batch 2 (LEDG-028): the posting guard queries the
+        # lock table on every posting, so it is part of this
+        # fixture's table set.
+        LedgerPeriodLock.__table__,
     ],
 )
 _Session = sessionmaker(bind=_ENGINE)
@@ -103,7 +108,7 @@ def session():
             JournalEntry.reversal_of_entry_id.isnot(None)
         ).delete()
         db.query(JournalEntry).delete()
-        for model in (AuditEvent, LedgerAccount, BusinessSetting, Business):
+        for model in (AuditEvent, LedgerAccount, LedgerPeriodLock, BusinessSetting, Business):
             db.query(model).delete()
         db.commit()
         db.close()

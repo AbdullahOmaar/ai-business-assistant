@@ -233,3 +233,36 @@ class JournalLine(Base):
     # an invoice line). Polymorphic by design, so no FK target.
     source_line_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
     memo: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
+
+class LedgerPeriodLock(Base):
+    """One locked accounting period (Wave B batch 2, LEDG-028).
+
+    A lock freezes a calendar month for one business: while the row
+    exists, the posting guard (``app.ledger_posting``) refuses any
+    posting — and any reversal — dated inside the period, so a
+    reviewed trial balance can never be rewritten by a late entry.
+    Unlocking DELETES the row (the lock and unlock audit events
+    carry the history); re-locking inserts a fresh row. A period is
+    identified by its first day (``period_start``) — a plain Date,
+    so no ``YYYY-MM`` string is ever parsed at the database layer.
+    """
+
+    __tablename__ = "ledger_period_locks"
+    __table_args__ = (
+        UniqueConstraint(
+            "business_id", "period_start",
+            name="uq_ledger_period_locks_business_period",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    business_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False
+    )
+    # First day of the locked calendar month (e.g. 2026-11-01).
+    period_start: Mapped[date] = mapped_column(Date, nullable=False)
+    locked_by_subject: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    locked_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )

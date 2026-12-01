@@ -475,17 +475,17 @@ def test_migration_0033_chains_on_top_of_0032() -> None:
 # Wave A batch 3 DRN-017 (3A-973, manager decision #244): widen the
 # two durable check constraints (same names) to admit the second
 # workflow task type, audit_preparation, alongside month_end_report.
-# Single head, on top of 0033.
+# (Its single-head assertion was superseded when 0035 landed on top;
+# the chain link is still pinned here.)
 
 
-def test_migration_0034_is_the_single_head_on_top_of_0033() -> None:
+def test_migration_0034_chains_on_top_of_0033() -> None:
     from alembic.config import Config
     from alembic.script import ScriptDirectory
 
     config = Config()
     config.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
     script = ScriptDirectory.from_config(config)
-    assert script.get_heads() == ["0034_audit_preparation"]
     revision = script.get_revision("0034_audit_preparation")
     assert revision.down_revision == "0033_assistant_cost_basis"
 
@@ -511,3 +511,29 @@ def test_migration_0033_upgrade_and_downgrade_sql() -> None:
     assert "ck_assistant_messages_cost_basis" in upgrade_sql
     downgrade_sql = _offline_sql("downgrade", "0033_assistant_cost_basis:0032_odoo_write_proposals")
     assert "DROP COLUMN cost_basis" in downgrade_sql
+
+
+# --- migration 0035 -------------------------------------------------------
+# Wave B batch 2 LEDG-028 (manager decision #251): the period-lock
+# model — ledger_period_locks (business + first day of the locked
+# month, unique per business + period). Single head, on top of 0034.
+
+
+def test_migration_0035_is_the_single_head_on_top_of_0034() -> None:
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    config = Config()
+    config.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
+    script = ScriptDirectory.from_config(config)
+    assert script.get_heads() == ["0035_period_locks"]
+    revision = script.get_revision("0035_period_locks")
+    assert revision.down_revision == "0034_audit_preparation"
+
+
+def test_migration_0035_upgrade_and_downgrade_sql() -> None:
+    upgrade_sql = _offline_sql("upgrade", "0034_audit_preparation:0035_period_locks")
+    assert "CREATE TABLE ledger_period_locks" in upgrade_sql
+    assert "uq_ledger_period_locks_business_period" in upgrade_sql
+    downgrade_sql = _offline_sql("downgrade", "0035_period_locks:0034_audit_preparation")
+    assert "DROP TABLE ledger_period_locks" in downgrade_sql
