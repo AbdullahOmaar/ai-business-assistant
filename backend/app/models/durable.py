@@ -42,8 +42,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
 
-#: Task types the routing policy knows (closed list — D2 has one).
-ROUTING_TASK_TYPES = ("month_end_report",)
+#: Task types the routing policy knows (closed list — D2 has one;
+#: Wave A batch 3 / DRN-017 adds the second, audit preparation).
+ROUTING_TASK_TYPES = ("month_end_report", "audit_preparation")
 
 #: Model tiers the lifecycle policy knows (closed list — D2 has two).
 MODEL_TIERS = ("standard", "premium")
@@ -61,7 +62,8 @@ DURABLE_RUN_STATUSES = (
 
 
 class DurableRun(Base):
-    """One durable workflow run (month-end report in D2)."""
+    """One durable workflow run (month-end report in D2; audit
+    preparation joins it in Wave A batch 3 / DRN-017)."""
 
     __tablename__ = "durable_runs"
     __table_args__ = (
@@ -70,7 +72,7 @@ class DurableRun(Base):
             name="ck_durable_runs_status",
         ),
         CheckConstraint(
-            "workflow IN ('month_end_report')",
+            "workflow IN ('month_end_report', 'audit_preparation')",
             name="ck_durable_runs_workflow",
         ),
         CheckConstraint(
@@ -140,7 +142,7 @@ class ModelRoutingPolicy(Base):
     __tablename__ = "model_routing_policies"
     __table_args__ = (
         CheckConstraint(
-            "task_type IN ('month_end_report')",
+            "task_type IN ('month_end_report', 'audit_preparation')",
             name="ck_model_routing_task_type",
         ),
         CheckConstraint(
