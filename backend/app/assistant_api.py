@@ -175,8 +175,14 @@ def _is_question(text: str) -> bool:
 # having been refused or extracted above this point), so they make
 # a message eligible for the read tools only — nothing else in the
 # pipeline consumes this helper.
+# Wave A EVL-039/040 (3A-974): a bare report request («ملخص الضرائب»,
+# «قارن مبيعات ...») and a search imperative («دور على عميل ...»،
+# «ابحث عن عميل ...») are the same family — a report, not an action.
+# A trailing question mark (Arabic ؟ or ASCII ?) also marks a question:
+# «Did we sell more this month than last month?» matches none of
+# _is_question's guards, but its «?» says it is a question.
 _READ_QUESTION_EXTRA = re.compile(
-    r"^\s*(?:مين|ايه|فين|كام)\b|\bكام\b|^\s*(?:كشف|قايمه|قائمة)\b|؟\s*$"
+    r"^\s*(?:مين|ايه|فين|كام)\b|\bكام\b|^\s*(?:كشف|قايمه|قائمة|ملخص|قارن)\b|^\s*(?:دور\s+على|ابحث\s+عن|بحث\s+عن)\b|[؟?]\s*$"
 )
 
 
@@ -186,6 +192,68 @@ def _read_eligible(message: str) -> bool:
     if _is_question(normalized):
         return True
     return _READ_QUESTION_EXTRA.search(normalized) is not None
+
+
+# Wave A EVL-042 (3A-974): multi-turn follow-ups. A follow-up names
+# only what changed — the window («طب والشهر اللي فات؟»,
+# "What about last month?") — and inherits its topic from the previous
+# user turn. The deterministic reads need a complete question, so the
+# follow-up is rewritten from the previous turn before routing. A
+# message that is not a window-change follow-up, has no previous user
+# turn, or follows a question with no recognised topic passes through
+# unchanged — the resolver never invents a topic.
+_FOLLOW_UP_WINDOW_AR = re.compile(
+    r"^\s*(?:طب|طيب)?\s*(?:و\s*)?(?:الشهر اللي فات|الشهر الماضي|الشهر السابق|اللي فات)\s*[؟?]?\s*$"
+)
+_FOLLOW_UP_WINDOW_EN = re.compile(
+    r"^\s*(?:what about|and)\s+(?:last month|the previous month)\s*\??\s*$",
+    re.IGNORECASE,
+)
+# (AR terms, EN terms, AR question, EN question) per topic, in order.
+_FOLLOW_UP_TOPICS: tuple[tuple[tuple[str, ...], tuple[str, ...], str, str], ...] = (
+    (
+        ("مبيعات", "بيع"),
+        ("sales", "revenue", "invoice"),
+        "إجمالي مبيعات الشهر اللي فات كام؟",
+        "What are my sales last month?",
+    ),
+    (
+        ("مصروفات", "مصاريف"),
+        ("expense", "expenses"),
+        "مصروفات الشهر اللي فات كام؟",
+        "What are my expenses last month?",
+    ),
+    (
+        ("ضرائب", "ضريبه"),
+        ("tax",),
+        "ملخص ضرائب الشهر اللي فات",
+        "Give me the tax summary for last month",
+    ),
+)
+
+
+def _resolve_follow_up(message: str, history: list[ChatMessage]) -> str:
+    """Rewrite a window-change follow-up from the previous user turn."""
+    normalized = _normalize_message(message)
+    if not (
+        _FOLLOW_UP_WINDOW_AR.search(normalized)
+        or _FOLLOW_UP_WINDOW_EN.search(normalized)
+    ):
+        return message
+    previous = None
+    for item in reversed(history):
+        if item.role == "user":
+            previous = item.content
+            break
+    if not previous:
+        return message
+    folded = _normalize_message(previous).casefold()
+    arabic = _ARABIC_SCRIPT.search(previous) is not None
+    for ar_terms, en_terms, ar_question, en_question in _FOLLOW_UP_TOPICS:
+        terms = ar_terms if arabic else en_terms
+        if any(term in folded for term in terms):
+            return ar_question if arabic else en_question
+    return message
 
 
 # English: the word after "invoice" must continue the action, otherwise the
@@ -423,6 +491,13 @@ async def _answer_chat(
     if sum(len(item.content) for item in body.history) > 8000:
         raise HTTPException(status_code=413, detail="Conversation history is too long. Please start a new conversation.")
 
+    # Wave A EVL-042 (3A-974): a window-change follow-up is rewritten
+    # from the previous user turn before routing, so the deterministic
+    # reads see the complete question it stands for. Persistence still
+    # records the user's original message (see the chat wrapper); the
+    # provider path below keeps the original message + history.
+    message = _resolve_follow_up(body.message, body.history)
+
     # A bare-plural action ("void invoices", "ألغِ الفواتير") names no
     # target, so it is ambiguous: answer with a truthful read-only
     # capability clarification instead of a confident refusal. Nothing is
@@ -431,13 +506,13 @@ async def _answer_chat(
     # clarification matches the language of the message (amendment
     # 2026-11-21): an English request gets the English text, an Arabic
     # request the Arabic text — same facts in both.
-    bare_plural = _matched_bare_plural(body.message)
+    bare_plural = _matched_bare_plural(message)
     if bare_plural is not None:
         logger.info(
             "Clarified bare-plural assistant action request for business %s (term %r)",
             business_id, bare_plural,
         )
-        if _is_arabic_message(body.message):
+        if _is_arabic_message(message):
             answer = (
                 "لا يمكنني تنفيذ إجراءات على الفواتير — المساعد للعرض والملخصات فقط، "
                 "ولم يتم إجراء أي تغيير. طلبك لم يحدد فواتير معينة، لذلك لم أتخذ أي إجراء. "
@@ -473,9 +548,9 @@ async def _answer_chat(
     business_currency = (
         business_row.currency_code if business_row is not None else "EGP"
     )
-    if not _is_question(_normalize_message(body.message)):
+    if not _is_question(_normalize_message(message)):
         intent = extract_deterministic_intent(
-            session, business_id=business_id, message=body.message,
+            session, business_id=business_id, message=message,
             business_currency=business_currency,
         )
         if intent.kind == "proposal" and intent.action and intent.payload is not None:
@@ -487,7 +562,7 @@ async def _answer_chat(
             except policy.AssistantWriteRoleDenied:
                 return {
                     "answer": owner_needed_answer(
-                        arabic=_is_arabic_message(body.message)
+                        arabic=_is_arabic_message(message)
                     ),
                     "sources": [],
                     "model": "local-fallback",
@@ -505,7 +580,7 @@ async def _answer_chat(
                 return {
                     "answer": draft_answer(
                         intent.action,
-                        arabic=_is_arabic_message(body.message),
+                        arabic=_is_arabic_message(message),
                         requires_second_approval=bool(
                             proposal.get("requires_second_approval")
                         ),
@@ -530,13 +605,13 @@ async def _answer_chat(
     # Sensitive actions are refused server-side, before either the local
     # fallback or the provider path: no mutation is attempted, no provider
     # call is made, and the answer states plainly that nothing changed.
-    matched_term = _matched_action_term(body.message)
+    matched_term = _matched_action_term(message)
     if matched_term is not None:
         logger.info(
             "Refused assistant action request for business %s (term %r)",
             business_id, matched_term,
         )
-        if _is_arabic_message(body.message):
+        if _is_arabic_message(message):
             refusal = (
                 "لا يمكنني تنفيذ إجراءات مثل إصدار فاتورة أو إلغائها أو دفعها "
                 "أو استردادها — المساعد للعرض والملخصات فقط، ولم يتم إجراء أي "
@@ -565,12 +640,12 @@ async def _answer_chat(
     # reads. A matched read is answered from the business's full
     # records and NEVER calls the provider; an unmatched question
     # falls through to the provider/fallback path unchanged.
-    if _read_eligible(body.message):
+    if _read_eligible(message):
         try:
             read = reads.answer_read_question(
                 session,
                 business_id=business_id,
-                message=body.message,
+                message=message,
                 role=membership.role,
                 business_currency=business_currency,
             )
@@ -714,6 +789,9 @@ async def _answer_chat(
         count_intent = any(term in message for term in (
             "count", "how many", "customers", "products", "suppliers",
             "عدد", "العملاء", "المنتجات", "الموردين",
+            # Wave A EVL-039 (3A-974): «كام عميل عندي؟» asks for the
+            # same directory counts with the singular noun.
+            "عميل", "منتج", "مورد",
         ))
         # An invoice COUNT needs an explicit count phrase, not a bare entity
         # noun: "customers"/"العملاء" (and products/suppliers) are directory

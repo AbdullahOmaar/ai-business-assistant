@@ -416,11 +416,23 @@ def test_customer_statement_with_credit_note_caveat(seeded):
 
 
 def test_customer_statement_arabic(seeded):
+    # Wave A EVL-039 (3A-974): the Arabic name folds to the Latin-stored
+    # customer, so the statement answers with the seeded figures — the
+    # same figures the English statement test asserts.
     result = _ask_module(seeded, "كشف حساب أحمد سامي")
-    # The Arabic name is not seeded; the seeded name is "Ahmed Sami".
-    # The honest miss must not invent figures.
     assert result is not None
+    assert "2200.00" in result.answer  # issued
+    assert "400.00" in result.answer  # paid
+    assert "1800.00" in result.answer  # outstanding
+
+
+def test_customer_statement_arabic_unknown_name_misses_honestly(seeded):
+    # An unresolvable name still misses honestly: no figures invented.
+    result = _ask_module(seeded, "كشف حساب محمد علي")
+    assert result is not None
+    assert "مش لاقي" in result.answer
     assert "2200.00" not in result.answer
+    assert "1800.00" not in result.answer
 
 
 def test_customer_statement_ambiguous_name_clarifies(seeded):
