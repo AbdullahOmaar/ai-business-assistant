@@ -617,6 +617,122 @@ def test_durable_run_records_byok_basis(env):
     assert "cost basis byok" in cost_events[0]["change_summary"]
 
 
+# --- Wave A batch 3 (3A-973 / DRN-019) ------------------------------
+# The durable layer records the provider + model from the REAL chat
+# resolution (byok_keys.resolve_chat_provider_key) — the same path
+# the chat uses. Every key here is a synthetic trial key
+# (``sk-test-...`` / ``AIza-test-...``); no live provider call is
+# ever made — the month-end flow resolves the key, never calls it.
+GEMINI_TRIAL_KEY = "AIza-test-wavea3-gemini-0000000001"
+
+
+def _enable_durable_and_byok(env, business_id):
+    client = env["client"]
+    env["as_user"](OWNER_A)
+    for key in ("durable_engine.enabled", "byok.enabled"):
+        switch = client.put(
+            f"/api/v1/businesses/{business_id}/settings/{key}",
+            json={"setting_value": "true"},
+        )
+        assert switch.status_code == 200, switch.text
+
+
+def _enable_durable_only(env, business_id):
+    client = env["client"]
+    env["as_user"](OWNER_A)
+    switch = client.put(
+        f"/api/v1/businesses/{business_id}/settings/durable_engine.enabled",
+        json={"setting_value": "true"},
+    )
+    assert switch.status_code == 200, switch.text
+
+
+def _run_month_end_to_completion(env, business_id):
+    """Start a month-end run, approve the parked draft, wait for the
+    completed run; return (start view, completed view)."""
+    client = env["client"]
+    env["as_user"](OWNER_A)
+    start = client.post(
+        f"/api/v1/businesses/{business_id}/durable-runs/month-end",
+        json={"period": PERIOD},
+    )
+    assert start.status_code == 201, start.text
+    run_id = start.json()["id"]
+    parked = _wait_for_run(
+        client, business_id, run_id, "waiting_for_approval"
+    )
+    assert parked["steps_completed"] == 2
+    approve = client.post(
+        f"/api/v1/businesses/{business_id}/durable-runs/{run_id}/approve",
+        json={"decision": "approved"},
+    )
+    assert approve.status_code == 200, approve.text
+    done = _wait_for_run(client, business_id, run_id, "completed")
+    return start.json(), done
+
+
+def test_durable_run_records_real_provider_gemini(env, monkeypatch):
+    """DRN-019: a gemini-only business (trial key, switch ON, no
+    platform key) records provider gemini + the gemini registry
+    model — before this fix the layer defaulted to openai/platform
+    and recorded no provider at all."""
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    business_id = _fresh_business(env, "BYOK Gemini Run")
+    added = _add_key(env, business_id, GEMINI_TRIAL_KEY, provider="gemini")
+    _enable_durable_and_byok(env, business_id)
+    start, done = _run_month_end_to_completion(env, business_id)
+    assert start["cost_basis"] == "byok"
+    assert start["key_id"] == added["id"]
+    assert done["cost_basis"] == "byok"
+    assert done["key_id"] == added["id"]
+    assert done["result"]["provider"] == "gemini"
+    assert done["result"]["model"] == "gemini-3.1-flash-lite"
+    assert done["result"]["status"] == "published"
+    started = _audit_items(env, business_id, "durable_run.started")
+    assert any(
+        "provider gemini (gemini-3.1-flash-lite)" in item["change_summary"]
+        for item in started
+    )
+    cost_events = [
+        item for item in _audit_items(env, business_id, "durable_run.cost")
+        if str(item.get("target_id")) == start["id"]
+    ]
+    assert len(cost_events) == 1
+    assert "provider gemini (gemini-3.1-flash-lite)" in (
+        cost_events[0]["change_summary"]
+    )
+
+
+def test_durable_run_records_platform_provider(env, monkeypatch):
+    """DRN-019: no BYOK keys + a platform key -> provider openai,
+    model gpt-4.1-mini (the standard tier row), cost_basis platform."""
+    business_id = _fresh_business(env, "BYOK Platform Run")
+    _enable_durable_only(env, business_id)
+    monkeypatch.setenv("OPENAI_API_KEY", PLATFORM_KEY)
+    start, done = _run_month_end_to_completion(env, business_id)
+    assert start["cost_basis"] == "platform"
+    assert start["key_id"] is None
+    assert done["cost_basis"] == "platform"
+    assert done["result"]["provider"] == "openai"
+    assert done["result"]["model"] == "gpt-4.1-mini"
+    assert done["result"]["status"] == "published"
+
+
+def test_durable_run_records_unconfigured_provider(env, monkeypatch):
+    """DRN-019: no BYOK keys and no platform key -> provider openai
+    (the resolution default), cost_basis unconfigured."""
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    business_id = _fresh_business(env, "BYOK Unconfigured Run")
+    _enable_durable_only(env, business_id)
+    start, done = _run_month_end_to_completion(env, business_id)
+    assert start["cost_basis"] == "unconfigured"
+    assert start["key_id"] is None
+    assert done["cost_basis"] == "unconfigured"
+    assert done["result"]["provider"] == "openai"
+    assert done["result"]["model"] == "gpt-4.1-mini"
+    assert done["result"]["status"] == "published"
+
+
 def test_leak_scan_no_key_material(env, monkeypatch):
     """The spike's leak proof as a test: the plaintext keys and
     their ciphertexts appear NOWHERE in any API response or audit

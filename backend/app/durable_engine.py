@@ -109,6 +109,7 @@ from app.durable_policies import (
     MONTH_END_STEP_COUNT,
     estimate_run_cost_cents,
     lifecycle_version,
+    model_for_provider,
 )
 from app.models import DurableRun
 from app.month_end import build_month_end_draft, collect_month_end
@@ -225,11 +226,27 @@ async def publish_month_end_step(*, draft: dict, durable_run_id: str) -> dict:
         # proves both reads work inside the sandbox. A master-key
         # problem fails the run: it is a server misconfiguration,
         # not a run error to hide behind a silent fallback.
-        _step_api_key, step_cost_basis, step_key_id = (
-            byok_keys.resolve_provider_key(
+        # Wave A batch 3 (3A-973 / DRN-019): the re-resolution is
+        # the REAL chat resolution (resolve_chat_provider_key) — the
+        # same path the chat uses — and the published record names
+        # the provider + model that actually served the run, so a
+        # gemini-only business no longer reads as openai/platform.
+        # model_for_provider lives in durable_policies, already
+        # imported at module top (its sibling helpers run in this
+        # step today), so the call is sandbox-safe.
+        _step_api_key, step_provider, step_cost_basis, step_key_id = (
+            byok_keys.resolve_chat_provider_key(
                 session, business_id=row.business_id
             )
         )
+        _resolved_provider, step_model = model_for_provider(
+            session, step_provider, row.model_tier
+        )
+        published = {
+            **published,
+            "provider": step_provider,
+            "model": step_model,
+        }
         row.cost_basis = step_cost_basis
         row.key_id = step_key_id
         cost = estimate_run_cost_cents(
@@ -247,6 +264,7 @@ async def publish_month_end_step(*, draft: dict, durable_run_id: str) -> dict:
             summary=(
                 f"Month-end report for {row.period} published"
                 f" (run {row.id}, tier {row.model_tier},"
+                f" provider {step_provider} ({step_model}),"
                 f" cost basis {row.cost_basis}"
                 + (f", key {row.key_id}" if row.key_id is not None else "")
                 + f", policy v{lifecycle_version(session)})."
@@ -260,6 +278,7 @@ async def publish_month_end_step(*, draft: dict, durable_run_id: str) -> dict:
                 f"Estimated cost {cost}c for run {row.id}"
                 f" ({MONTH_END_STEP_COUNT} steps x"
                 f" {cost // MONTH_END_STEP_COUNT}c, tier {row.model_tier},"
+                f" provider {step_provider} ({step_model}),"
                 f" cost basis {row.cost_basis},"
                 f" rate card v1 — estimate, not a provider bill)."
             ),

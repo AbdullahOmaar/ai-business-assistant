@@ -193,14 +193,24 @@ async def start_month_end(
         # now (the run records it) and re-resolved in the publish
         # step (the owner may rotate between start and publish).
         # Unconfigured is fine: a run needs no provider key yet.
+        # Wave A batch 3 (3A-973 / DRN-019): the resolution is the
+        # REAL chat resolution (byok_keys.resolve_chat_provider_key)
+        # — the same path the chat uses — so a gemini-only business
+        # records provider gemini, not the openai default; the model
+        # is resolved for that provider + tier the same way.
         try:
-            _run_api_key, run_cost_basis, run_key_id = byok_keys.resolve_provider_key(
-                session, business_id=business_id
+            _run_api_key, run_provider, run_cost_basis, run_key_id = (
+                byok_keys.resolve_chat_provider_key(
+                    session, business_id=business_id
+                )
             )
         except byok_keys.ByokUnavailableError as exc:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
             ) from exc
+        _resolved_provider, run_model = policies.model_for_provider(
+            session, run_provider, str(routing["model_tier"])
+        )
         row.cost_basis = run_cost_basis
         row.key_id = run_key_id
         session.add(row)
@@ -232,6 +242,7 @@ async def start_month_end(
             summary=(
                 f"Month-end run started for {body.period}"
                 f" (run {row.id}, tier {row.model_tier},"
+                f" provider {run_provider} ({run_model}),"
                 f" cost basis {row.cost_basis}"
                 + (f", key {row.key_id}" if row.key_id is not None else "")
                 + f", policy v{policies.lifecycle_version(session)})."
