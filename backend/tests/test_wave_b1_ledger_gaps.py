@@ -408,13 +408,18 @@ def test_opening_balances_include_unheld_pre_cutover_allocation(engine):
         # (a separate API call in production, with a strictly later
         # timestamp); this test's single transaction would give
         # both rows the same timestamp, so the later time is set
-        # explicitly — still today, before the cutover.
+        # explicitly — always strictly before the cutover below.
         allocation.created_at = payment.received_at + timedelta(hours=1)
         session.flush()
         _set_ledger(session, business, enabled=True)
         session.commit()
 
-        cutover = date.today() + timedelta(days=1)
+        # Pinned to the payment's own date, not date.today(): at
+        # 23:00-24:00Z the +1h shift above used to cross midnight
+        # into the cutover date and ledger_cutover.py:751 excluded
+        # the allocation (midnight-boundary flake, run 46741120716).
+        # Received date + 2 days always keeps it pre-cutover.
+        cutover = payment.received_at.date() + timedelta(days=2)
         results = post_opening_balances(
             session, business_id=business.id, cutover_date=cutover,
             actor_subject=OWNER.subject,

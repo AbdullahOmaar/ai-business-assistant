@@ -37,6 +37,7 @@
     "hono": "^4.13.16",
     "@hono/node-server": "^2.1.6",
     "glob": "^14.0.6",
-    "minimatch": "^11.0.1"
+    "minimatch": "^11.0.1",
+    "tar": "^8.0.2"
   }
 }
