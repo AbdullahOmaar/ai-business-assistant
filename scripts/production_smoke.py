@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import http.client as http_client
+import os
 import json
 import re
 import sys
@@ -35,7 +36,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 API_BASE = "https://ai-business-assistant-api.vercel.app"
-WEB_BASE = "https://ai-business-assistant-web.vercel.app"
+# Live web origin. Override with AIBA_WEB_BASE or --web when the frontend hostname changes;
+# the legacy alias ai-business-assistant-web.vercel.app is attached to a paused Vercel project
+# and answers 402 DEPLOYMENT_DISABLED, so it cannot be the default.
+WEB_BASE = os.getenv("AIBA_WEB_BASE", "https://ai-business-assistant-web-three.vercel.app")
 DEMO_BUSINESS_NAME = "Nile Star Trading Demo"
 
 # version field -> (relative path, extractor)
