@@ -14,6 +14,7 @@ from app.assistant_api import router as assistant_router
 from app.bulk_api import router as bulk_router
 from app.byok_keys_api import router as byok_keys_router
 from app.core_features_api import router as core_features_router
+from app.cors import cors_settings
 from app.database import create_database_engine
 from app.demo_auth_api import router as demo_auth_router
 from app.durable_engine import serve_local_queue_forever
@@ -75,15 +76,15 @@ async def attach_request_id(request, call_next):
     return response
 
 
-allowed_origins = [
-    origin.strip()
-    for origin in os.getenv("CORS_ALLOWED_ORIGINS", "").split(",")
-    if origin.strip()
-]
-if allowed_origins:
+# Exact origins plus an optional origin regex (see app/cors.py). The regex
+# keeps Vercel preview and alias hostnames usable without listing each one;
+# without either setting the browser blocks every API call.
+allowed_origins, allowed_origin_regex = cors_settings()
+if allowed_origins or allowed_origin_regex:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=allowed_origins,
+        allow_origin_regex=allowed_origin_regex,
         allow_credentials=True,
         allow_methods=CORS_ALLOWED_METHODS,
         allow_headers=["Authorization", "Content-Type", "Accept"],

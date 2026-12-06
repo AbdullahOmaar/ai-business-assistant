@@ -12,6 +12,9 @@ Set these as platform secrets/configuration (never commit real values):
 - `FIREBASE_PROJECT_ID`: exact Firebase project ID used by the frontend.
 - `FIREBASE_SERVICE_ACCOUNT_JSON`: service-account JSON for the same Firebase project, stored as a secret. Omit only when the host provides working Google Application Default Credentials.
 - `CORS_ALLOWED_ORIGINS`: comma-separated exact frontend origins, e.g. the Vercel production origin.
+- `CORS_ALLOWED_ORIGIN_REGEX`: optional. One regular expression matched against the whole `Origin` header, for origins that
+  are not fixed - Vercel preview URLs and re-created projects (`https://ai-business-assistant-web[a-z0-9-]*\.vercel\.app`).
+  Keep it anchored to the project's own hostnames; never use `.*` or a bare `https://.*\.vercel\.app`.
 - `OPENAI_API_KEY`: optional. AI chat returns 503 until configured; keep this key backend-only.
 - `BYOK_MASTER_KEY`: platform secret (D5, 3A-961) — the Fernet master key encrypting customer BYOK keys. Without it, BYOK add/rotate/verify answer a designed 503. Rotation: `docs/BACKEND_HOSTING.md`.
 - `OPENAI_MODEL`: retired in D5 — the chat model now comes from the tier mapping (`model_tier_models`: standard `gpt-4.1-mini`, premium `gpt-4.1`). The variable is ignored.
@@ -22,6 +25,28 @@ For AIBA's current pre-release environment, the Owner's 2026-11-15 decision perm
 cd backend
 alembic upgrade head
 ```
+
+### CORS is part of the release check
+
+A browser origin that is in neither allowlist is answered with HTTP 400 on the preflight, so the
+browser drops every API call and the signed-in user sees the app's "cannot reach the data server"
+state. Two deployment changes can break a working app this way without touching code:
+
+- the web project is re-created or renamed, which changes its `*.vercel.app` hostname;
+- the web project moves to another Vercel account, which leaves the old hostname on a paused project
+  (the old URL then answers `402 DEPLOYMENT_DISABLED`).
+
+After any frontend hostname change, check the preflight from the new origin before announcing the URL:
+
+```bash
+curl -s -o /dev/null -D - -X OPTIONS https://ai-business-assistant-api.vercel.app/api/v1/businesses \
+  -H 'Origin: https://<new-web-origin>' -H 'Access-Control-Request-Method: GET' \
+  | grep -i -E '^HTTP/|access-control-allow-origin'
+```
+
+`200` plus a matching `access-control-allow-origin` means the app can talk to the API. `400` with no
+header means every screen behind sign-in is dead for real users. Environment changes take effect on
+the next deployment, so plan the redeploy with the origin change.
 
 Start command:
 

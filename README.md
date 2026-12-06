@@ -4,7 +4,9 @@ AI-powered business assistant for retail shops and service providers.
 
 ## Live links and deployment
 
-- **Live frontend:** https://ai-business-assistant-web.vercel.app
+- **Live frontend:** https://ai-business-assistant-web-three.vercel.app
+  (the older `ai-business-assistant-web.vercel.app` alias belongs to a paused Vercel project and answers
+  `402 DEPLOYMENT_DISABLED`; see `docs/PRODUCTION_DEPLOYMENT.md` for the CORS and hostname checklist)
 - **Backend API base URL:** https://ai-business-assistant-api.vercel.app
 - **Backend readiness check:** https://ai-business-assistant-api.vercel.app/readyz
 - **Frontend Vercel project:** https://vercel.com/thepresidentabdo-9110s-projects/ai-business-assistant-web
