@@ -64,6 +64,14 @@ WRITE_METHODS = frozenset({"create", "write"})
 #: capability decision, not a silent extension of this set.
 ACTION_METHODS = frozenset({"action_post"})
 
+#: The only model methods the POS confirm path may call (the
+#: cashier-sale capability). Exactly one: ``action_pos_order_paid``
+#: — confirming a POS order that this path itself created. No other
+#: POS action exists here (no refund, no session close, no cancel):
+#: a new action is a new capability decision, not a silent
+#: extension of this set.
+POS_CONFIRM_METHODS = frozenset({"action_pos_order_paid"})
+
 _DEFAULT_TIMEOUT_SECONDS = 30.0
 
 
@@ -326,6 +334,47 @@ class OdooClient:
             raise OdooError(
                 f"method '{method}' is not available on the Odoo "
                 "action connector (only 'action_post')"
+            )
+        uid = self.authenticate()
+        try:
+            return self._models.execute_kw(
+                self._config.database,
+                uid,
+                self._config.api_key,
+                model,
+                method,
+                args or [],
+                kwargs or {},
+            )
+        except xmlrpc.client.Fault as exc:
+            raise OdooError(
+                f"Odoo call {model}.{method} failed: {exc.faultString}"
+            ) from exc
+        except OSError as exc:
+            raise OdooUnavailableError(
+                "Odoo instance became unreachable during "
+                f"{model}.{method} ({self._config.base_url})"
+            ) from exc
+
+    def execute_pos_confirm(
+        self,
+        model: str,
+        method: str,
+        args: list | None = None,
+        kwargs: dict | None = None,
+    ):
+        """Call a POS confirmation action on a model (cashier sale).
+
+        The allowlist is exactly ``action_pos_order_paid``. Every
+        other ``action_*`` is refused locally, and so are
+        ``create``/``write``/``unlink`` (those live on
+        ``execute_write``). This method does NOT decide whether the
+        sale is allowed: the caller (``app.odoo_write``) gates on
+        the capability key and runs the proposal flow first."""
+        if method not in POS_CONFIRM_METHODS:
+            raise OdooError(
+                f"method '{method}' is not available on the Odoo "
+                "POS confirm connector (only 'action_pos_order_paid')"
             )
         uid = self.authenticate()
         try:

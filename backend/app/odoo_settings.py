@@ -59,6 +59,7 @@ CAPABILITY_INVOICE_CREATE = "odoo.invoice.create_draft"
 CAPABILITY_INVOICE_POST = "odoo.invoice.post"
 CAPABILITY_PURCHASE_CREATE = "odoo.purchase.create"
 CAPABILITY_STOCK_MOVE_CREATE = "odoo.stock.move.create"
+CAPABILITY_POS_SALE = "odoo.pos.sale"
 WRITE_CAPABILITIES = frozenset(
     {
         CAPABILITY_PARTNER_CREATE,
@@ -67,6 +68,7 @@ WRITE_CAPABILITIES = frozenset(
         CAPABILITY_INVOICE_POST,
         CAPABILITY_PURCHASE_CREATE,
         CAPABILITY_STOCK_MOVE_CREATE,
+        CAPABILITY_POS_SALE,
     }
 )
 ODOO_WRITE_KEYS = {
@@ -76,6 +78,7 @@ ODOO_WRITE_KEYS = {
     CAPABILITY_INVOICE_POST: "odoo.write.invoice.post",
     CAPABILITY_PURCHASE_CREATE: "odoo.write.purchase.create",
     CAPABILITY_STOCK_MOVE_CREATE: "odoo.write.stock.move.create",
+    CAPABILITY_POS_SALE: "odoo.write.pos.sale",
 }
 
 #: Environment variable consulted when a business names no other.
