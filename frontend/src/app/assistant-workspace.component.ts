@@ -923,7 +923,11 @@ export class AssistantWorkspaceComponent implements OnChanges, OnDestroy {
 
   toggleSettings(): void {
     this.settingsOpen = !this.settingsOpen;
-    if (this.settingsOpen) void this.loadSettings();
+    if (this.settingsOpen) {
+      // A stale error from an earlier attempt must not greet the panel.
+      this.settingsError = '';
+      void this.loadSettings();
+    }
   }
 
   async loadHistory(): Promise<void> {
@@ -1583,7 +1587,6 @@ export class AssistantWorkspaceComponent implements OnChanges, OnDestroy {
             this.currentConversationId = reply.conversation_id;
             if (this.historyOpen) void this.loadHistory();
           }
-          this.chatMessages = [...this.chatMessages, { role: 'assistant', content: reply.answer, sources: reply.sources, mode: reply.mode }];
           const attachments: ChatAttachment[] = [];
           for (const suggestion of reply.suggestions ?? []) {
             attachments.push({ kind: 'suggestion', card: { suggestion, state: 'pending', busy: false, error: '' } });
@@ -2093,4 +2096,4 @@ export class AssistantWorkspaceComponent implements OnChanges, OnDestroy {
   t(key: string, params?: Record<string, string | number>): string {
     return this.localization.translate(key, params);
   }
-}
+    }
