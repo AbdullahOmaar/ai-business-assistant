@@ -416,7 +416,16 @@ jobs:
           CHANGED_TESTS: ${{ needs.detect-changes.outputs.backend_tests == 'true' && needs.detect-changes.outputs.backend_full != 'true' && 'targeted' || 'none' }}
         run: |
           mkdir -p test-results
-          mapfile -t files < <(git diff --name-only "${{ github.event.pull_request.base.sha || github.event.before }}" "${{ github.event.pull_request.head.sha || github.sha }}" -- 'backend/tests/*.py' | sed 's#^backend/##' || true)
+          base="${{ github.event.pull_request.base.sha || github.event.before }}"
+          head="${{ github.event.pull_request.head.sha || github.sha }}"
+          changed="$(git diff --name-only "$base" "$head" 2>/dev/null || true)"
+          if [ -z "$changed" ]; then
+            changed="$(git diff --name-only "origin/${{ github.base_ref || 'main' }}"...HEAD 2>/dev/null || true)"
+          fi
+          mapfile -t files < <(printf '%s\n' "$changed" | grep -E '^backend/tests/[^/]+\.py$' | sed 's#^backend/##')
+          if [ "${#files[@]}" -eq 0 ]; then
+            mapfile -t files < <(printf '%s\n' "$changed" | grep -E '^backend/scripts/[^/]+\.py$' | sed -E 's#^backend/scripts/##; s#\.py$##' | while read -r stem; do ls tests/test_"$stem"*.py 2>/dev/null; done)
+          fi
           if [ "${#files[@]}" -eq 0 ]; then
             echo "::error::No safe backend test selection was available."
             exit 1

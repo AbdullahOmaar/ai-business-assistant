@@ -49,3 +49,25 @@ def test_apply_migrations_refuses_non_postgres_url() -> None:
     result = run_script(env)
     assert result.returncode != 0
     assert "DATABASE_URL" in (result.stdout + result.stderr)
+
+def test_apply_migrations_skips_on_preview_deployments() -> None:
+    """A preview deployment shares Production's DATABASE_URL, so it must
+    never migrate: VERCEL_ENV=preview exits 0 and prints "skipped" before
+    any Alembic command runs — it does not even need a database URL."""
+    env = {k: v for k, v in os.environ.items() if k != "DATABASE_URL"}
+    env["VERCEL_ENV"] = "preview"
+    result = run_script(env)
+    assert result.returncode == 0
+    assert "skipped" in result.stdout
+    assert "VERCEL_ENV=preview" in result.stdout
+    assert "alembic" not in result.stdout.lower()
+
+
+def test_apply_migrations_does_not_skip_on_production() -> None:
+    """Production is the one environment allowed to migrate: it must not
+    take the skip path. Without a DATABASE_URL it still fails closed."""
+    env = {k: v for k, v in os.environ.items() if k != "DATABASE_URL"}
+    env["VERCEL_ENV"] = "production"
+    result = run_script(env)
+    assert "skipped" not in result.stdout
+    assert result.returncode != 0
