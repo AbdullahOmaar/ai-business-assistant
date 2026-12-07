@@ -291,6 +291,9 @@ interface SpeechRecognitionLike {
                   <span>{{ t('ui.assistantSettings.byok.newKey') }}</span>
                   <input type="password" [(ngModel)]="byokNewKey" [ngModelOptions]="{standalone: true}" [placeholder]="t('ui.assistantSettings.byok.newKeyPlaceholder')" autocomplete="off" />
                 </label>
+                @if (byokProviderFromKey(byokNewKey)) {
+                  <small class="assistant-setting-hint">{{ t('ui.assistantSettings.byok.provider') }}: {{ byokProviderFromKey(byokNewKey) }}</small>
+                }
                 <small class="assistant-setting-hint">{{ t('ui.assistantSettings.byok.confirmAddHint') }}</small>
                 <button type="button" class="chat-new-button" (click)="confirmByokAdd()" [disabled]="byokBusy">{{ t('ui.assistantSettings.byok.confirmAdd') }}</button>
                 <button type="button" class="chat-new-button" (click)="cancelByokConfirm()" [disabled]="byokBusy">{{ t('ui.assistantSettings.byok.cancel') }}</button>
@@ -1275,15 +1278,33 @@ export class AssistantWorkspaceComponent implements OnChanges, OnDestroy {
     return this.byokNewKey.trim();
   }
 
+  /** The provider a pasted key belongs to, read from its shape:
+   * OpenAI keys carry the stable ``sk-`` prefix; Google AI Studio keys
+   * start with ``AIza`` (classic) or ``AQ.`` (newer). An unrecognised
+   * shape is rejected before the request so the owner gets a clear
+   * message instead of the server's generic add error. */
+  byokProviderFromKey(key: string): 'openai' | 'gemini' | null {
+    const candidate = (key || '').trim();
+    if (!candidate) return null;
+    if (candidate.startsWith('sk-')) return 'openai';
+    if (candidate.startsWith('AIza') || candidate.startsWith('AQ.')) return 'gemini';
+    return null;
+  }
+
   async confirmByokAdd(): Promise<void> {
     if (!this.isOwner) return;
     const requestContext = this.chatRequestContext();
     if (!requestContext.signedIn || !requestContext.workspaceId) return;
     const apiKey = this.byokKeyOrError();
     if (!apiKey) return;
+    const provider = this.byokProviderFromKey(apiKey);
+    if (!provider) {
+      this.settingsError = this.t('ui.assistantSettings.byok.addError');
+      return;
+    }
     this.byokBusy = true;
     try {
-      await this.api.addByokKey(requestContext.workspaceId, 'openai', apiKey);
+      await this.api.addByokKey(requestContext.workspaceId, provider, apiKey);
       await this.reloadByokKeys(requestContext.workspaceId);
       this.byokConfirm = null;
       this.settingsSaved = true;
