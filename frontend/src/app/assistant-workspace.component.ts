@@ -151,7 +151,11 @@ interface SpeechRecognitionLike {
           <strong>{{ t('ui.assistantSettings.title') }}</strong>
           <button type="button" class="chat-new-button" (click)="toggleSettings()">{{ t('ui.assistantHistory.close') }}</button>
         </div>
-        @if (settingsLoading) { <aba-skeleton variant="list-row" /> }
+        @if (settingsLoading) {
+          <div class="assistant-settings-skeleton" aria-hidden="true">
+            @for (row of settingsSkeletonRows; track row) { <aba-skeleton variant="list-row" /> }
+          </div>
+        }
         @else if (settingsError) { <aba-state-message kind="error" [description]="settingsError" /> }
         @else {
           <label class="assistant-setting-row">
@@ -662,6 +666,9 @@ export class AssistantWorkspaceComponent implements OnChanges, OnDestroy {
   historyLoading = false;
   historyError = '';
   historyItems: AssistantConversationSummary[] = [];
+  // The panel loads its settings after it opens; render placeholder rows
+  // (not an empty panel, and never the real form) until the data arrives.
+  readonly settingsSkeletonRows = [0, 1, 2, 3];
   settingsOpen = false;
   settingsLoading = false;
   settingsError = '';
@@ -2096,4 +2103,4 @@ export class AssistantWorkspaceComponent implements OnChanges, OnDestroy {
   t(key: string, params?: Record<string, string | number>): string {
     return this.localization.translate(key, params);
   }
-    }
+}
