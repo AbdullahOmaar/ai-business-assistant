@@ -48,6 +48,18 @@ def main() -> int:
     try:
         import os
 
+        # Production-only guard (2026-12-07): a preview deployment of the API
+        # project shares the same DATABASE_URL as Production, so a PR's preview
+        # build used to apply unreviewed migrations to the production database.
+        # Only a Production build may migrate; anything else skips cleanly.
+        vercel_env = os.environ.get("VERCEL_ENV")
+        if vercel_env is not None and vercel_env != "production":
+            print(
+                f"apply_migrations: skipped (VERCEL_ENV={vercel_env}); migrations "
+                "run only on Production deployments.",
+                flush=True,
+            )
+            return 0
         os.chdir(backend_dir)
         print(f"apply_migrations: backend directory is {backend_dir}", flush=True)
         run(sys.executable, "-m", "alembic", "current")
