@@ -88,7 +88,13 @@ test('BYOK actions call the new ApiService methods', () => {
   assert.ok(apiService.includes('revokeByokKey(businessId: string, keyId: string): Promise<ByokKeyView>'));
   assert.ok(apiService.includes('verifyByokKey(businessId: string, keyId: string): Promise<ByokKeyVerifyResult>'));
   assert.ok(component.includes('this.api.toggleByok(requestContext.workspaceId, checked)'));
-  assert.ok(component.includes("this.api.addByokKey(requestContext.workspaceId, 'openai', apiKey)"));
+  // The provider is inferred from the key's shape (sk- = openai,
+  // AIza/AQ. = gemini) instead of being hardcoded, so a Gemini key can
+  // be added from the same screen; an unrecognised shape never posts.
+  assert.ok(component.includes('this.api.addByokKey(requestContext.workspaceId, provider, apiKey)'));
+  assert.ok(component.includes("if (candidate.startsWith('sk-')) return 'openai';"));
+  assert.ok(component.includes("if (candidate.startsWith('AIza') || candidate.startsWith('AQ.')) return 'gemini';"));
+  assert.ok(component.includes("this.settingsError = this.t('ui.assistantSettings.byok.addError');"));
   assert.ok(component.includes('this.api.rotateByokKey(requestContext.workspaceId, keyId, apiKey)'));
   assert.ok(component.includes('this.api.revokeByokKey(requestContext.workspaceId, keyId)'));
   assert.ok(component.includes('this.api.verifyByokKey(requestContext.workspaceId, keyId)'));
