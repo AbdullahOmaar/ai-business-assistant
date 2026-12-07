@@ -17,8 +17,10 @@ Safety properties (fail-closed):
   rule; a destructive migration must never be applied through this path.
 - A failed migration exits non-zero, which fails the Vercel build, so a
   bad migration blocks the deploy instead of shipping beside it.
-- Previews are disabled for the API project, so this only runs on
-  production builds.
+- Production only: ``VERCEL_ENV`` must be unset or ``production``. A preview
+  deployment shares the same ``DATABASE_URL`` as Production, so any other
+  value prints ``skipped`` and exits 0 before Alembic runs — a preview build
+  must never migrate the production database.
 
 Usage (from the Vercel Build Command, project root ``backend``)::
 
