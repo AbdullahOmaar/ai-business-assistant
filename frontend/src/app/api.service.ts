@@ -1563,12 +1563,12 @@ export class ApiService {
   }
   addByokKey(businessId: string, provider: string, apiKey: string): Promise<ByokKeyView> {
     return this.request<ByokKeyView>(
-      `/api/v1/businesses/${encodeURIComponent(businessId)}/byok-keys`, 'POST', { provider, api_key: apiKey }
+      `/api/v1/businesses/${encodeURIComponent(businessId)}/byok-keys`, 'POST', { provider, key: apiKey }
     );
   }
   rotateByokKey(businessId: string, keyId: string, apiKey: string): Promise<ByokKeyView> {
     return this.request<ByokKeyView>(
-      `/api/v1/businesses/${encodeURIComponent(businessId)}/byok-keys/${encodeURIComponent(keyId)}/rotate`, 'POST', { api_key: apiKey }
+      `/api/v1/businesses/${encodeURIComponent(businessId)}/byok-keys/${encodeURIComponent(keyId)}/rotate`, 'POST', { key: apiKey }
     );
   }
   revokeByokKey(businessId: string, keyId: string): Promise<ByokKeyView> {
