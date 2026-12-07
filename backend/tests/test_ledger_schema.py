@@ -526,7 +526,9 @@ def test_migration_0035_is_the_single_head_on_top_of_0034() -> None:
     config = Config()
     config.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
     script = ScriptDirectory.from_config(config)
-    assert script.get_heads() == ["0035_period_locks"]
+    # 0036 (BYOK gemini provider) sits on top of 0035, so 0036 is the
+    # single head; the 0035 revision keeps its own down_revision.
+    assert script.get_heads() == ["0036_byok_gemini_provider"]
     revision = script.get_revision("0035_period_locks")
     assert revision.down_revision == "0034_audit_preparation"
 
