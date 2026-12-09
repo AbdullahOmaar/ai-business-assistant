@@ -234,6 +234,26 @@ def test_act014_patch_business_writes_business_updated(wave_env):
     assert "name" in (rows[0].change_summary or "")
 
 
+def test_act014_empty_patch_writes_no_business_updated(wave_env):
+    env = wave_env
+    response = env["client"].patch(_base(env), json={})
+    assert response.status_code == 200, response.text
+    assert response.json()["name"] == "Wave Co"
+    assert _events(env, "business.updated") == []
+
+
+def test_act014_patch_after_empty_patch_writes_exactly_one_business_updated(wave_env):
+    env = wave_env
+    empty = env["client"].patch(_base(env), json={})
+    assert empty.status_code == 200, empty.text
+    response = env["client"].patch(_base(env), json={"name": "Wave Renamed"})
+    assert response.status_code == 200, response.text
+    assert response.json()["name"] == "Wave Renamed"
+    rows = _events(env, "business.updated")
+    assert len(rows) == 1
+    assert "name" in (rows[0].change_summary or "")
+
+
 def test_act015_create_business_writes_business_created(wave_env):
     env = wave_env
     created = env["client"].post(
