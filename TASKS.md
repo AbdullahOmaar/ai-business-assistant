@@ -1,3 +1,11 @@
+## Fix — empty PATCH no longer writes a phantom business.updated audit row — 2026-12-09 (branch aiba/fix-empty-patch-audit from main e9ac9c8e; carried Wave A batch-1 follow-up)
+
+- **Bug:** `patch_business` (`backend/app/core_features_api.py`) added the `business.updated` AuditEvent unconditionally — an empty PATCH body `{}` committed a phantom audit row ("Business X updated: .") although nothing changed.
+- **Fix:** the `AuditEvent` `session.add(...)` block is wrapped in `if changes:` — validation, the setattr loop, commit and the response shape are unchanged; an empty PATCH now writes no audit row.
+- **Tests:** two regression tests beside ACT-014 in `backend/tests/test_wave_a1_audit_events_guards.py` — empty PATCH {} → 200, name unchanged, zero `business.updated` events; empty PATCH then a name change → exactly one `business.updated` event naming `name`. Both fail without the fix (verified by stash) and pass with it.
+- **Verification (local, CI pattern):** PostgreSQL 16 started locally, `alembic upgrade head` → `0036_byok_gemini_provider`; `tests/test_wave_a1_audit_events_guards.py` + `tests/test_core_features_api.py` = **47 passed / 0 failed**; Ruff clean on both changed files. No migration, no frontend, no i18n.
+- **Status:** PR open — parent verifies the push and sends the QA ruling request. This closes the carried Wave A batch-1 follow-up (empty-PATCH phantom `business.updated`).
+
 ## Wave C batch 5 (part 2 — GAP-003 folding + published-count recomputation + GATE-009 finalization) — governance close — 2026-12-06 (branch aiba/wave-c5-governance-close from main 51b2142c; manager decisions #268/#308 + #264/#269/#270/#279)
 
 - **Scope:** docs only, no code, no migration, no routes: new repo docs `docs/GATE_009_GO_NO_GO_READINESS.md` (the finalized GATE-009 readiness report — «مسودة» stamp removed; the report is final as a readiness record, the Go/No-Go ruling itself stays the owner's at Phase-2 end — verdict NOT YET) + `docs/WAVE_C_PUBLISHED_COUNT.md` (the published-count recomputation, full derivation) + this entry. Planning-workspace mirrors updated on disk: `go-nogo-readiness.md` finalized the same way (living file per #279) + the dated worksheet `wave-c-count-2026-12-06.md`.

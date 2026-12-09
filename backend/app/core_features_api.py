@@ -802,12 +802,13 @@ def patch_business(business_id: UUID, body: BusinessPatch,
         setattr(item, key, value)
     # Wave A ACT-014: an update leaves its own audit row, naming the
     # changed fields — same shape as the other business events.
-    session.add(AuditEvent(
-        business_id=business_id, actor_subject=principal.subject,
-        action="business.updated", target_type="business",
-        target_id=str(business_id),
-        change_summary=f"Business {item.name} updated: " + ", ".join(sorted(changes.keys())) + ".",
-    ))
+    if changes:
+        session.add(AuditEvent(
+            business_id=business_id, actor_subject=principal.subject,
+            action="business.updated", target_type="business",
+            target_id=str(business_id),
+            change_summary=f"Business {item.name} updated: " + ", ".join(sorted(changes.keys())) + ".",
+        ))
     try:
         session.commit()
         session.refresh(item)
