@@ -1642,7 +1642,7 @@ def test_owner_cannot_cross_read_foreign_customer_statement_reports_or_purchase_
         assert customer.status_code == 201, customer.text
         supplier = client.post(
             f"/api/v1/businesses/{business_id}/suppliers",
-            json={"name": f"Supplier {suffix}", "email": f"{suffix.lower()}@example.test"},
+            json={"name": f"Supplier {suffix}", "email": f"{suffix.lower()}@example.com"},
         )
         assert supplier.status_code == 201, supplier.text
         product = client.post(
