@@ -29,7 +29,17 @@ jobs:
         with:
           python-version: "3.12"
       - name: Wait for live frontend alias and run read-only production smoke
+        env:
+          EXPECTED_COMMIT: ${{ github.sha }}
         run: |
+          expected="${EXPECTED_COMMIT:0:12}"
+          matched=""
+          for attempt in $(seq 1 40); do
+            matched="$(curl -fsS "$AIBA_LIVE_WEB_URL/sw.js?release-check=$RANDOM" | grep -oE "aba-shell-v[^']+-[a-f0-9]{12}" | tail -n 1 | sed 's/.*-//')"
+            if [ "$matched" = "$expected" ]; then break; fi
+            sleep 15
+          done
+          test "$matched" = "$expected"
           python scripts/production_smoke.py --skip-write --web "$AIBA_LIVE_WEB_URL"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6.1.0
         with:
