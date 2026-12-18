@@ -43,8 +43,6 @@ import { resolveWorkspacePath, workspacePathFor, workspaceUrlFor } from './core/
 import { filterWorkspaceModules, selectHomeQuickAccessModules, WORKSPACE_MODULE_CATALOG, WORKSPACE_MODULE_GROUPS, type WorkspaceModuleCard, type WorkspaceModuleGroup } from './workspace-module-catalog';
 import { AbaConfirmDialogComponent } from './shared/ui/aba-confirm-dialog.component';
 import { AbaCardComponent } from './shared/ui/aba-card.component';
-import { AbaMetricCardComponent } from './shared/ui/aba-metric-card.component';
-import { AbaQuickAccessCardComponent } from './shared/ui/aba-quick-access-card.component';
 import { AbaSectionHeaderComponent } from './shared/ui/aba-section-header.component';
 import { AbaRecordTableComponent, type AbaRecordTableActionEvent, type AbaRecordTableColumn, type AbaRecordTableRow } from './shared/ui/aba-record-table.component';
 import { AbaStateMessageComponent } from './shared/ui/aba-state-message.component';
@@ -73,7 +71,7 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
 @Component({
   selector: 'aba-root',
   standalone: true,
-  imports: [CommonModule, FormsModule, PlatformAdminComponent, EmployeePayrollComponent, ReleaseGuideComponent, CustomerWorkspaceComponent, ProductWorkspaceComponent, InventoryMovementLedgerComponent, InventoryCountComponent, PurchasingWorkspaceComponent, CreditNoteIssuanceComponent, AuditEventsWorkspaceComponent, ReportsWorkspaceComponent, AssistantWorkspaceComponent, OverviewWorkspaceComponent, ExpensesWorkspaceComponent, SuppliersWorkspaceComponent, RecurringWorkspaceComponent, IntegrityWorkspaceComponent, TaxesWorkspaceComponent, CustomerOrdersComponent, InvoiceDetailDrawerComponent, PaymentsWorkspaceComponent, AuthScreenComponent, AttendancePageComponent, ExperienceCenterComponent, NotificationsWorkspaceComponent, InvoiceDraftEditorComponent, WorkspaceInvitationsComponent, AbaConfirmDialogComponent, AbaCardComponent, AbaMetricCardComponent, AbaQuickAccessCardComponent, AbaSectionHeaderComponent, AbaRecordTableComponent, AbaStateMessageComponent, AbaLoadingLogoComponent, AbaSkeletonComponent, AbaDateRangeComponent, AbaFilterBarComponent, AbaSearchFieldComponent, AbaIconComponent, AbaMobileAppHeaderComponent, AbaDeferPlaceholderComponent],
+  imports: [CommonModule, FormsModule, PlatformAdminComponent, EmployeePayrollComponent, ReleaseGuideComponent, CustomerWorkspaceComponent, ProductWorkspaceComponent, InventoryMovementLedgerComponent, InventoryCountComponent, PurchasingWorkspaceComponent, CreditNoteIssuanceComponent, AuditEventsWorkspaceComponent, ReportsWorkspaceComponent, AssistantWorkspaceComponent, OverviewWorkspaceComponent, ExpensesWorkspaceComponent, SuppliersWorkspaceComponent, RecurringWorkspaceComponent, IntegrityWorkspaceComponent, TaxesWorkspaceComponent, CustomerOrdersComponent, InvoiceDetailDrawerComponent, PaymentsWorkspaceComponent, AuthScreenComponent, AttendancePageComponent, ExperienceCenterComponent, NotificationsWorkspaceComponent, InvoiceDraftEditorComponent, WorkspaceInvitationsComponent, AbaConfirmDialogComponent, AbaCardComponent, AbaSectionHeaderComponent, AbaRecordTableComponent, AbaStateMessageComponent, AbaLoadingLogoComponent, AbaSkeletonComponent, AbaDateRangeComponent, AbaFilterBarComponent, AbaSearchFieldComponent, AbaIconComponent, AbaMobileAppHeaderComponent, AbaDeferPlaceholderComponent],
   template: `
     <div class="shell" [class.auth-shell]="!signedIn" [class.english]="language === 'en'" [class.keyboard-open]="keyboardOpen" [attr.lang]="language" [attr.dir]="language === 'ar' ? 'rtl' : 'ltr'" (keydown.escape)="closeMobileMoreOnEscape()">
       @if (initialized && signedIn && !startupFailed && !setupNeeded) {
@@ -88,10 +86,19 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
         </aside>
       }
       @if (attendanceToken) {
-        <aba-attendance-page [token]="attendanceToken" [language]="language" />
+        @defer (when attendanceToken) {
+          <aba-attendance-page [token]="attendanceToken" [language]="language" />
+        } @placeholder {
+          <aba-defer-placeholder [description]="t('ui.m_1oo6dkn')" />
+        } @error {
+          <section abaCard class="panel narrow">
+            <aba-state-message kind="error" [description]="t('ui.m_deferr1')" />
+          </section>
+        }
       } @else {
         @if (!initialized || startupFailed || setupNeeded || !signedIn) {
         @if (experienceCenterOpen) {
+          @defer (when experienceCenterOpen) {
           <aba-experience-center
             [loading]="loading"
             [error]="experienceError"
@@ -102,6 +109,13 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
             (demoLoginRequest)="submitExperienceDemoLogin()"
             (backRequest)="closeExperienceCenter()"
             (toggleLanguageRequest)="toggleLanguage()" />
+          } @placeholder {
+            <aba-defer-placeholder [description]="t('ui.m_1oo6dkn')" />
+          } @error {
+            <section abaCard class="panel narrow">
+              <aba-state-message kind="error" [description]="t('ui.m_deferr1')" />
+            </section>
+          }
         } @else {
         <aba-auth-screen
           [initialized]="initialized"
@@ -777,59 +791,83 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
                 <p class="footnote">{{ t('ui.m_lpprue') }}</p>
               </section>
               @if (selectedInvoiceForDetails) {
-                <aba-invoice-detail-drawer
-                  [invoice]="selectedInvoiceForDetails"
-                  [detail]="selectedInvoiceDetail"
-                  [loading]="invoiceDetailLoading"
-                  [error]="invoiceDetailError"
-                  [language]="language"
-                  [role]="business?.role"
-                  [customerName]="selectedInvoiceDetail ? customerNameForInvoice(selectedInvoiceDetail.customer_id) : ''"
-                  [statusTone]="invoiceCardStatusTone(selectedInvoiceForDetails)"
-                  [statusLabel]="invoiceCardStatusLabel(selectedInvoiceForDetails)"
-                  [hasOutstanding]="hasOutstandingBalance(selectedInvoiceForDetails)"
-                  [transportUnitName]="transportUnitName"
-                  (close)="closeInvoiceDetails()"
-                  (edit)="editInvoiceFromDetails()"
-                  (issue)="issueInvoiceFromDetails()"
-                  (pay)="payInvoiceFromDetails()"
-                  (print)="printInvoiceFromDetails()"
-                  (duplicate)="duplicateInvoiceFromDetails()"
-                  (voidRequest)="voidInvoiceFromDetails($event)" />
+                @defer (when selectedInvoiceForDetails) {
+                  <aba-invoice-detail-drawer
+                    [invoice]="selectedInvoiceForDetails"
+                    [detail]="selectedInvoiceDetail"
+                    [loading]="invoiceDetailLoading"
+                    [error]="invoiceDetailError"
+                    [language]="language"
+                    [role]="business?.role"
+                    [customerName]="selectedInvoiceDetail ? customerNameForInvoice(selectedInvoiceDetail.customer_id) : ''"
+                    [statusTone]="invoiceCardStatusTone(selectedInvoiceForDetails)"
+                    [statusLabel]="invoiceCardStatusLabel(selectedInvoiceForDetails)"
+                    [hasOutstanding]="hasOutstandingBalance(selectedInvoiceForDetails)"
+                    [transportUnitName]="transportUnitName"
+                    (close)="closeInvoiceDetails()"
+                    (edit)="editInvoiceFromDetails()"
+                    (issue)="issueInvoiceFromDetails()"
+                    (pay)="payInvoiceFromDetails()"
+                    (print)="printInvoiceFromDetails()"
+                    (duplicate)="duplicateInvoiceFromDetails()"
+                    (voidRequest)="voidInvoiceFromDetails($event)" />
+                } @placeholder {
+                  <aba-defer-placeholder [description]="t('ui.m_1oo6dkn')" />
+                } @error {
+                  <section abaCard class="panel narrow">
+                    <aba-state-message kind="error" [description]="t('ui.m_deferr1')" />
+                  </section>
+                }
               }
             }
 
             @if (tab === 'payments') {
-              <aba-payments-workspace
-                [role]="business.role"
-                [currencyCode]="business.currency_code"
-                [customers]="customers"
-                [invoices]="invoices"
-                [invoicesHasMore]="invoicesHasMore"
-                [invoicesLoadingMore]="invoicesLoadingMore"
-                [payments]="payments"
-                [paymentsHasMore]="paymentsHasMore"
-                [paymentsLoadingMore]="paymentsLoadingMore"
-                [paymentLoading]="paymentLoading"
-                [paymentRetryPending]="paymentRetryPending"
-                [paymentMessage]="paymentMessage"
-                [paymentMessageKind]="paymentMessageKind"
-                [(showPaymentForm)]="showPaymentForm"
-                [(paymentCustomerId)]="paymentCustomerId"
-                [(paymentAmount)]="paymentAmount"
-                [(paymentAllocationAmount)]="paymentAllocationAmount"
-                [(paymentInvoiceId)]="paymentInvoiceId"
-                [(paymentMethod)]="paymentMethod"
-                [(paymentReference)]="paymentReference"
-                [(paymentSearch)]="paymentSearch"
-                (invoiceSelectionChange)="syncPaymentCustomer()"
-                (createRequest)="createPayment()"
-                (loadMorePaymentsRequest)="loadMorePayments()"
-                (loadMoreInvoicesRequest)="loadMoreInvoices()" />
+              @defer (when tab === 'payments' && business) {
+                <aba-payments-workspace
+                  [role]="business.role"
+                  [currencyCode]="business.currency_code"
+                  [customers]="customers"
+                  [invoices]="invoices"
+                  [invoicesHasMore]="invoicesHasMore"
+                  [invoicesLoadingMore]="invoicesLoadingMore"
+                  [payments]="payments"
+                  [paymentsHasMore]="paymentsHasMore"
+                  [paymentsLoadingMore]="paymentsLoadingMore"
+                  [paymentLoading]="paymentLoading"
+                  [paymentRetryPending]="paymentRetryPending"
+                  [paymentMessage]="paymentMessage"
+                  [paymentMessageKind]="paymentMessageKind"
+                  [(showPaymentForm)]="showPaymentForm"
+                  [(paymentCustomerId)]="paymentCustomerId"
+                  [(paymentAmount)]="paymentAmount"
+                  [(paymentAllocationAmount)]="paymentAllocationAmount"
+                  [(paymentInvoiceId)]="paymentInvoiceId"
+                  [(paymentMethod)]="paymentMethod"
+                  [(paymentReference)]="paymentReference"
+                  [(paymentSearch)]="paymentSearch"
+                  (invoiceSelectionChange)="syncPaymentCustomer()"
+                  (createRequest)="createPayment()"
+                  (loadMorePaymentsRequest)="loadMorePayments()"
+                  (loadMoreInvoicesRequest)="loadMoreInvoices()" />
+              } @placeholder {
+                <aba-defer-placeholder [description]="t('ui.m_1oo6dkn')" />
+              } @error {
+                <section abaCard class="panel narrow">
+                  <aba-state-message kind="error" [description]="t('ui.m_deferr1')" />
+                </section>
+              }
             }
 
             @if (tab === 'taxes' && business.role === 'owner') {
-              <aba-taxes-workspace [businessId]="business.id" [userId]="workspaceUserId" [role]="business.role" [signedIn]="signedIn" />
+              @defer (when tab === 'taxes' && business.role === 'owner') {
+                <aba-taxes-workspace [businessId]="business.id" [userId]="workspaceUserId" [role]="business.role" [signedIn]="signedIn" />
+              } @placeholder {
+                <aba-defer-placeholder [description]="t('ui.m_1oo6dkn')" />
+              } @error {
+                <section abaCard class="panel narrow">
+                  <aba-state-message kind="error" [description]="t('ui.m_deferr1')" />
+                </section>
+              }
             }
 
             @if (tab === 'invoices' && business) {
