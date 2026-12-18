@@ -14,6 +14,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     UniqueConstraint,
@@ -98,6 +99,37 @@ class ImportJob(Base):
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
     row_count: Mapped[int] = mapped_column(nullable=False, default=0)
     error_summary: Mapped[str | None] = mapped_column(String(4000), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class ImportIdempotency(Base):
+    """Durable replay identity for a committed customer/product CSV import."""
+
+    __tablename__ = "csv_import_idempotency"
+    __table_args__ = (
+        UniqueConstraint("business_id", "entity_type", "idempotency_key",
+                         name="uq_csv_import_idempotency_scope_key"),
+        CheckConstraint("entity_type IN ('customers', 'products')",
+                        name="ck_csv_import_idempotency_entity_type"),
+        CheckConstraint("length(idempotency_key) = 36",
+                        name="ck_csv_import_idempotency_key_length"),
+        CheckConstraint("length(request_hash) = 64",
+                        name="ck_csv_import_idempotency_hash_length"),
+        Index("ix_csv_import_idempotency_business_created", "business_id", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    business_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("businesses.id", name="fk_csv_import_idempotency_business", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    entity_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(36), nullable=False)
+    request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    response_snapshot: Mapped[dict] = mapped_column(JSON, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
