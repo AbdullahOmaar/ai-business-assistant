@@ -880,7 +880,7 @@ def test_staff_is_denied_sensitive_business_routes():
             "execute CSV import": lambda: client.post(
                 f"{base}/imports/customers.csv",
                 content="name\\nAlice\\n",
-                headers={"Content-Type": "text/csv"},
+                headers={"Content-Type": "text/csv", "Idempotency-Key": str(uuid4())},
             ),
             "delete customer": lambda: client.delete(f"{base}/customers/{unknown_id}"),
             "delete product": lambda: client.delete(f"{base}/products/{unknown_id}"),
