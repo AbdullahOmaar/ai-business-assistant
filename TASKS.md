@@ -1,3 +1,17 @@
+## IN_PROGRESS — #242 initial frontend bundle recovery (2026-12-18)
+
+- **Branch / writer:** `aiba/issue-242-initial-bundle-recovery`, one writer. Created from `main` SHA `cc0b951f0069adcc1eed11a8912c71a6cc10d056`. `master/nov-2026-phase-1-runtime-qa` is frozen and preserved without deletion or writes.
+- **Issue / PR:** [#242](https://github.com/AbdullahOmaar/ai-business-assistant/issues/242) / [PR #554](https://github.com/AbdullahOmaar/ai-business-assistant/pull/554), base `main`. PR remains Draft until final release packet is written.
+- **Baseline:** workflow [48291476059](https://github.com/AbdullahOmaar/ai-business-assistant/actions/runs/48291476059), base SHA above, initial bundle **759.48 kB raw / 166.39 kB transfer**, 700 kB warning / 1 MB error unchanged.
+- **Candidate:** current validated head `7f6f4924612470616c3b4a4dd79ee4a34bb45be9`; workflow [50390654697](https://github.com/AbdullahOmaar/ai-business-assistant/actions/runs/50390654697) green; frontend suite **962/962**; initial bundle **689.49 kB raw / 152.16 kB transfer**. Reduction **69.99 kB / 9.2%**, same CI build command/runner.
+- **Implementation:** Angular defer boundaries for attendance, Experience Center, payments, owner-only taxes, invoice details, customer/product/invoice tabs; mobile-only header loads on viewport; CSV serializer loads only when owner initiates list export; two unused root imports removed; localized placeholders/error fallbacks; duplicate release-guide record fixed; no API, DB, migrations or dependency manifest changes.
+- **#481:** closed without merge as superseded; all three CSS fixes already on current main; source branch preserved. Reopen only if a current-main live capture demonstrates a remaining defect.
+- **#552:** keep open/unmerged. Gates: (1) owner decision authorizing the financial semantics and permission scope of cashier POS sale; (2) end-to-end acceptance on a connected live Odoo POS till/cashier. Fake tests and sandbox order do not satisfy the live till gate.
+- **Preview / live:** Cloudflare Pages branch preview succeeded; Vercel Web and API preview statuses Ready. These are not production. Browser could not open preview/live URLs; Vercel account integration returned 403 invalidToken. Need verify post-merge Vercel Web production deployment SHA/alias/version and safe smoke. API is intentionally unchanged.
+- **Next:** finish final diff/release preflight, mark PR ready, merge once with squash commit title containing `[release-web]` only, verify main CI and web production deployment. Then request/inspect actual Production screenshots at 390px and 1440px; do not call the task live-closed until the live evidence is inspected.
+
+---
+
 ## Fix — empty PATCH no longer writes a phantom business.updated audit row — 2026-12-09 (branch aiba/fix-empty-patch-audit from main e9ac9c8e; carried Wave A batch-1 follow-up)
 
 - **Bug:** `patch_business` (`backend/app/core_features_api.py`) added the `business.updated` AuditEvent unconditionally — an empty PATCH body `{}` committed a phantom audit row ("Business X updated: .") although nothing changed.
