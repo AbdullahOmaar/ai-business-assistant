@@ -966,7 +966,7 @@ def test_full_route_role_tenant_denial_matrix():
                 ):
                     kwargs = {
                         "content": "name\nProbe\n",
-                        "headers": {"content-type": "text/csv"},
+                        "headers": {"content-type": "text/csv", "Idempotency-Key": str(uuid4())},
                     }
                 elif method in ("POST", "PATCH", "PUT"):
                     kwargs = {"json": bodies.get((method, template), {})}
