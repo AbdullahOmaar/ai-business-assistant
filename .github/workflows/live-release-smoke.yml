@@ -11,6 +11,12 @@ on:
       - "scripts/production_smoke.py"
       - ".github/workflows/live-release-smoke.yml"
   workflow_dispatch:
+    inputs:
+      web_url:
+        description: "Exact frontend URL to verify; defaults to the configured live alias."
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -26,7 +32,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      AIBA_LIVE_WEB_URL: https://ai-business-assistant-web-three.vercel.app
+      AIBA_LIVE_WEB_URL: ${{ inputs.web_url || 'https://ai-business-assistant-web.pages.dev' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,7 +54,7 @@ jobs:
           expected="${EXPECTED_COMMIT:0:12}"
           matched=""
           for attempt in $(seq 1 40); do
-            body="$(curl -fsS "$AIBA_LIVE_WEB_URL/sw.js?release-check=$RANDOM" 2>/dev/null || true)"
+            body="$(curl --connect-timeout 5 --max-time 10 -fsS "$AIBA_LIVE_WEB_URL/sw.js?release-check=$RANDOM" 2>/dev/null || true)"
             matched="$(printf '%s' "$body" | grep -oE "aba-shell-v[^']+-[a-f0-9]{12}" | tail -n 1 | sed 's/.*-//' || true)"
             if [ "$matched" = "$expected" ]; then break; fi
             sleep 15
