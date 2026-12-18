@@ -1972,7 +1972,7 @@ test('on-demand CSV loading reports a designed error instead of leaking a chunk 
   const end = source.indexOf('syncPaymentCustomer(): void', start);
   const handler = source.slice(start, end);
   assert.match(handler, /try \{[\s\S]*await import\('\.\/csv-export'\)/);
-  assert.match(handler, /catch \{[\s\S]*this\.error = this\.t\('ui\.m_deferr1'\)/);
+  assert.match(handler, /catch \{[\s\S]*this\.error = this\.t\('تعذر تحميل هذا القسم\. تحقق من اتصالك ثم أعد تحميل الصفحة\.', 'Could not load this section\. Check your connection and reload the page\.'\)/);
   assert.doesNotMatch(handler, /catch \([^)]*\)[\s\S]*console\.(error|log)/);
 });
 
