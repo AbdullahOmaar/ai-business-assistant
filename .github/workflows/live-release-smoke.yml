@@ -35,7 +35,8 @@ jobs:
           expected="${EXPECTED_COMMIT:0:12}"
           matched=""
           for attempt in $(seq 1 40); do
-            matched="$(curl -fsS "$AIBA_LIVE_WEB_URL/sw.js?release-check=$RANDOM" | grep -oE "aba-shell-v[^']+-[a-f0-9]{12}" | tail -n 1 | sed 's/.*-//')"
+            body="$(curl -fsS "$AIBA_LIVE_WEB_URL/sw.js?release-check=$RANDOM" 2>/dev/null || true)"
+            matched="$(printf '%s' "$body" | grep -oE "aba-shell-v[^']+-[a-f0-9]{12}" | tail -n 1 | sed 's/.*-//' || true)"
             if [ "$matched" = "$expected" ]; then break; fi
             sleep 15
           done
