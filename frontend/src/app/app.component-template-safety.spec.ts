@@ -266,7 +266,7 @@ test('customer CSV import requires preview before confirmation and localizes fee
   assert.match(previewMethod, /this\.api\.previewCustomerCsv\(businessId, csvText\)/);
   assert.match(confirmMethod, /const businessId = this\.business\.id/);
   assert.match(confirmMethod, /const csvText = this\.customerImportCsvText/);
-  assert.match(confirmMethod, /this\.api\.importCustomerCsv\(businessId, csvText\)/);
+  assert.match(confirmMethod, /this\.api\.importCustomerCsv\(businessId, csvText, this\.customerImportIdempotencyKey\)/);
   assert.match(source, /customerImportPreview: Awaited<ReturnType<ApiService\['previewCustomerCsv'\]>>/);
 });
 
@@ -274,7 +274,7 @@ test('customer CSV import API methods target customer preview and execution rout
   const apiSource = expandTranslationCalls(readFileSync(new URL('./api.service.ts', import.meta.url), 'utf8'));
   assert.match(apiSource, /previewCustomerCsv\(businessId: string, csvText: string\)/);
   assert.match(apiSource, /imports\/customers\.csv\/preview/);
-  assert.match(apiSource, /importCustomerCsv\(businessId: string, csvText: string\)/);
+  assert.match(apiSource, /importCustomerCsv\(businessId: string, csvText: string, idempotencyKey: string\)/);
   assert.match(apiSource, /imports\/customers\.csv/);
 });
 
@@ -908,7 +908,7 @@ test('product CSV import is confirmed once and reports refresh failure without i
   assert.ok(start >= 0 && end > start);
   assert.match(method, /const businessId = this\.business\.id/);
   assert.match(method, /const csvText = this\.importCsvText/);
-  assert.match(method, /this\.api\.importProductCsv\(businessId, csvText\)/);
+  assert.match(method, /this\.api\.importProductCsv\(businessId, csvText, this\.productImportIdempotencyKey\)/);
   assert.match(method, /Successfully imported/);
   assert.match(method, /this\.importCsvText = ''/);
   assert.match(method, /Products were imported, but the list could not refresh/);
@@ -924,7 +924,7 @@ test('customer CSV import is workspace-scoped and cannot be repeated after a con
   assert.ok(start >= 0 && end > start);
   assert.match(method, /const businessId = this\.business\.id/);
   assert.match(method, /const csvText = this\.customerImportCsvText/);
-  assert.match(method, /this\.api\.importCustomerCsv\(businessId, csvText\)/);
+  assert.match(method, /this\.api\.importCustomerCsv\(businessId, csvText, this\.customerImportIdempotencyKey\)/);
   assert.match(method, /Successfully imported/);
   assert.match(method, /this\.customerImportCsvText = ''/);
   assert.match(method, /Customers were imported, but the list could not refresh/);
