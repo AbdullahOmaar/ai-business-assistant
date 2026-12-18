@@ -1164,13 +1164,14 @@ test('local CSV exports follow the backend owner-only export permission', () => 
     'the three current-list export buttons must remain available to owners');
   // 3A-696: the products export joined the tool-class pattern (products-tool).
   assert.equal((source.match(/@if \(business\?\.role === 'owner'\) \{ <button class="secondary(?: invoice-export| customers-tool| products-tool)?" type="button" \(click\)="exportCurrentList\(\)"/g) || []).length, 3);
-  const listExportStart = source.indexOf('exportCurrentList(): void');
+  const listExportStart = source.indexOf('async exportCurrentList(): Promise<void>');
   const listExportEnd = source.indexOf('syncPaymentCustomer(): void', listExportStart);
   const listExport = source.slice(listExportStart, listExportEnd);
   assert.match(listExport, /if \(!this\.business \|\| this\.business\.role !== 'owner'\) return;/);
   assert.match(listExport, /headers = \['customer_name', 'invoice_number', 'issue_date', 'created_at', 'status', 'total', 'currency', 'remaining_balance'\]/);
   assert.match(listExport, /this\.customerNameForInvoice\(item\.customer_id\)/);
   assert.match(listExport, /item\.status === 'issued' \? item\.outstanding_amount/);
+  assert.match(listExport, /await import\('\.\/csv-export'\)/);
   const paymentExportStart = paymentsSource.indexOf('exportPaymentsCsv(): void');
   const paymentExportEnd = paymentsSource.indexOf('// Public: the template calls t(', paymentExportStart);
   // 3A-921 F1c: inside the workspace the owner gate is the role input.
