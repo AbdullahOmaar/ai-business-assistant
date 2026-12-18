@@ -110,10 +110,10 @@ async function withWatchdog<T>(promise: Promise<T>): Promise<T> {
 
 const blobSource = methodSource(
   '  private async requestBlob(path: string): Promise<{ blob: Blob; response: Response }> {',
-  '  private async requestCsv<T>(path: string, csvText: string): Promise<T> {',
+  '  private async requestCsv<T>(path: string, csvText: string, idempotencyKey?: string): Promise<T> {',
 );
 const csvSource = methodSource(
-  '  private async requestCsv<T>(path: string, csvText: string): Promise<T> {',
+  '  private async requestCsv<T>(path: string, csvText: string, idempotencyKey?: string): Promise<T> {',
   '  previewProductCsv(',
 );
 const blobPath = '/api/v1/platform-admin/audit-events/export.csv';
@@ -236,4 +236,16 @@ test('blob and CSV transports arm the abort timer in flight and clear it on succ
   const csvResult = await withWatchdog(csvCall) as { valid: boolean };
   assert.equal(csvResult.valid, true);
   assert.equal(clock.pendingCount(), 0, 'the abort timer must be cleared after a successful CSV read');
+});
+
+
+test('requestCsv attaches the durable idempotency header when a commit key is supplied', async () => {
+  const fn = loadMethod('requestCsv', csvSource);
+  let headers: Record<string, string> | undefined;
+  sandbox.fetch = (_url: string, opts: { headers: Record<string, string> }) => {
+    headers = opts.headers;
+    return Promise.resolve({ ok: true, status: 202, json: async () => ({ id: 'job-1' }) });
+  };
+  await withWatchdog(fn.call({ auth: fakeAuth }, csvPath, 'name\\nAlice\\n', '11111111-1111-4111-8111-111111111111'));
+  assert.equal(headers?.['Idempotency-Key'], '11111111-1111-4111-8111-111111111111');
 });
