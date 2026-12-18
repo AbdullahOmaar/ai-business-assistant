@@ -1,0 +1,70 @@
+import { mkdir, writeFile } from 'node:fs/promises';
+import { chromium } from 'playwright';
+
+const origin = (process.env.AIBA_LIVE_WEB_URL || 'https://ai-business-assistant-web.pages.dev').replace(/\\/$/, '');
+const expectedCommit = (process.env.GITHUB_SHA || '').slice(0, 12);
+if (!/^[a-f0-9]{12}$/.test(expectedCommit)) throw new Error('GITHUB_SHA is missing or invalid');
+
+async function waitForLiveCommit() {
+  let last = 'not fetched';
+  for (let attempt = 1; attempt <= 40; attempt += 1) {
+    try {
+      const response = await fetch(`${origin}/sw.js?release-check=${Date.now()}`, { cache: 'no-store' });
+      const body = await response.text();
+      const match = body.match(/const CACHE_NAME = 'aba-shell-v[^']+-([a-f0-9]{12})';/);
+      last = `HTTP ${response.status}; cache commit ${match?.[1] ?? 'not found'}`;
+      if (response.ok && match?.[1] === expectedCommit) return;
+    } catch (error) {
+      last = String(error);
+    }
+    await new Promise(resolve => setTimeout(resolve, 15_000));
+  }
+  throw new Error(`Live alias did not serve expected commit ${expectedCommit} after 10 minutes: ${last}`);
+}
+
+await waitForLiveCommit();
+const response = await fetch(origin, { cache: 'no-store' });
+if (!response.ok) throw new Error(`Live homepage returned HTTP ${response.status}`);
+await mkdir('artifacts', { recursive: true });
+
+const browser = await chromium.launch({ headless: true });
+try {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
+  const consoleErrors = [];
+  page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()); });
+  const pageResponse = await page.goto(origin, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+  if (!pageResponse || pageResponse.status() !== 200) throw new Error(`Browser navigation failed: ${pageResponse?.status() ?? 'no response'}`);
+  await page.locator('.demo-login-button').waitFor({ state: 'visible', timeout: 60_000 });
+  await page.locator('.demo-login-button').click();
+  await page.locator('.sidebar-nav-scroll').waitFor({ state: 'attached', timeout: 120_000 });
+  await page.waitForTimeout(4_000);
+  const title = await page.title();
+  const mobileText = (await page.locator('body').innerText()).slice(0, 2_000);
+  await page.screenshot({ path: 'artifacts/live-390.png', animations: 'disabled' });
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForTimeout(1_500);
+  const desktopText = (await page.locator('body').innerText()).slice(0, 2_000);
+  await page.screenshot({ path: 'artifacts/live-1440.png', animations: 'disabled' });
+
+  const evidence = [
+    `URL: ${origin}`,
+    `Expected deployed commit: ${expectedCommit}`,
+    `HTTP: ${pageResponse.status()}`,
+    `Title: ${title}`,
+    'Authenticated flow: public demo login -> workspace shell visible',
+    '',
+    '390x844 body text:',
+    mobileText,
+    '',
+    '1440x900 body text:',
+    desktopText,
+    '',
+    'Console errors (informational):',
+    ...consoleErrors,
+  ].join('\\n');
+  await writeFile('artifacts/live-evidence.txt', evidence, 'utf8');
+  console.log(evidence);
+} finally {
+  await browser.close();
+}
