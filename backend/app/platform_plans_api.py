@@ -27,8 +27,8 @@ from app.models import (
     PlatformTenantLimitOverride,
 )
 from app.plan_limits import PLAN_RATE_LIMITS, resolve_rate_limit
-from app.platform_plan_resolution import active_plan_assignment, current_plan_assignment
 from app.platform_admin_api import _require_platform_permission, _require_platform_super_admin
+from app.platform_plan_resolution import active_plan_assignment, current_plan_assignment
 from app.security import AuthenticatedPrincipal
 
 router = APIRouter(prefix="/api/v1/platform-admin", tags=["platform plan administration"])
@@ -302,6 +302,8 @@ def publish_platform_plan(
         raise HTTPException(status_code=404, detail="Plan not found.")
     if plan.status != "draft":
         raise HTTPException(status_code=409, detail="Only a draft plan version can be published.")
+    if not plan.name_ar.strip() or not plan.name_en.strip():
+        raise HTTPException(status_code=422, detail="Both localized plan names are required.")
     plan.status = "published"
     plan.published_at = datetime.now(UTC)
     plan.updated_by_subject = principal.subject
@@ -339,6 +341,8 @@ def assign_platform_plan(
         raise HTTPException(status_code=422, detail="The assignment end must be later than its start.")
     if body.status == "trialing" and (trial_ends_at is None or trial_ends_at <= starts_at):
         raise HTTPException(status_code=422, detail="A trial assignment requires a future trial end.")
+    if trial_ends_at is not None and trial_ends_at <= starts_at:
+        raise HTTPException(status_code=422, detail="The trial end must be later than the assignment start.")
     if trial_ends_at is not None and ends_at is not None and trial_ends_at > ends_at:
         raise HTTPException(status_code=422, detail="The trial end cannot be later than the assignment end.")
 
