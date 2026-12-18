@@ -3658,7 +3658,7 @@ export class AppComponent implements OnInit, OnDestroy {
       input.value = '';
       return;
     }
-    if (file.size > 5 * 1024 * 1024) {
+    if (file.size > 2_000_000) {
       this.error = this.t('ui.m_uiq9m8');
       input.value = '';
       return;
