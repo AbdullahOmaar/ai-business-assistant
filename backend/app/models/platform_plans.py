@@ -70,6 +70,8 @@ class PlatformPlanAssignment(Base):
     __tablename__ = "platform_plan_assignments"
     __table_args__ = (
         CheckConstraint("status IN ('trialing', 'active', 'paused', 'expired')", name="ck_platform_plan_assignments_status"),
+        CheckConstraint("status != 'trialing' OR trial_ends_at IS NOT NULL", name="ck_platform_plan_assignments_trial_end_required"),
+        CheckConstraint("ends_at IS NULL OR ends_at > starts_at", name="ck_platform_plan_assignments_end_after_start"),
         Index(
             "uq_platform_plan_assignments_current_business", "business_id", unique=True,
             sqlite_where=text("is_current = 1"),
@@ -114,6 +116,7 @@ class PlatformTenantLimitOverride(Base):
     __table_args__ = (
         UniqueConstraint("business_id", "limit_key", name="uq_platform_tenant_limit_override"),
         CheckConstraint("limit_value IS NULL OR limit_value >= 1", name="ck_platform_tenant_limit_override_positive"),
+        CheckConstraint("is_active = false OR limit_value IS NOT NULL", name="ck_platform_tenant_limit_override_active_value"),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
