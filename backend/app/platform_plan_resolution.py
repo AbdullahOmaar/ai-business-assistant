@@ -60,9 +60,15 @@ def tenant_feature_override(session: Session, *, business_id: UUID, feature_key:
 
 
 def assigned_plan_feature(session: Session, *, business_id: UUID, feature_key: str) -> bool | None:
-    assignment = active_plan_assignment(session, business_id=business_id)
+    assignment = current_plan_assignment(session, business_id=business_id)
     if assignment is None:
         return None
+    active = active_plan_assignment(session, business_id=business_id)
+    if active is None:
+        # An explicitly paused/expired/future assignment must not silently
+        # fall back to legacy size-tier defaults and re-enable paid features.
+        return False
+    assignment = active
     value = session.scalar(
         select(PlatformPlanFeature.enabled).where(
             PlatformPlanFeature.plan_id == assignment.plan_id,
