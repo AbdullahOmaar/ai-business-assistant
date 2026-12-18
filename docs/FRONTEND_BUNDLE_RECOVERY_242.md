@@ -21,7 +21,7 @@
 3. Apply only evidence-led lazy-loading/code-splitting changes; defer rarely visited standalone surfaces behind their existing activation/permission guards; remove confirmed unused root imports; do not alter the 700 kB warning / 1 MB error budgets.
 4. Rebuild and compare before/after using the same Angular production build command and the same CI runner/environment; target initial total <=700 kB.
 5. Run frontend tests, production build, dependency audit, and exact-head GitHub Actions; review the full diff and update the existing task ledger.
-6. Reassess #481 against current main and preserve/record it without merging stale work. Keep #552 open and unmerged; record owner decision and live Odoo cashier proof as outstanding.
+6. #481 was closed as superseded after verifying all three CSS fixes already exist on current main; its branch remains preserved. Keep #552 open and unmerged; record owner financial authorization and live Odoo cashier proof as outstanding.
 7. Open one PR, complete maintainer self-review and required checks, merge only when all gates pass, then verify main CI and automatic deployment. Live screenshots at 390/1440 remain external evidence if browser access is unavailable.
 
 ## Implemented candidate scope (awaiting exact-head CI)
