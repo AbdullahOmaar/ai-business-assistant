@@ -75,6 +75,7 @@ from app.models.system import (
     AuditEvent,
     BusinessSetting,
     DemoRateLimitCounter,
+    ImportIdempotency,
     ImportJob,
     Notification,
 )
@@ -102,6 +103,7 @@ __all__ = [
     "CustomerOrderLine",
     "DemoRateLimitCounter",
     "Department",
+    "ImportIdempotency",
     "DurableRun",
     "Employee",
     "Expense",
