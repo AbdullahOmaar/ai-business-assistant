@@ -48,7 +48,7 @@ class PlatformPlanFeature(Base):
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
-    plan_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("platform_plans.id", ondelete="CASCADE"), nullable=False, index=True)
+    plan_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("platform_plans.id", name="fk_platform_plan_features_plan", ondelete="CASCADE"), nullable=False, index=True)
     feature_key: Mapped[str] = mapped_column(String(80), nullable=False)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
@@ -61,7 +61,7 @@ class PlatformPlanLimit(Base):
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
-    plan_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("platform_plans.id", ondelete="CASCADE"), nullable=False, index=True)
+    plan_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("platform_plans.id", name="fk_platform_plan_limits_plan", ondelete="CASCADE"), nullable=False, index=True)
     limit_key: Mapped[str] = mapped_column(String(80), nullable=False)
     limit_value: Mapped[int] = mapped_column(Integer, nullable=False)
 
@@ -81,8 +81,8 @@ class PlatformPlanAssignment(Base):
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
-    business_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False)
-    plan_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("platform_plans.id", ondelete="RESTRICT"), nullable=False)
+    business_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("businesses.id", name="fk_platform_plan_assignments_business", ondelete="CASCADE"), nullable=False)
+    plan_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("platform_plans.id", name="fk_platform_plan_assignments_plan", ondelete="RESTRICT"), nullable=False)
     status: Mapped[str] = mapped_column(String(16), nullable=False)
     is_current: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
@@ -101,7 +101,7 @@ class PlatformTenantFeatureOverride(Base):
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
-    business_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False, index=True)
+    business_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("businesses.id", name="fk_platform_tenant_feature_overrides_business", ondelete="CASCADE"), nullable=False, index=True)
     feature_key: Mapped[str] = mapped_column(String(80), nullable=False)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
@@ -120,7 +120,7 @@ class PlatformTenantLimitOverride(Base):
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
-    business_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False, index=True)
+    business_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("businesses.id", name="fk_platform_tenant_limit_overrides_business", ondelete="CASCADE"), nullable=False, index=True)
     limit_key: Mapped[str] = mapped_column(String(80), nullable=False)
     limit_value: Mapped[int | None] = mapped_column(Integer, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
