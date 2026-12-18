@@ -1798,11 +1798,17 @@ export class AppComponent implements OnInit, OnDestroy {
         item.status === 'issued' ? item.outstanding_amount ?? '' : '',
       ]);
     } else return;
-    const { buildCsv } = await import('./csv-export');
-    const csv = buildCsv(headers, rows);
-    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
-    const anchor = document.createElement('a'); anchor.href = url; anchor.download = filename; anchor.click();
-    URL.revokeObjectURL(url);
+    try {
+      const { buildCsv } = await import('./csv-export');
+      const csv = buildCsv(headers, rows);
+      const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+      const anchor = document.createElement('a'); anchor.href = url; anchor.download = filename; anchor.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      // A failed lazy chunk must leave the workspace usable and never expose
+      // a raw import/network exception to the user.
+      this.error = this.t('ui.m_deferr1');
+    }
   }
 
   syncPaymentCustomer(): void {
