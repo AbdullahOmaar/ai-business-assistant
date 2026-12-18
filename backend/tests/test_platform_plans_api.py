@@ -1,5 +1,4 @@
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
 from uuid import UUID
 
 import pytest
@@ -14,7 +13,6 @@ from app.models import (
     Base,
     Business,
     BusinessSetting,
-    PlatformPlan,
     PlatformPlanAssignment,
     PlatformPlanAuditEvent,
 )
