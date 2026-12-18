@@ -106,7 +106,7 @@ def test_customer_csv_preview_detects_duplicate_emails_without_writes():
 
         denied_import = client.post(
             base, content=duplicate_existing,
-            headers={"Content-Type": "text/csv"},
+            headers={"Content-Type": "text/csv", "Idempotency-Key": str(uuid4())},
         )
         assert denied_import.status_code == 422, denied_import.text
 
@@ -173,7 +173,7 @@ def test_owner_customer_csv_preview_is_read_only_then_import_records_audit():
             ) == before_audits
 
         imported = client.post(
-            base, content=csv_text, headers={"Content-Type": "text/csv"},
+            base, content=csv_text, headers={"Content-Type": "text/csv", "Idempotency-Key": str(uuid4())},
         )
         assert imported.status_code == 202, imported.text
         result = imported.json()
@@ -240,7 +240,7 @@ def test_staff_cannot_preview_or_execute_customer_csv_import():
         )
         imported = client.post(
             base, content=csv_text,
-            headers={"Content-Type": "text/csv"},
+            headers={"Content-Type": "text/csv", "Idempotency-Key": str(uuid4())},
         )
         assert preview.status_code == 403, preview.text
         assert imported.status_code == 403, imported.text
@@ -289,7 +289,7 @@ def test_customer_email_duplicate_check_is_scoped_to_current_business():
         assert preview.json()["write_performed"] is False
 
         imported = client.post(
-            base, content=csv_text, headers={"Content-Type": "text/csv"},
+            base, content=csv_text, headers={"Content-Type": "text/csv", "Idempotency-Key": str(uuid4())},
         )
         assert imported.status_code == 202, imported.text
         with Session(engine) as session:
@@ -331,7 +331,7 @@ def test_nonmember_cannot_export_or_import_customers_without_side_effects():
         ),
         "execute customer CSV import": lambda: client.post(
             csv_base, content=csv_text,
-            headers={"Content-Type": "text/csv"},
+            headers={"Content-Type": "text/csv", "Idempotency-Key": str(uuid4())},
         ),
     }
     try:
