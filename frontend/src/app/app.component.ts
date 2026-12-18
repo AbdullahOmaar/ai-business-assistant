@@ -267,22 +267,35 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
                 <small>{{ t('ui.m_1d7lshv') }} {{ buildTimeLabel }}</small>
               </div>
             </section>
-            <aba-mobile-app-header
-              [language]="language"
-              [appVersion]="appVersion"
-              [workspaceName]="business.name"
-              [businesses]="businesses"
-              [selectedBusinessId]="selectedBusinessId"
-              [pageTitle]="pageTitle"
-              [userEmail]="userEmail"
-              [showGreeting]="tab === 'overview'"
-              [unreadSummaryCount]="unreadSummaryCount"
-              (homeRequested)="setTab('overview')"
-              (businessChange)="switchBusiness($event)"
-              (notificationsRequested)="setTab('notifications')"
-              (assistantRequested)="setTab('assistant')"
-              (languageToggleRequested)="toggleLanguage()"
-              (signOutRequested)="logout()" />
+            @defer (on viewport) {
+              <aba-mobile-app-header
+                [language]="language"
+                [appVersion]="appVersion"
+                [workspaceName]="business.name"
+                [businesses]="businesses"
+                [selectedBusinessId]="selectedBusinessId"
+                [pageTitle]="pageTitle"
+                [userEmail]="userEmail"
+                [showGreeting]="tab === 'overview'"
+                [unreadSummaryCount]="unreadSummaryCount"
+                (homeRequested)="setTab('overview')"
+                (businessChange)="switchBusiness($event)"
+                (notificationsRequested)="setTab('notifications')"
+                (assistantRequested)="setTab('assistant')"
+                (languageToggleRequested)="toggleLanguage()"
+                (signOutRequested)="logout()" />
+            } @placeholder {
+              <section class="mobile-header-defer-placeholder" [attr.aria-label]="pageTitle">
+                <strong>{{ pageTitle }}</strong>
+                <span>{{ business.name }}</span>
+              </section>
+            } @error {
+              <section class="mobile-header-defer-placeholder" role="status" [attr.aria-label]="t('ui.m_deferr1')">
+                <strong>{{ pageTitle }}</strong>
+                <span>{{ business.name }}</span>
+                <small>{{ t('ui.m_deferr1') }}</small>
+              </section>
+            }
 
             @if (tab === 'overview') {
               @defer (when tab === 'overview') {
