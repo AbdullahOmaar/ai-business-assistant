@@ -32,7 +32,7 @@ def upgrade() -> None:
                            name="ck_csv_import_idempotency_hash_length"),
         sa.ForeignKeyConstraint(
             ["business_id"], ["businesses.id"],
-            name="fk_csv_import_idempotency_business", ondelete="RESTRICT",
+            name="fk_csv_import_idempotency_business", ondelete="CASCADE",
         ),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("business_id", "entity_type", "idempotency_key",
