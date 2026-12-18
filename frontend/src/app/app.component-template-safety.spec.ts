@@ -1963,3 +1963,9 @@ test('the Experience Center disabled-response classifier does not eagerly import
   assert.match(source, /import \{ isDemoAccessDisabledError \} from '\.\/experience-center-utils';/);
   assert.doesNotMatch(source, /import \{[^}]*isDemoAccessDisabledError[^}]*\} from '\.\/experience-center\.component';/);
 });
+
+test('inline customer, product and invoice workspaces load only after their tab is selected', () => {
+  assert.match(source, /@if \(tab === 'customers' && business\?\.id\) \{\s*@defer \(when tab === 'customers' && business\?\.id\) \{/);
+  assert.match(source, /@if \(tab === 'products' && business\?\.id\) \{\s*@defer \(when tab === 'products' && business\?\.id\) \{/);
+  assert.match(source, /@if \(tab === 'invoices'\) \{\s*@defer \(when tab === 'invoices' && business\) \{/);
+});
