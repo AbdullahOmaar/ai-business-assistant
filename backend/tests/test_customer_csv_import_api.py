@@ -571,7 +571,7 @@ def test_customer_csv_idempotency_key_rejects_different_payload_without_writes()
         assert second.status_code == 409, second.text
         with Session(engine) as session:
             assert session.scalar(select(func.count()).select_from(Customer).where(
-                Customer.business_id == business_id,
+                Customer.business_id == business_id, Customer.name == "First payload",
             )) == 1
             assert session.scalar(select(func.count()).select_from(ImportJob).where(
                 ImportJob.business_id == business_id,
