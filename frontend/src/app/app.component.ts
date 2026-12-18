@@ -3539,6 +3539,7 @@ export class AppComponent implements OnInit, OnDestroy {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
     this.importPreview = null;
+    this.productImportIdempotencyKey = null;
     this.importMessage = '';
     this.importMessageKind = 'success';
     this.importCsvText = '';
@@ -3646,6 +3647,7 @@ export class AppComponent implements OnInit, OnDestroy {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
     this.customerImportPreview = null;
+    this.customerImportIdempotencyKey = null;
     this.customerImportMessage = '';
     this.customerImportMessageKind = 'success';
     this.customerImportCsvText = '';
