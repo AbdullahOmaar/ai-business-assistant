@@ -5,26 +5,8 @@ const origin = (process.env.AIBA_LIVE_WEB_URL || 'https://ai-business-assistant-
 const expectedCommit = (process.env.GITHUB_SHA || '').slice(0, 12);
 if (!/^[a-f0-9]{12}$/.test(expectedCommit)) throw new Error('GITHUB_SHA is missing or invalid');
 
-async function waitForLiveCommit() {
-  let last = 'not fetched';
-  for (let attempt = 1; attempt <= 40; attempt += 1) {
-    try {
-      const response = await fetch(`${origin}/sw.js?release-check=${Date.now()}`, { cache: 'no-store' });
-      const body = await response.text();
-      const match = body.match(/const CACHE_NAME = 'aba-shell-v[^']+-([a-f0-9]{12})';/);
-      last = `HTTP ${response.status}; cache commit ${match?.[1] ?? 'not found'}`;
-      if (response.ok && match?.[1] === expectedCommit) return;
-    } catch (error) {
-      last = String(error);
-    }
-    await new Promise(resolve => setTimeout(resolve, 15_000));
-  }
-  throw new Error(`Live alias did not serve expected commit ${expectedCommit} after 10 minutes: ${last}`);
-}
+// The workflow's preceding curl gate already verifies the exact deployed service-worker commit.
 
-await waitForLiveCommit();
-const response = await fetch(origin, { cache: 'no-store' });
-if (!response.ok) throw new Error(`Live homepage returned HTTP ${response.status}`);
 await mkdir('artifacts', { recursive: true });
 
 const browser = await chromium.launch({ headless: true });
