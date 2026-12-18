@@ -123,7 +123,7 @@ class ImportIdempotency(Base):
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
     business_id: Mapped[UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("businesses.id", name="fk_csv_import_idempotency_business", ondelete="RESTRICT"),
+        ForeignKey("businesses.id", name="fk_csv_import_idempotency_business", ondelete="CASCADE"),
         nullable=False,
     )
     entity_type: Mapped[str] = mapped_column(String(40), nullable=False)
