@@ -40,7 +40,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import BusinessSetting
-from app.platform_plan_resolution import active_plan_assignment, assigned_plan_limit, tenant_limit_override
+from app.platform_plan_resolution import (
+    active_plan_assignment,
+    assigned_plan_limit,
+    tenant_limit_override,
+)
 
 # Configuration key (a BusinessSetting row, per business).
 COMPANY_PLAN_KEY = "company.plan"
