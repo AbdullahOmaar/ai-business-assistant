@@ -1945,6 +1945,13 @@ test('opening a customer statement scrolls the statement panel to the top', () =
   assert.doesNotMatch(source, /async applyCustomerStatementFilters\(\): Promise<void> \{[\s\S]*?scrollStatementIntoView/);
 });
 
+test('mobile-only app header is code-split and retains a useful placeholder/error state', () => {
+  assert.match(source, /@defer \(on viewport\) \{\s*<aba-mobile-app-header/);
+  assert.match(source, /@placeholder \{\s*<section class="mobile-header-defer-placeholder"/);
+  assert.match(source, /@error \{\s*<section class="mobile-header-defer-placeholder" role="status"/);
+  assert.match(source, /@media \(max-width: 760px\) \{\s*\.mobile-header-defer-placeholder/);
+});
+
 test('rarely visited standalone surfaces are split behind their activation guards', () => {
   assert.match(source, /@if \(attendanceToken\) \{\s*@defer \(when attendanceToken\) \{\s*<aba-attendance-page/);
   assert.match(source, /@if \(experienceCenterOpen\) \{\s*@defer \(when experienceCenterOpen\) \{\s*<aba-experience-center/);
