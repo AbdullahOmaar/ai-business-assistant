@@ -15,7 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.dependencies import get_principal, get_session
-from app.feature_switches import FEATURE_DEFAULTS, feature_states, is_feature_enabled
+from app.feature_switches import FEATURE_DEFAULTS, feature_states
 from app.models import (
     Business,
     PlatformPlan,
@@ -113,6 +113,8 @@ def _audit(
     reason: str,
     details: dict | None = None,
 ) -> None:
+    if len(reason.strip()) < 3:
+        raise HTTPException(status_code=422, detail="A meaningful audit reason is required.")
     session.add(PlatformPlanAuditEvent(
         actor_subject=actor,
         action=action,
@@ -245,9 +247,13 @@ def update_platform_plan(
         raise HTTPException(status_code=409, detail="Published plan versions are immutable; create a new draft version.")
     fields = body.model_fields_set
     if "name_ar" in fields:
-        plan.name_ar = (body.name_ar or "").strip()
+        if body.name_ar is None:
+            raise HTTPException(status_code=422, detail="Arabic plan name cannot be empty.")
+        plan.name_ar = body.name_ar.strip()
     if "name_en" in fields:
-        plan.name_en = (body.name_en or "").strip()
+        if body.name_en is None:
+            raise HTTPException(status_code=422, detail="English plan name cannot be empty.")
+        plan.name_en = body.name_en.strip()
     if "features" in fields:
         _replace_plan_maps(
             session, plan.id, body.features or {},
@@ -272,6 +278,8 @@ def update_platform_plan(
         plan.currency_code = body.currency_code.upper() if body.currency_code else None
     if plan.price_amount is not None and not plan.currency_code:
         raise HTTPException(status_code=422, detail="A currency code is required when a draft price is set.")
+    if plan.price_amount is None and plan.currency_code is not None:
+        raise HTTPException(status_code=422, detail="A price amount is required before setting a currency.")
     plan.updated_by_subject = principal.subject
     _audit(session, actor=principal.subject, action="platform.plan.updated",
            target_type="plan", target_id=str(plan.id), reason=body.reason,
@@ -323,9 +331,10 @@ def assign_platform_plan(
         starts_at = starts_at.replace(tzinfo=UTC)
     ends_at = body.ends_at
     trial_ends_at = body.trial_ends_at
-    for value in (ends_at, trial_ends_at):
-        if value is not None and value.tzinfo is None:
-            value = value.replace(tzinfo=UTC)
+    if ends_at is not None and ends_at.tzinfo is None:
+        ends_at = ends_at.replace(tzinfo=UTC)
+    if trial_ends_at is not None and trial_ends_at.tzinfo is None:
+        trial_ends_at = trial_ends_at.replace(tzinfo=UTC)
     if ends_at is not None and ends_at <= starts_at:
         raise HTTPException(status_code=422, detail="The assignment end must be later than its start.")
     if body.status == "trialing" and (trial_ends_at is None or trial_ends_at <= starts_at):
