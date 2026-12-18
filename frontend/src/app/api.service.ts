@@ -594,7 +594,7 @@ export class ApiService {
     }
   }
 
-  private async requestCsv<T>(path: string, csvText: string): Promise<T> {
+  private async requestCsv<T>(path: string, csvText: string, idempotencyKey?: string): Promise<T> {
     const config = await this.auth.getRuntimeConfig();
     const base = (config.apiBaseUrl || '').trim().replace(/\/$/, '');
     if (!base || base.includes('YOUR-BACKEND')) throw new Error('The backend URL is not configured in runtime-config.json.');
@@ -606,7 +606,7 @@ export class ApiService {
       try {
         response = await fetch(base + path, {
           method: 'POST',
-          headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'text/csv', 'Accept': 'application/json' },
+          headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'text/csv', 'Accept': 'application/json', ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}) },
           body: csvText,
           signal: controller.signal
         });
@@ -650,11 +650,11 @@ export class ApiService {
     );
   }
 
-  importProductCsv(businessId: string, csvText: string): Promise<{
+  importProductCsv(businessId: string, csvText: string, idempotencyKey: string): Promise<{
     id: string; entity_type: string; status: string; row_count: number; created_at: string;
   }> {
     return this.requestCsv(
-      `/api/v1/businesses/${encodeURIComponent(businessId)}/imports/products.csv`, csvText
+      `/api/v1/businesses/${encodeURIComponent(businessId)}/imports/products.csv`, csvText, idempotencyKey
     );
   }
 
@@ -669,11 +669,11 @@ export class ApiService {
     );
   }
 
-  importCustomerCsv(businessId: string, csvText: string): Promise<{
+  importCustomerCsv(businessId: string, csvText: string, idempotencyKey: string): Promise<{
     id: string; entity_type: string; status: string; row_count: number; created_at: string;
   }> {
     return this.requestCsv(
-      `/api/v1/businesses/${encodeURIComponent(businessId)}/imports/customers.csv`, csvText
+      `/api/v1/businesses/${encodeURIComponent(businessId)}/imports/customers.csv`, csvText, idempotencyKey
     );
   }
 
