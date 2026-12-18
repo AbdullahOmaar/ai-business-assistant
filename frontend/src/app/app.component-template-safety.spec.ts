@@ -1967,6 +1967,15 @@ test('unused metric and quick-access components are not retained by the root she
   assert.doesNotMatch(source, /AbaMetricCardComponent|AbaQuickAccessCardComponent/);
 });
 
+test('on-demand CSV loading reports a designed error instead of leaking a chunk exception', () => {
+  const start = source.indexOf('async exportCurrentList(): Promise<void>');
+  const end = source.indexOf('syncPaymentCustomer(): void', start);
+  const handler = source.slice(start, end);
+  assert.match(handler, /try \{[\s\S]*await import\('\.\/csv-export'\)/);
+  assert.match(handler, /catch \{[\s\S]*this\.error = this\.t\('ui\.m_deferr1'\)/);
+  assert.doesNotMatch(handler, /catch \([^)]*\)[\s\S]*console\.(error|log)/);
+});
+
 test('the Experience Center disabled-response classifier does not eagerly import the deferred page module', () => {
   assert.match(source, /import \{ isDemoAccessDisabledError \} from '\.\/experience-center-utils';/);
   assert.doesNotMatch(source, /import \{[^}]*isDemoAccessDisabledError[^}]*\} from '\.\/experience-center\.component';/);
