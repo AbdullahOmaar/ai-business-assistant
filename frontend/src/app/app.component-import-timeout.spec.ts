@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { randomUUID } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 
@@ -46,7 +47,7 @@ function loadFunction(name: string, src: string): (...args: unknown[]) => unknow
   const transpiled = ts.transpileModule(fnSrc, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  return runInNewContext(`${transpiled}\n${name};`, {}) as (...args: unknown[]) => unknown;
+  return runInNewContext(`${transpiled}\n${name};`, { crypto: { randomUUID } }) as (...args: unknown[]) => unknown;
 }
 
 function translate(key: string, params?: Record<string, string | number>): string {
@@ -104,12 +105,14 @@ const confirmCustomerSource = methodSource(
 );
 const isTimeoutError = loadTimeoutDetector();
 
-function makeProductHarness(importBehaviour: (businessId: string, csv: string) => Promise<unknown>) {
+function makeProductHarness(importBehaviour: (businessId: string, csv: string, key?: string) => Promise<unknown>) {
   const productsCalls: string[] = [];
+  const importKeys: string[] = [];
   const setPageCalls: { id: string }[][] = [];
   const state = {
     business: { id: 'biz-1', role: 'owner' },
     importCsvText: 'name,sku\nA,1\n',
+    productImportIdempotencyKey: null as string | null,
     importPreview: { valid: true, row_count: 1 },
     importLoading: false,
     importMessage: '',
@@ -119,7 +122,7 @@ function makeProductHarness(importBehaviour: (businessId: string, csv: string) =
     invoiceProductId: null as string | null,
     productRefreshRequest: 0,
     api: {
-      importProductCsv: importBehaviour,
+      importProductCsv: (businessId: string, csv: string, key?: string) => { importKeys.push(key ?? ''); return importBehaviour(businessId, csv, key); },
       products: async (businessId: string) => {
         productsCalls.push(businessId);
         return [{ id: 'p1', name: 'A' }];
@@ -134,15 +137,17 @@ function makeProductHarness(importBehaviour: (businessId: string, csv: string) =
     },
     isTimeoutError,
   };
-  return { state, productsCalls, setPageCalls };
+  return { state, productsCalls, setPageCalls, importKeys };
 }
 
-function makeCustomerHarness(importBehaviour: (businessId: string, csv: string) => Promise<unknown>) {
+function makeCustomerHarness(importBehaviour: (businessId: string, csv: string, key?: string) => Promise<unknown>) {
   const customersCalls: string[] = [];
+  const importKeys: string[] = [];
   const setPageCalls: { id: string }[][] = [];
   const state = {
     business: { id: 'biz-1', role: 'owner' },
     customerImportCsvText: 'name,email\nA,a@example.test\n',
+    customerImportIdempotencyKey: null as string | null,
     customerImportPreview: { valid: true, row_count: 1 },
     customerImportLoading: false,
     customerImportMessage: '',
@@ -152,7 +157,7 @@ function makeCustomerHarness(importBehaviour: (businessId: string, csv: string) 
     invoiceCustomerId: null as string | null,
     customerRefreshRequest: 0,
     api: {
-      importCustomerCsv: importBehaviour,
+      importCustomerCsv: (businessId: string, csv: string, key?: string) => { importKeys.push(key ?? ''); return importBehaviour(businessId, csv, key); },
       customers: async (businessId: string) => {
         customersCalls.push(businessId);
         return [{ id: 'c1', name: 'A' }];
@@ -167,7 +172,7 @@ function makeCustomerHarness(importBehaviour: (businessId: string, csv: string) 
     },
     isTimeoutError,
   };
-  return { state, customersCalls, setPageCalls };
+  return { state, customersCalls, setPageCalls, importKeys };
 }
 
 test('unknown-outcome keys exist in both dictionaries with the expected text', () => {
@@ -233,4 +238,41 @@ test('non-timeout import errors keep the mapped error and do not refresh the lis
   assert.deepEqual(h.productsCalls, [], 'a non-timeout error must not trigger a list refresh');
   assert.equal(h.setPageCalls.length, 0);
   assert.equal(h.state.importLoading, false);
+});
+
+
+test('product import reuses its idempotency key after timeout and clears it after success', async () => {
+  let attempts = 0;
+  const h = makeProductHarness(async () => {
+    attempts += 1;
+    if (attempts === 1) throw timeoutError('request');
+    return { row_count: 1 };
+  });
+  const fn = loadFunction('confirmProductImport', confirmProductSource);
+  await withWatchdog((fn as (this: unknown) => Promise<void>).call(h.state));
+  const firstKey = h.state.productImportIdempotencyKey;
+  assert.ok(firstKey, 'timeout must retain the key for a safe retry');
+  await withWatchdog((fn as (this: unknown) => Promise<void>).call(h.state));
+  assert.equal(h.importKeys.length, 2);
+  assert.equal(h.importKeys[0], firstKey);
+  assert.equal(h.importKeys[1], firstKey);
+  assert.equal(h.state.productImportIdempotencyKey, null);
+});
+
+test('customer import reuses its idempotency key after timeout and clears it after success', async () => {
+  let attempts = 0;
+  const h = makeCustomerHarness(async () => {
+    attempts += 1;
+    if (attempts === 1) throw timeoutError('response');
+    return { row_count: 1 };
+  });
+  const fn = loadFunction('confirmCustomerImport', confirmCustomerSource);
+  await withWatchdog((fn as (this: unknown) => Promise<void>).call(h.state));
+  const firstKey = h.state.customerImportIdempotencyKey;
+  assert.ok(firstKey, 'timeout must retain the key for a safe retry');
+  await withWatchdog((fn as (this: unknown) => Promise<void>).call(h.state));
+  assert.equal(h.importKeys.length, 2);
+  assert.equal(h.importKeys[0], firstKey);
+  assert.equal(h.importKeys[1], firstKey);
+  assert.equal(h.state.customerImportIdempotencyKey, null);
 });
