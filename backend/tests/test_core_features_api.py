@@ -1,4 +1,5 @@
 import pytest
+from uuid import uuid4
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -449,7 +450,7 @@ def test_product_csv_preview_is_read_only_and_reports_duplicate_skus(configured_
     valid_csv = "sku,name,unit_price\nSKU-1,Arabic coffee,45.50\nSKU-2,Tea,30.00\n"
 
     preview = configured_client.post(
-        endpoint, content=valid_csv, headers={"Content-Type": "text/csv"}
+        endpoint, content=valid_csv, headers={"Content-Type": "text/csv", "Idempotency-Key": str(uuid4())}
     )
     assert preview.status_code == 200
     assert preview.json()["valid"] is True
