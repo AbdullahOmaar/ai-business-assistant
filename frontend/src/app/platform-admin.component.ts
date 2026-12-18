@@ -58,7 +58,7 @@ type AdminSection = 'overview' | 'businesses' | 'activity' | 'users' | 'permissi
       <nav class="section-nav" [attr.aria-label]="t('ui.m_ugxotp')">
         <button type="button" [class.active]="section === 'overview'" [attr.aria-current]="section === 'overview' ? 'page' : null" (click)="setSection('overview')"><span aria-hidden="true">◫</span>{{ t('ui.m_kazjgg') }}</button>
         <button type="button" [class.active]="section === 'businesses'" [attr.aria-current]="section === 'businesses' ? 'page' : null" (click)="setSection('businesses')"><span aria-hidden="true">▦</span>{{ t('ui.m_1p3i223') }}<span class="nav-count">{{ overview?.businesses?.total ?? '—' }}</span></button>
-        <button type="button" [class.active]="section === 'plans'" [attr.aria-current]="section === 'plans' ? 'page' : null" (click)="setSection('plans')"><span aria-hidden="true">◇</span>{{ language === 'ar' ? 'الباقات' : 'Plans' }}</button>
+        <button type="button" [class.active]="section === 'plans'" [attr.aria-current]="section === 'plans' ? 'page' : null" (click)="setSection('plans')"><span aria-hidden="true">◇</span>{{ t('app.platformPlans.nav') }}</button>
         <button type="button" [class.active]="section === 'activity'" [attr.aria-current]="section === 'activity' ? 'page' : null" (click)="setSection('activity')"><span aria-hidden="true">◷</span>{{ t('ui.m_t34ukc') }}</button>
         @if (canViewUsers) { <button type="button" [class.active]="section === 'users'" [attr.aria-current]="section === 'users' ? 'page' : null" (click)="setSection('users')"><span aria-hidden="true">♙</span>{{ t('ui.m_qv5wq3') }}<span class="nav-count">{{ users.length || '—' }}</span></button> }
         <button type="button" [class.active]="section === 'permissions'" [attr.aria-current]="section === 'permissions' ? 'page' : null" (click)="setSection('permissions')"><span aria-hidden="true">◇</span>{{ t('ui.m_1ivb1p6') }}</button>
@@ -614,7 +614,7 @@ export class PlatformAdminComponent implements OnInit {
 
   sectionAnnouncementFor(section: AdminSection): string {
     if (section === 'plans') {
-      return this.language === 'ar' ? 'إدارة الباقات والاستحقاقات' : 'Plan and entitlement management';
+      return this.t('app.platformPlans.announcement');
     }
     const keys: Record<Exclude<AdminSection, 'plans'>, string> = {
       overview: 'app.platformAdmin.section.overview',
