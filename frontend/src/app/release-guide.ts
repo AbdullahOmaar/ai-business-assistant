@@ -376,7 +376,7 @@ export const RELEASE_HISTORY = [
     version: '1.17.0',
     apiVersion: '1.17.0',
     titleKey: "release.catalog.v1170_title",
-    changes: ["release.changes.v1170_screens"],
+    changes: ["release.changes.v1170_screens", "release.changes.v1170_performance"],
   },
   {
     version: '1.16.0',

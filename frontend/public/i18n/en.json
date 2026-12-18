@@ -1684,7 +1684,8 @@
       "v1160_screens": "Version 1.16.0: payroll, the operations log and the assistant complete the shared system — unified search and filters that fold behind the filter button with an active-filter summary, a payslip that opens as a read-only detail from the payroll history, a loading skeleton inside the assistant conversation while a reply is on its way, and an operations-log filter that now covers every action and record type.",
       "v1150_auth": "Version 1.15.0: the sign-in gate now carries the app identity — the character and the app name on the sign-in card, the demo entry is a clear secondary action below the primary sign-in button, and error messages appear right by the form and clear when you switch between sign-in and sign-up.",
       "v1140_filters": "Version 1.14.0: list filters now fold behind the filter button — invoices, purchasing and the stock-movement log keep the current filter visible as a short summary while the controls stay tucked away until you open them, and purchasing gains status and supplier filters.",
-      "v1130_layout": "Version 1.13.0: home indicator cards now lay out two per row on mobile and four across on wide screens, and the stray loading card that appeared under every screen is gone — the assistant now appears only on its own screen."
+      "v1130_layout": "Version 1.13.0: home indicator cards now lay out two per row on mobile and four across on wide screens, and the stray loading card that appeared under every screen is gone — the assistant now appears only on its own screen.",
+      "v1170_performance": "Less frequently used screens load when opened, reducing the code needed with the app shell."
     },
     "catalog": {
       "m_aba150_title": "Workspace and purchasing workflows",

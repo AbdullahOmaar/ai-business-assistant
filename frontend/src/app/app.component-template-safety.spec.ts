@@ -1164,13 +1164,14 @@ test('local CSV exports follow the backend owner-only export permission', () => 
     'the three current-list export buttons must remain available to owners');
   // 3A-696: the products export joined the tool-class pattern (products-tool).
   assert.equal((source.match(/@if \(business\?\.role === 'owner'\) \{ <button class="secondary(?: invoice-export| customers-tool| products-tool)?" type="button" \(click\)="exportCurrentList\(\)"/g) || []).length, 3);
-  const listExportStart = source.indexOf('exportCurrentList(): void');
+  const listExportStart = source.indexOf('async exportCurrentList(): Promise<void>');
   const listExportEnd = source.indexOf('syncPaymentCustomer(): void', listExportStart);
   const listExport = source.slice(listExportStart, listExportEnd);
   assert.match(listExport, /if \(!this\.business \|\| this\.business\.role !== 'owner'\) return;/);
   assert.match(listExport, /headers = \['customer_name', 'invoice_number', 'issue_date', 'created_at', 'status', 'total', 'currency', 'remaining_balance'\]/);
   assert.match(listExport, /this\.customerNameForInvoice\(item\.customer_id\)/);
   assert.match(listExport, /item\.status === 'issued' \? item\.outstanding_amount/);
+  assert.match(listExport, /await import\('\.\/csv-export'\)/);
   const paymentExportStart = paymentsSource.indexOf('exportPaymentsCsv(): void');
   const paymentExportEnd = paymentsSource.indexOf('// Public: the template calls t(', paymentExportStart);
   // 3A-921 F1c: inside the workspace the owner gate is the role input.
@@ -1902,7 +1903,7 @@ test('desktop invoice create action stays content-sized instead of stretching th
 test('every page-level deferred workspace block has an @error fallback with a localized message', () => {
   const raw = readFileSync(new URL('./app.component.ts', import.meta.url), 'utf8');
   const blocks = raw.match(/@defer \((?!when pending)[^\n]*\) \{/g) ?? [];
-  const fallbacks = raw.match(/@error \{\s*<section abaCard class="panel narrow">\s*<aba-state-message kind="error" \[description\]="t\('ui\.m_deferr1'\)" \/>/g) ?? [];
+  const fallbacks = raw.match(/@error \{\s*(?:<section abaCard class="panel narrow">\s*<aba-state-message kind="error" \[description\]="t\('ui\.m_deferr1'\)" \/>|<section class="mobile-header-defer-placeholder" role="status")/g) ?? [];
   assert.ok(blocks.length >= 10, 'expected the page-level deferred blocks');
   assert.equal(fallbacks.length, blocks.length,
     'a failed lazy chunk must show an error message instead of a stuck placeholder or empty view');
@@ -1943,4 +1944,45 @@ test('opening a customer statement scrolls the statement panel to the top', () =
   assert.match(source, /await this\.loadCustomerStatementPage\(0\);\s*this\.scrollStatementIntoView\(\);\s*\} catch \(error\)/);
   assert.match(source, /async loadCustomerStatement\(customer: Customer\): Promise<void> \{[\s\S]*?await this\.loadCustomerStatementPage\(0\);\s*this\.scrollStatementIntoView\(\);/);
   assert.doesNotMatch(source, /async applyCustomerStatementFilters\(\): Promise<void> \{[\s\S]*?scrollStatementIntoView/);
+});
+
+test('mobile-only app header is code-split and retains a useful placeholder/error state', () => {
+  assert.match(source, /@defer \(on viewport\) \{\s*<aba-mobile-app-header/);
+  assert.match(source, /@placeholder \{\s*<section class="mobile-header-defer-placeholder"/);
+  assert.match(source, /@error \{\s*<section class="mobile-header-defer-placeholder" role="status"/);
+  assert.match(source, /@media \(max-width: 760px\) \{\s*\.mobile-header-defer-placeholder/);
+});
+
+test('rarely visited standalone surfaces are split behind their activation guards', () => {
+  assert.match(source, /@if \(attendanceToken\) \{\s*@defer \(when attendanceToken\) \{\s*<aba-attendance-page/);
+  assert.match(source, /@if \(experienceCenterOpen\) \{\s*@defer \(when experienceCenterOpen\) \{\s*<aba-experience-center/);
+  assert.match(source, /@if \(selectedInvoiceForDetails\) \{\s*@defer \(when selectedInvoiceForDetails\) \{\s*<aba-invoice-detail-drawer/);
+  assert.match(source, /@if \(tab === 'payments'\) \{\s*@defer \(when tab === 'payments' && business\) \{\s*<aba-payments-workspace/);
+  assert.match(source, /@if \(tab === 'taxes' && business\.role === 'owner'\) \{\s*@defer \(when tab === 'taxes' && business\.role === 'owner'\) \{\s*<aba-taxes-workspace/);
+  assert.match(source, /@placeholder \{\s*<aba-defer-placeholder/);
+  assert.match(source, /@error \{\s*<section abaCard class="panel narrow">\s*<aba-state-message kind="error"/);
+});
+
+test('unused metric and quick-access components are not retained by the root shell', () => {
+  assert.doesNotMatch(source, /AbaMetricCardComponent|AbaQuickAccessCardComponent/);
+});
+
+test('on-demand CSV loading reports a designed error instead of leaking a chunk exception', () => {
+  const start = source.indexOf('async exportCurrentList(): Promise<void>');
+  const end = source.indexOf('syncPaymentCustomer(): void', start);
+  const handler = source.slice(start, end);
+  assert.match(handler, /try \{[\s\S]*await import\('\.\/csv-export'\)/);
+  assert.match(handler, /catch \{[\s\S]*this\.error = this\.t\('تعذر تحميل هذا القسم\. تحقق من اتصالك ثم أعد تحميل الصفحة\.', 'Could not load this section\. Check your connection and reload the page\.'\)/);
+  assert.doesNotMatch(handler, /catch \([^)]*\)[\s\S]*console\.(error|log)/);
+});
+
+test('the Experience Center disabled-response classifier does not eagerly import the deferred page module', () => {
+  assert.match(source, /import \{ isDemoAccessDisabledError \} from '\.\/experience-center-utils';/);
+  assert.doesNotMatch(source, /import \{[^}]*isDemoAccessDisabledError[^}]*\} from '\.\/experience-center\.component';/);
+});
+
+test('inline customer, product and invoice workspaces load only after their tab is selected', () => {
+  assert.match(source, /@if \(tab === 'customers' && business\?\.id\) \{\s*@defer \(when tab === 'customers' && business\?\.id\) \{/);
+  assert.match(source, /@if \(tab === 'products' && business\?\.id\) \{\s*@defer \(when tab === 'products' && business\?\.id\) \{/);
+  assert.match(source, /@if \(tab === 'invoices'\) \{\s*@defer \(when tab === 'invoices' && business\) \{/);
 });

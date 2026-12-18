@@ -404,3 +404,23 @@ footer span{color:var(--aba-color-nav-muted,#9ca3af)}
 /* 3A-371: skeleton placeholder for deferred workspace sections (G4). */
 .defer-skeleton{display:grid;gap:10px}
 
+
+
+/* The mobile-only page header is fetched when it enters the phone viewport. */
+.mobile-header-defer-placeholder { display: none; }
+@media (max-width: 760px) {
+  .mobile-header-defer-placeholder {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+    margin-block: 0 10px;
+    padding: 12px 14px;
+    border: 1px solid var(--aba-color-border, #e5eaf1);
+    border-radius: 16px;
+    background: var(--aba-color-surface, #fff);
+    color: var(--aba-color-text-primary, #172033);
+  }
+  .mobile-header-defer-placeholder strong { overflow-wrap: anywhere; }
+  .mobile-header-defer-placeholder span,
+  .mobile-header-defer-placeholder small { color: var(--aba-color-text-secondary, #5d6878); font-size: 12px; }
+}

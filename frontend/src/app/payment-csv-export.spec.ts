@@ -32,10 +32,12 @@ test('payment CSV export includes the full ledger fields and uses the shared saf
   assert.match(handler, /payment\.allocations\.length/);
   assert.match(handler, /const csv = buildCsv\(headers, rows\)/);
   assert.match(handler, /payments-' \+ new Date\(\)\.toISOString\(\)\.slice\(0, 10\) \+ '\.csv'/);
-  // 3A-351: the shell imports only buildCsv now; the formula-escape
-  // helpers moved with the reports workspace (its ageing CSV still uses
-  // them), so the shared safe serializer stays covered from both homes.
-  assert.match(source, /import \{ buildCsv \} from '\.\/csv-export'/);
+  // The shell's customer/product/invoice export loads the serializer only
+  // after an owner starts an export; the payments workspace is already a
+  // deferred feature and keeps its local shared-serializer import.
+  assert.doesNotMatch(source, /import \{ buildCsv \} from '\.\/csv-export'/);
+  assert.match(source, /await import\('\.\/csv-export'\)/);
+  assert.match(paymentsSource, /import \{ buildCsv \} from '\.\/csv-export'/);
   assert.match(readFileSync(new URL('./reports-workspace.component.ts', import.meta.url), 'utf8'),
     /import \{ CSV_FORMULA_TRIGGER_ASCII, escapeCsvFormulaPrefix \} from '\.\/csv-export'/);
   assert.match(csvHelper, /Prevent spreadsheet formula execution/);

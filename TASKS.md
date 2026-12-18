@@ -1,3 +1,21 @@
+## BLOCKED — #242 initial frontend bundle recovery (2026-12-18)
+
+- Branch / writer: aiba/issue-242-initial-bundle-recovery, one writer. Created from main SHA cc0b951f0069adcc1eed11a8912c71a6cc10d056. master/nov-2026-phase-1-runtime-qa is frozen and preserved without deletion or writes; readback SHA 299c0939624640e8ed436244fcc62918e00446c7 unchanged.
+- Issue / PR: #242 / PR #554, base main; PR remains Draft pending release gates.
+- Baseline: workflow 48291476059, base SHA above, initial bundle 759.48 kB raw / 166.39 kB transfer, 700 kB warning / 1 MB error unchanged.
+- Exact candidate: 1f426f1383a7f8825205170cf3b4adf306209ffc; full workflow 50391568179 success. Frontend 963/963; backend 1,523 passed / 2 skipped / 54 warnings; backend container/accounting, frontend build/tests/audit, backend audit, answer-eval, release-chain, project-knowledge, secrets-scan and all-checks-passed succeeded. Branch-scoped authenticated API smoke skipped by selector.
+- Bundle: 689.53 kB raw / 152.21 kB transfer, down 69.95 kB / 9.2% from same workflow baseline; 10.47 kB below 700 kB. Budgets unchanged.
+- Security audit: npm audit initially found two critical Vite advisories; Vite override and lock updated to patched 7.3.8, no major Angular upgrade. npm audit --audit-level=high passes; 6 moderate transitive build-tool advisories remain. Owner approval required to retain this security/dependency change under the uploaded project brief's reserved-action rule.
+- Implementation: defer attendance, Experience Center, payments, owner-only taxes, invoice details, customer/product/invoice tabs; mobile-only header loads on viewport with designed placeholder/error; CSV serializer loads only on demand with designed catch fallback; Experience Center classifier split; unused root imports removed; duplicate release history record fixed. No API/business/financial/DB/migration changes.
+- #481: closed without merge as superseded; all three CSS outcomes verified present on current main; source branch preserved.
+- #552: keep open/unmerged. Gates: owner authorization of cashier POS sale financial semantics/permission scope; real connected Odoo cashier/till end-to-end acceptance.
+- Release policy conflict: uploaded brief records Cloudflare Pages as production and [release-api]; current repo policy says Vercel intentional releases and uses [release-web] for frontend-only, [release-api] for backend-only. This PR is frontend-only; intended marker is [release-web].
+- Preview/live: Cloudflare Pages preview says Deploy successful; Vercel Web and API PR previews say Ready. Repo policy says Vercel previews disabled, so settings need readback. Vercel connector returns 403 invalidToken; daily quota, Ignore Build Step settings, production alias and deployed SHA unverified. Browser cannot open live/preview; no production screenshots or live acceptance claimed.
+- Next: obtain owner approval for the Vite patch and restore Vercel account access/readback. Then mark PR ready, merge once with [release-web], verify main CI and affected Web deployment. Request actual Production screenshots at 390px and 1440px; keep issue open until inspected.
+
+---
+
+
 ## Fix — empty PATCH no longer writes a phantom business.updated audit row — 2026-12-09 (branch aiba/fix-empty-patch-audit from main e9ac9c8e; carried Wave A batch-1 follow-up)
 
 - **Bug:** `patch_business` (`backend/app/core_features_api.py`) added the `business.updated` AuditEvent unconditionally — an empty PATCH body `{}` committed a phantom audit row ("Business X updated: .") although nothing changed.

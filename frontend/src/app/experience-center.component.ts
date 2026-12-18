@@ -17,16 +17,8 @@ import { CommonModule } from '@angular/common';
 import { LocalizationService } from './localization.service';
 import { AbaStateMessageComponent } from './shared/ui/aba-state-message.component';
 
-// The documented disabled signal for the demo endpoint: HTTP 404 with
-// the not-enabled detail (docs/PUBLIC_DEMO_ACCESS.md). The status is
-// the primary check; the exact detail is a fallback in case a proxy
-// rewrites the status on the way through.
-export function isDemoAccessDisabledError(error: unknown): boolean {
-  const value = error as { status?: unknown; message?: unknown } | null;
-  if (!value || typeof value !== 'object') return false;
-  if (value.status === 404) return true;
-  return typeof value.message === 'string' && value.message.trim() === 'Demo access is not enabled.';
-}
+import { isDemoAccessDisabledError } from './experience-center-utils';
+export { isDemoAccessDisabledError } from './experience-center-utils';
 
 @Component({
   selector: 'aba-experience-center',
