@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.confirmation_guard import require_text
+from app.email_validation import normalize_supplier_email
 from app.domain_rules import (
     calculate_invoice_totals,
     money,
@@ -108,8 +109,12 @@ def create_supplier(
     clean_name = name.strip()
     if not clean_name:
         raise WorkflowError("Supplier name is required")
+    try:
+        clean_email = normalize_supplier_email(email)
+    except ValueError as exc:
+        raise WorkflowError(str(exc)) from exc
     supplier = Supplier(
-        business_id=business_id, name=clean_name, email=email, phone=phone,
+        business_id=business_id, name=clean_name, email=clean_email, phone=phone,
         address=address,
     )
     session.add(supplier)
