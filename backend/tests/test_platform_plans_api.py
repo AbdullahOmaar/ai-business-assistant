@@ -123,7 +123,9 @@ def test_only_bootstrap_super_admin_can_mutate_plan_catalog(plan_admin_environme
     assert response.status_code == 403
 
 
-def test_assigned_plan_entitlements_are_server_enforced_and_tenant_scoped(plan_admin_environment):
+def test_assigned_plan_entitlements_are_server_enforced_and_tenant_scoped(plan_admin_environment, monkeypatch):
+    # The suite-wide synthetic traffic ceiling must not mask a tenant's plan limit.
+    monkeypatch.delenv("RATE_LIMIT_ASSISTANT_CHAT_PER_MINUTE", raising=False)
     env = plan_admin_environment
     client = env["client"]
     plan = _create_published_plan(client)
@@ -183,7 +185,9 @@ def test_explicit_tenant_override_precedes_plan_and_legacy_setting(plan_admin_en
         assert is_feature_enabled(session, business_id=UUID(env["alpha_id"]), feature_key="hr") is True
 
 
-def test_tenant_limit_override_and_plan_limit_precedence(plan_admin_environment):
+def test_tenant_limit_override_and_plan_limit_precedence(plan_admin_environment, monkeypatch):
+    # Keep the operator override out of this plan-precedence unit test.
+    monkeypatch.delenv("RATE_LIMIT_ASSISTANT_CHAT_PER_MINUTE", raising=False)
     env = plan_admin_environment
     client = env["client"]
     plan = _create_published_plan(client)
