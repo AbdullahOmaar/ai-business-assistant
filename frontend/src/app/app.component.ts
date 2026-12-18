@@ -394,6 +394,7 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
               }
             }
             @if (tab === 'customers' && business?.id) {
+  @defer (when tab === 'customers' && business?.id) {
               <section abaCard class="panel">
                 <div [hidden]="statementVisible">
                 <aba-section-header [title]="t('ui.m_1lifkl9')" [description]="t('ui.m_15gmqko')" />
@@ -478,7 +479,15 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
               </section>
             }
 
+  } @placeholder {
+    <aba-defer-placeholder [description]="t('ui.m_1oo6dkn')" />
+  } @error {
+    <section abaCard class="panel narrow">
+      <aba-state-message kind="error" [description]="t('ui.m_deferr1')" />
+    </section>
+  }
             @if (tab === 'products' && business?.id) {
+  @defer (when tab === 'products' && business?.id) {
               <section abaCard class="panel">
                 <aba-section-header [title]="t('ui.m_137u0ee')" [description]="t('ui.m_snu8sb')" />
                 <div class="record-tools-row">
@@ -582,7 +591,15 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
               </section>
             }
 
+  } @placeholder {
+    <aba-defer-placeholder [description]="t('ui.m_1oo6dkn')" />
+  } @error {
+    <section abaCard class="panel narrow">
+      <aba-state-message kind="error" [description]="t('ui.m_deferr1')" />
+    </section>
+  }
             @if (tab === 'invoices') {
+  @defer (when tab === 'invoices' && business) {
               <section abaCard class="panel">
                 <div id="invoices-section-heading" class="invoice-list-meta" tabindex="-1" aria-labelledby="invoices-section-title"><h2 id="invoices-section-title" class="sr-only">{{ t('ui.m_5lvhyt') }}</h2><span class="count">{{ filteredInvoices.length }} / {{ invoices.length }} {{ t('ui.m_pe8fvb') }}</span></div>
                 <div class="invoice-toolbar">
@@ -822,6 +839,13 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
               }
             }
 
+  } @placeholder {
+    <aba-defer-placeholder [description]="t('ui.m_1oo6dkn')" />
+  } @error {
+    <section abaCard class="panel narrow">
+      <aba-state-message kind="error" [description]="t('ui.m_deferr1')" />
+    </section>
+  }
             @if (tab === 'payments') {
               @defer (when tab === 'payments' && business) {
                 <aba-payments-workspace
