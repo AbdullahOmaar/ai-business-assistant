@@ -1944,3 +1944,17 @@ test('opening a customer statement scrolls the statement panel to the top', () =
   assert.match(source, /async loadCustomerStatement\(customer: Customer\): Promise<void> \{[\s\S]*?await this\.loadCustomerStatementPage\(0\);\s*this\.scrollStatementIntoView\(\);/);
   assert.doesNotMatch(source, /async applyCustomerStatementFilters\(\): Promise<void> \{[\s\S]*?scrollStatementIntoView/);
 });
+
+test('rarely visited standalone surfaces are split behind their activation guards', () => {
+  assert.match(source, /@if \(attendanceToken\) \{\s*@defer \(when attendanceToken\) \{\s*<aba-attendance-page/);
+  assert.match(source, /@if \(experienceCenterOpen\) \{\s*@defer \(when experienceCenterOpen\) \{\s*<aba-experience-center/);
+  assert.match(source, /@if \(selectedInvoiceForDetails\) \{\s*@defer \(when selectedInvoiceForDetails\) \{\s*<aba-invoice-detail-drawer/);
+  assert.match(source, /@if \(tab === 'payments'\) \{\s*@defer \(when tab === 'payments' && business\) \{\s*<aba-payments-workspace/);
+  assert.match(source, /@if \(tab === 'taxes' && business\.role === 'owner'\) \{\s*@defer \(when tab === 'taxes' && business\.role === 'owner'\) \{\s*<aba-taxes-workspace/);
+  assert.match(source, /@placeholder \{\s*<aba-defer-placeholder/);
+  assert.match(source, /@error \{\s*<section abaCard class="panel narrow">\s*<aba-state-message kind="error"/);
+});
+
+test('unused metric and quick-access components are not retained by the root shell', () => {
+  assert.doesNotMatch(source, /AbaMetricCardComponent|AbaQuickAccessCardComponent/);
+});
