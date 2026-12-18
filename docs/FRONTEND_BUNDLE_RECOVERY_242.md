@@ -33,6 +33,7 @@
 - The remaining inline customer, product, and invoice workspaces are now deferred as whole tab surfaces, so their large template code and tab-only controls do not ship in the startup shell.
 - Extracted the Experience Center disabled-response classifier into a tiny side-effect-free utility so handling a demo API response does not eagerly import the deferred page module.
 - Consolidated a duplicate `1.17.0` release-history entry that caused the release-history uniqueness regression.
+- Moved the root shell's CSV serializer to a dynamic import used only after an owner starts a current-list export; the payments and reports surfaces retain their own feature-local use of the same safe serializer.
 - Removed two unused root imports (`AbaMetricCardComponent`, `AbaQuickAccessCardComponent`) identified by Angular NG8113 warnings.
 - Added source regression assertions for each deferred boundary and designed placeholder/error states.
 
