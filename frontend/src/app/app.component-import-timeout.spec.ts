@@ -175,6 +175,11 @@ function makeCustomerHarness(importBehaviour: (businessId: string, csv: string, 
   return { state, customersCalls, setPageCalls, importKeys };
 }
 
+test('customer and product CSV pickers enforce the shared 2,000,000-byte limit', () => {
+  assert.equal([...source.matchAll(/if \\(file\\.size > 2_000_000\\)\\s*\\{/g)].length, 2);
+  assert.ok(source.includes('MAX_IMPORT_CSV_BYTES = 2_000_000') || source.includes('file.size > 2_000_000'));
+});
+
 test('unknown-outcome keys exist in both dictionaries with the expected text', () => {
   assert.equal(en.ui['m_1y0hb3'], PRODUCT_TEXT);
   assert.equal(en.ui['m_iwxc3c'], CUSTOMER_TEXT);
