@@ -1,6 +1,6 @@
 # Issue #242 — Initial bundle recovery
 
-**Status:** Candidate validated on exact PR head; awaiting final documentation-only CI and merge  
+**Status:** Code and full exact-head CI verified; merge/deployment blocked by owner security approval and Vercel release-preflight access  
 **Owner:** Project Master (single writer)  
 **Branch:** `aiba/issue-242-initial-bundle-recovery`  
 **Base:** `cc0b951f0069adcc1eed11a8912c71a6cc10d056` (`main`, verified 2026-12-18)  
@@ -40,13 +40,17 @@
 
 ## Exact-head validation — 2026-12-18
 
-- Candidate SHA: `7f6f4924612470616c3b4a4dd79ee4a34bb45be9`.
-- Workflow: [50390654697](https://github.com/AbdullahOmaar/ai-business-assistant/actions/runs/50390654697) — **success**, exact candidate SHA.
-- Frontend regression suite: **962 passed / 0 failed**.
-- Production build: **Initial total 689.49 kB raw / 152.16 kB estimated transfer**; no initial-budget warning. This is **69.99 kB (9.2%) lower** than the exact-main baseline of 759.48 kB, using the same `frontend-production-build` workflow and `npx ng build` command. Existing 700 kB warning and 1 MB error budgets are unchanged.
-- `release-chain`, `project-knowledge`, `secrets-scan`, `frontend-unit-tests`, `frontend-production-build`, and `all-checks-passed`: success. Backend jobs and dependency audits were correctly skipped by the workflow's path selector because this is a frontend-only code change with no backend or dependency-manifest changes.
-- Preview evidence for this candidate: Cloudflare Pages branch preview deployed successfully; Vercel Web and API preview statuses are Ready. These are previews, not production proof.
-- Browser limitation: direct browser access to the preview and current production domains failed in this session; Vercel account tools returned 403 invalidToken. No screenshot, deployed production SHA, production alias, or live user journey is claimed here.
+- Candidate SHA: 1f426f1383a7f8825205170cf3b4adf306209ffc.
+- Workflow: [50391568179](https://github.com/AbdullahOmaar/ai-business-assistant/actions/runs/50391568179) — **success**, exact candidate SHA.
+- Frontend regression suite: **963 passed / 0 failed**.
+- Backend regression suite: **1,523 passed / 2 skipped / 54 warnings**.
+- Production build: **Initial total 689.53 kB raw / 152.21 kB estimated transfer**; no initial-budget warning. This is **69.95 kB (9.2%) lower** than the exact-main baseline of 759.48 kB, using the same frontend-production-build workflow and npx ng build command. Existing 700 kB warning and 1 MB error budgets are unchanged.
+- Vite's dev-tool override and lock entry were updated to patched **7.3.8** after current npm audit identified two critical Vite advisories. The frontend audit now passes at --audit-level=high; **6 moderate transitive build-tool advisories remain** (css-what / semver / Beasties chain) and are recorded for separate follow-up.
+- Full workflow success: release-chain, project-knowledge, secrets-scan, frontend-unit-tests, frontend-production-build, frontend-dependency-audit, backend-dependency-audit, backend-accounting, backend-container, answer-eval and all-checks-passed. Branch-scoped authenticated API smoke was skipped by the workflow selector.
+- Preview evidence: Cloudflare Pages branch preview reports Deploy successful; Vercel Web and API branch preview statuses report Ready. These are previews, not production proof.
+- Release-policy discrepancy: uploaded project brief records Cloudflare Pages as production and mentions [release-api]; current docs/PRODUCTION_RELEASE_POLICY.md and AGENTS.md state Vercel is the intentional release provider and specify [release-web] for frontend-only, [release-api] for backend-only. This PR is frontend-only; [release-web] is the current repo-policy marker.
+- Vercel access: Vercel account tools returned 403 invalidToken. Daily deployment quota, Ignore Build Step settings, production alias and deployed SHA cannot be verified. Vercel Preview Ready statuses are visible even though the current release policy says previews are disabled; project settings need readback.
+- Browser limitation: direct browser access to preview and production domains failed. No production screenshot, deployed production SHA, production alias, or live user journey is claimed here.
 
 ## Release-version constraint
 
@@ -54,8 +58,11 @@ The repository release-chain check requires all checked-in version surfaces to a
 
 ## Acceptance
 - [x] Baseline and candidate initial-bundle totals captured from the same build process; candidate <=700 kB. No budget increase.
-- [x] Frontend regression suite 962/962 and focused lazy-boundary, placeholder, CSV and mobile-header guards pass. Manual browser journey/PWA verification remains pending.
-- [x] Exact PR-head GitHub Actions `all-checks-passed` is green. Jobs skipped by the selector are recorded as skipped, not passed.
-- [ ] Full final diff self-review and merge readiness packet (in progress).
+- [x] Frontend regression suite 963/963 and focused lazy-boundary, placeholder, CSV and mobile-header guards pass.
+- [x] Backend regression suite 1,523 passed / 2 skipped; disposable PostgreSQL migration/schema check and backend container passed.
+- [x] Exact PR-head GitHub Actions all-checks-passed is green, including frontend/backend dependency audits at the configured high-severity threshold.
+- [x] Maintainer full diff self-review found no unrelated files, financial/API/database changes, or unresolved review threads.
+- [ ] Owner authorization to retain the Vite 7.3.8 security/dependency patch in this performance PR (security changes are owner-reserved in the uploaded project brief).
+- [ ] Vercel access/quota/Ignore Build Step readback; current connector returns 403 invalidToken and project preview settings conflict with repository policy.
 - [ ] Merge SHA and main CI verified. Deployment and live UI are reported separately; no live claim without deployed-SHA and browser evidence.
 - #481 disposition documented; #552 explicitly remains unmerged pending owner financial authorization and live Odoo cashier acceptance.
