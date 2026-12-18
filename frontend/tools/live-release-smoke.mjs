@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 
-const origin = (process.env.AIBA_LIVE_WEB_URL || 'https://ai-business-assistant-web-three.vercel.app').replace(/\\/$/, '');
+const origin = (process.env.AIBA_LIVE_WEB_URL || 'https://ai-business-assistant-web-three.vercel.app').replace(/\/$/, '');
 const expectedCommit = (process.env.GITHUB_SHA || '').slice(0, 12);
 if (!/^[a-f0-9]{12}$/.test(expectedCommit)) throw new Error('GITHUB_SHA is missing or invalid');
 
