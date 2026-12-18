@@ -532,7 +532,7 @@ def test_customer_csv_commit_replays_same_result_without_duplicate_rows_or_audit
     previous_factory, previous_resolver = _configure_test_identity(engine)
     client = TestClient(app)
     base = f"/api/v1/businesses/{business_id}/imports/customers.csv"
-    csv_text = "name,email\\nIdempotent customer,idem@example.com\\n"
+    csv_text = "name,email\nIdempotent customer,idem@example.com\n"
     headers = {"Content-Type": "text/csv", "Idempotency-Key": str(uuid4())}
     try:
         first = client.post(base, content=csv_text, headers=headers)
@@ -565,8 +565,8 @@ def test_customer_csv_idempotency_key_rejects_different_payload_without_writes()
     base = f"/api/v1/businesses/{business_id}/imports/customers.csv"
     headers = {"Content-Type": "text/csv", "Idempotency-Key": str(uuid4())}
     try:
-        first = client.post(base, content="name\\nFirst payload\\n", headers=headers)
-        second = client.post(base, content="name\\nDifferent payload\\n", headers=headers)
+        first = client.post(base, content="name\nFirst payload\n", headers=headers)
+        second = client.post(base, content="name\nDifferent payload\n", headers=headers)
         assert first.status_code == 202, first.text
         assert second.status_code == 409, second.text
         with Session(engine) as session:
@@ -590,7 +590,11 @@ def test_customer_csv_commit_requires_uuid_idempotency_key():
     client = TestClient(app)
     base = f"/api/v1/businesses/{business_id}/imports/customers.csv"
     try:
-        missing = client.post(base, content="name\\nMissing key\\n", headers={"Content-Type": "text/csv"})
+        with Session(engine) as session:
+            customers_before = session.scalar(select(func.count()).select_from(Customer).where(
+                Customer.business_id == business_id,
+            ))
+        missing = client.post(base, content="name\nMissing key\n", headers={"Content-Type": "text/csv"})
         invalid = client.post(base, content="name\\nInvalid key\\n", headers={
             "Content-Type": "text/csv", "Idempotency-Key": "not-a-uuid",
         })
@@ -599,7 +603,7 @@ def test_customer_csv_commit_requires_uuid_idempotency_key():
         with Session(engine) as session:
             assert session.scalar(select(func.count()).select_from(Customer).where(
                 Customer.business_id == business_id,
-            )) == 0
+            )) == customers_before
             assert session.scalar(select(func.count()).select_from(ImportJob).where(
                 ImportJob.business_id == business_id,
             )) == 0
