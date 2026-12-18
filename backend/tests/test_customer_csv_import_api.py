@@ -396,7 +396,7 @@ def test_nonmember_and_staff_cannot_export_or_import_supported_csv_entities_with
         "name,sku,description,unit,unit_price,is_stock_tracked\n"
         "CSV security product,SEC-CSV-1,security test,unit,12.50,false\n"
     )
-    csv_headers = {"Content-Type": "text/csv"}
+    csv_headers = {"Content-Type": "text/csv", "Idempotency-Key": str(uuid4())}
     requests = [
         ("export customers", lambda: client.get(f"{base}/exports/customers.csv")),
         ("export products", lambda: client.get(f"{base}/exports/products.csv")),
