@@ -1,6 +1,7 @@
 import { CommonModule } from '@angular/common';
 import { Component, Input, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { LocalizationService } from './localization.service';
 import { ApiService, PlatformPlan, PlatformBusinessEntitlements } from './api.service';
 
 @Component({
@@ -10,97 +11,97 @@ import { ApiService, PlatformPlan, PlatformBusinessEntitlements } from './api.se
   template: `
     <section class="plans-shell" [attr.lang]="language" [attr.dir]="language === 'ar' ? 'rtl' : 'ltr'">
       <header class="section-heading">
-        <div><p class="eyebrow">{{ label('إدارة المنصة', 'PLATFORM CONTROL') }}</p><h2>{{ label('الباقات والخصائص', 'Plans & entitlements') }}</h2><p>{{ label('إدارة مركزية للباقات وحدود الاستخدام وصلاحيات كل مساحة عمل.', 'Manage plan versions, usage limits and each workspace entitlement centrally.') }}</p></div>
-        <button class="outline-button" type="button" [disabled]="loading" (click)="load()">{{ label('تحديث', 'Refresh') }}</button>
+        <div><p class="eyebrow">{{ t('app.platformPlans.copy.platformControl') }}</p><h2>{{ t('app.platformPlans.copy.title') }}</h2><p>{{ t('app.platformPlans.copy.description') }}</p></div>
+        <button class="outline-button" type="button" [disabled]="loading" (click)="load()">{{ t('app.platformPlans.copy.refresh') }}</button>
       </header>
 
       @if (error) { <div class="notice error" role="alert">{{ error }}</div> }
       @if (success) { <div class="notice success" role="status" aria-live="polite">{{ success }}</div> }
-      @if (loading && !plans.length) { <div class="empty-panel" role="status">{{ label('جارٍ تحميل الباقات…', 'Loading plans…') }}</div> }
+      @if (loading && !plans.length) { <div class="empty-panel" role="status">{{ t('app.platformPlans.copy.loading') }}</div> }
 
       <section class="plan-grid" aria-label="Plan catalogue">
         @for (plan of plans; track plan.id) {
           <article class="plan-card">
             <div class="plan-card-top"><div><span class="plan-key">{{ plan.plan_key }} · v{{ plan.version }}</span><h3>{{ language === 'ar' ? plan.name_ar : plan.name_en }}</h3></div><span class="status-pill" [class.published]="plan.status === 'published'">{{ statusLabel(plan.status) }}</span></div>
-            <p class="price-note">{{ label('السعر غير محدد — قرار التسعير للمالك.', 'Price unset — commercial pricing remains an Owner decision.') }}</p>
+            <p class="price-note">{{ t('app.platformPlans.copy.priceUnset') }}</p>
             <div class="feature-list">
               @for (key of featureKeys; track key) {
-                <span [class.enabled]="plan.features[key] === true">{{ featureLabel(key) }} · {{ plan.features[key] === true ? label('مفعّل', 'On') : label('غير مفعّل', 'Off') }}</span>
+                <span [class.enabled]="plan.features[key] === true">{{ featureLabel(key) }} · {{ plan.features[key] === true ? t('app.platformPlans.copy.on') : t('app.platformPlans.copy.off') }}</span>
               }
             </div>
             @if (objectKeys(plan.limits).length) {
               <div class="limit-list">@for (key of objectKeys(plan.limits); track key) { <span>{{ key }}: {{ plan.limits[key] }}</span> }</div>
             }
             @if (canManage && plan.status === 'draft') {
-              <button class="primary-button" type="button" [disabled]="saving || !reason.trim()" (click)="publishPlan(plan)">{{ label('نشر النسخة داخليًا', 'Publish version') }}</button>
+              <button class="primary-button" type="button" [disabled]="saving || !reason.trim()" (click)="publishPlan(plan)">{{ t('app.platformPlans.copy.publishVersion') }}</button>
             }
           </article>
         }
-        @if (!loading && !plans.length) { <div class="empty-panel">{{ label('لا توجد باقات بعد. أنشئ أول نسخة كمسودة.', 'No plans yet. Create the first draft version.') }}</div> }
+        @if (!loading && !plans.length) { <div class="empty-panel">{{ t('app.platformPlans.copy.empty') }}</div> }
       </section>
 
       @if (canManage) {
         <section class="admin-panels">
           <article class="panel">
-            <h3>{{ label('إنشاء نسخة باقة', 'Create plan version') }}</h3>
-            <p>{{ label('تبدأ كل باقة كمسودة. النسخ المنشورة غير قابلة للتعديل؛ أنشئ إصدارًا جديدًا عند التغيير.', 'Every plan starts as a draft. Published versions are immutable; create a new version to change a plan.') }}</p>
+            <h3>{{ t('app.platformPlans.copy.createPlan') }}</h3>
+            <p>{{ t('app.platformPlans.copy.createPlanHint') }}</p>
             <form (ngSubmit)="createPlan()">
               <div class="field-grid">
-                <label><span>{{ label('المعرّف الداخلي', 'Plan key') }}</span><input name="planKey" [(ngModel)]="planKey" maxlength="64" pattern="[a-z0-9][a-z0-9_-]{1,63}" required></label>
-                <label><span>{{ label('الاسم بالعربية', 'Arabic name') }}</span><input name="nameAr" [(ngModel)]="nameAr" maxlength="120" required></label>
-                <label><span>{{ label('الاسم بالإنجليزية', 'English name') }}</span><input name="nameEn" [(ngModel)]="nameEn" maxlength="120" required></label>
+                <label><span>{{ t('app.platformPlans.copy.planKey') }}</span><input name="planKey" [(ngModel)]="planKey" maxlength="64" pattern="[a-z0-9][a-z0-9_-]{1,63}" required></label>
+                <label><span>{{ t('app.platformPlans.copy.arabicName') }}</span><input name="nameAr" [(ngModel)]="nameAr" maxlength="120" required></label>
+                <label><span>{{ t('app.platformPlans.copy.englishName') }}</span><input name="nameEn" [(ngModel)]="nameEn" maxlength="120" required></label>
               </div>
-              <fieldset><legend>{{ label('الخصائص المتاحة', 'Feature entitlements') }}</legend>
+              <fieldset><legend>{{ t('app.platformPlans.copy.features') }}</legend>
                 <div class="check-grid">@for (key of featureKeys; track key) { <label class="check-row"><input type="checkbox" [name]="'feature-' + key" [(ngModel)]="featureValues[key]"><span>{{ featureLabel(key) }}</span></label> }</div>
               </fieldset>
-              <fieldset><legend>{{ label('حدود الاستخدام لكل دقيقة', 'Per-minute usage limits') }}</legend>
-                <div class="field-grid">@for (key of limitKeys; track key) { <label><span>{{ key }}</span><input type="number" min="1" max="1000000" [name]="'limit-' + key" [(ngModel)]="limitValues[key]" [placeholder]="label('اتركه فارغًا لاستخدام الحد الافتراضي', 'Blank uses safe default')"></label> }</div>
+              <fieldset><legend>{{ t('app.platformPlans.copy.limitsPerMinute') }}</legend>
+                <div class="field-grid">@for (key of limitKeys; track key) { <label><span>{{ key }}</span><input type="number" min="1" max="1000000" [name]="'limit-' + key" [(ngModel)]="limitValues[key]" [placeholder]="t('app.platformPlans.copy.defaultLimit')"></label> }</div>
               </fieldset>
-              <label><span>{{ label('سبب التغيير (سجل التدقيق)', 'Change reason (audit log)') }}</span><textarea name="reason" [(ngModel)]="reason" maxlength="500" rows="2" required></textarea></label>
-              <button class="primary-button" type="submit" [disabled]="saving || !reason.trim() || !planKey.trim() || !nameAr.trim() || !nameEn.trim()">{{ saving ? label('جارٍ الحفظ…', 'Saving…') : label('حفظ كمسودة', 'Save draft') }}</button>
+              <label><span>{{ t('app.platformPlans.copy.auditReason') }}</span><textarea name="reason" [(ngModel)]="reason" maxlength="500" rows="2" required></textarea></label>
+              <button class="primary-button" type="submit" [disabled]="saving || !reason.trim() || !planKey.trim() || !nameAr.trim() || !nameEn.trim()">{{ saving ? t('app.platformPlans.copy.saving') : t('app.platformPlans.copy.saveDraft') }}</button>
             </form>
           </article>
 
           <article class="panel">
-            <h3>{{ label('تعيين باقة لمساحة عمل', 'Assign a plan to a workspace') }}</h3>
+            <h3>{{ t('app.platformPlans.copy.assignPlan') }}</h3>
             <form (ngSubmit)="assignPlan()">
-              <label><span>{{ label('معرّف مساحة العمل', 'Workspace ID') }}</span><input name="businessId" [(ngModel)]="businessId" required></label>
-              <label><span>{{ label('نسخة الباقة المنشورة', 'Published plan version') }}</span><select name="selectedPlanId" [(ngModel)]="selectedPlanId" required><option value="">{{ label('اختر باقة', 'Select a plan') }}</option>@for (plan of publishedPlans; track plan.id) { <option [value]="plan.id">{{ plan.plan_key }} v{{ plan.version }} · {{ language === 'ar' ? plan.name_ar : plan.name_en }}</option> }</select></label>
-              <label><span>{{ label('الحالة', 'Lifecycle state') }}</span><select name="assignmentStatus" [(ngModel)]="assignmentStatus"><option value="active">{{ label('نشطة', 'Active') }}</option><option value="trialing">{{ label('تجربة', 'Trial') }}</option><option value="paused">{{ label('موقوفة', 'Paused') }}</option><option value="expired">{{ label('منتهية', 'Expired') }}</option></select></label>
-              @if (assignmentStatus === 'trialing') { <label><span>{{ label('نهاية التجربة', 'Trial end') }}</span><input type="datetime-local" name="trialEndsAt" [(ngModel)]="trialEndsAt" required></label> }
-              <label><span>{{ label('سبب التعيين', 'Assignment reason') }}</span><textarea name="assignmentReason" [(ngModel)]="assignmentReason" maxlength="500" rows="2" required></textarea></label>
-              <button class="primary-button" type="submit" [disabled]="saving || !businessId.trim() || !selectedPlanId || !assignmentReason.trim() || (assignmentStatus === 'trialing' && !trialEndsAt)">{{ label('تعيين الباقة', 'Assign plan') }}</button>
+              <label><span>{{ t('app.platformPlans.copy.workspaceId') }}</span><input name="businessId" [(ngModel)]="businessId" required></label>
+              <label><span>{{ t('app.platformPlans.copy.publishedPlanVersion') }}</span><select name="selectedPlanId" [(ngModel)]="selectedPlanId" required><option value="">{{ t('app.platformPlans.copy.selectPlan') }}</option>@for (plan of publishedPlans; track plan.id) { <option [value]="plan.id">{{ plan.plan_key }} v{{ plan.version }} · {{ language === 'ar' ? plan.name_ar : plan.name_en }}</option> }</select></label>
+              <label><span>{{ t('app.platformPlans.copy.lifecycleState') }}</span><select name="assignmentStatus" [(ngModel)]="assignmentStatus"><option value="active">{{ t('app.platformPlans.copy.active') }}</option><option value="trialing">{{ t('app.platformPlans.copy.trial') }}</option><option value="paused">{{ t('app.platformPlans.copy.paused') }}</option><option value="expired">{{ t('app.platformPlans.copy.expired') }}</option></select></label>
+              @if (assignmentStatus === 'trialing') { <label><span>{{ t('app.platformPlans.copy.trialEnd') }}</span><input type="datetime-local" name="trialEndsAt" [(ngModel)]="trialEndsAt" required></label> }
+              <label><span>{{ t('app.platformPlans.copy.assignmentReason') }}</span><textarea name="assignmentReason" [(ngModel)]="assignmentReason" maxlength="500" rows="2" required></textarea></label>
+              <button class="primary-button" type="submit" [disabled]="saving || !businessId.trim() || !selectedPlanId || !assignmentReason.trim() || (assignmentStatus === 'trialing' && !trialEndsAt)">{{ t('app.platformPlans.copy.assign') }}</button>
             </form>
           </article>
 
           <article class="panel">
-            <h3>{{ label('استثناءات مساحة العمل', 'Workspace overrides') }}</h3>
-            <p>{{ label('الاستثناءات محددة ومؤرخة ومُسجّلة باسم المسؤول. اختر «وراثة» لإلغاء الاستثناء.', 'Overrides are scoped and audited. Choose Inherit to remove an override.') }}</p>
-            <label><span>{{ label('معرّف مساحة العمل', 'Workspace ID') }}</span><input name="overrideBusinessId" [(ngModel)]="overrideBusinessId"></label>
+            <h3>{{ t('app.platformPlans.copy.workspaceOverrides') }}</h3>
+            <p>{{ t('app.platformPlans.copy.overridesHint') }}</p>
+            <label><span>{{ t('app.platformPlans.copy.workspaceId') }}</span><input name="overrideBusinessId" [(ngModel)]="overrideBusinessId"></label>
             <div class="field-grid">
-              <label><span>{{ label('الخاصية', 'Feature') }}</span><select name="overrideFeature" [(ngModel)]="overrideFeature">@for (key of featureKeys; track key) { <option [value]="key">{{ featureLabel(key) }}</option> }</select></label>
-              <label><span>{{ label('القيمة', 'Value') }}</span><select name="overrideEnabled" [(ngModel)]="overrideEnabled"><option value="inherit">{{ label('وراثة', 'Inherit') }}</option><option value="true">{{ label('مفعّل', 'Enabled') }}</option><option value="false">{{ label('موقوف', 'Disabled') }}</option></select></label>
+              <label><span>{{ t('app.platformPlans.copy.feature') }}</span><select name="overrideFeature" [(ngModel)]="overrideFeature">@for (key of featureKeys; track key) { <option [value]="key">{{ featureLabel(key) }}</option> }</select></label>
+              <label><span>{{ t('app.platformPlans.copy.value') }}</span><select name="overrideEnabled" [(ngModel)]="overrideEnabled"><option value="inherit">{{ t('app.platformPlans.copy.inherit') }}</option><option value="true">{{ t('app.platformPlans.copy.enabled') }}</option><option value="false">{{ t('app.platformPlans.copy.disabled') }}</option></select></label>
             </div>
-            <button class="outline-button" type="button" [disabled]="saving || !overrideBusinessId.trim() || !overrideReason.trim()" (click)="saveFeatureOverride()">{{ label('حفظ استثناء الخاصية', 'Save feature override') }}</button>
+            <button class="outline-button" type="button" [disabled]="saving || !overrideBusinessId.trim() || !overrideReason.trim()" (click)="saveFeatureOverride()">{{ t('app.platformPlans.copy.saveFeatureOverride') }}</button>
             <div class="field-grid">
-              <label><span>{{ label('حد الاستخدام', 'Usage limit') }}</span><select name="overrideLimitKey" [(ngModel)]="overrideLimitKey">@for (key of limitKeys; track key) { <option [value]="key">{{ key }}</option> }</select></label>
-              <label><span>{{ label('القيمة الجديدة (فارغ = وراثة)', 'New value (blank = inherit)') }}</span><input type="number" min="1" max="1000000" name="overrideLimitValue" [(ngModel)]="overrideLimitValue"></label>
+              <label><span>{{ t('app.platformPlans.copy.usageLimit') }}</span><select name="overrideLimitKey" [(ngModel)]="overrideLimitKey">@for (key of limitKeys; track key) { <option [value]="key">{{ key }}</option> }</select></label>
+              <label><span>{{ t('app.platformPlans.copy.newLimitValue') }}</span><input type="number" min="1" max="1000000" name="overrideLimitValue" [(ngModel)]="overrideLimitValue"></label>
             </div>
-            <label><span>{{ label('سبب الاستثناء', 'Override reason') }}</span><textarea name="overrideReason" [(ngModel)]="overrideReason" maxlength="500" rows="2"></textarea></label>
-            <button class="outline-button" type="button" [disabled]="saving || !overrideBusinessId.trim() || !overrideReason.trim()" (click)="saveLimitOverride()">{{ label('حفظ استثناء الحد', 'Save limit override') }}</button>
-            <button class="quiet-button" type="button" [disabled]="loadingEntitlements || !overrideBusinessId.trim()" (click)="loadEntitlements()">{{ label('عرض الاستحقاقات الفعلية', 'Inspect effective entitlements') }}</button>
+            <label><span>{{ t('app.platformPlans.copy.overrideReason') }}</span><textarea name="overrideReason" [(ngModel)]="overrideReason" maxlength="500" rows="2"></textarea></label>
+            <button class="outline-button" type="button" [disabled]="saving || !overrideBusinessId.trim() || !overrideReason.trim()" (click)="saveLimitOverride()">{{ t('app.platformPlans.copy.saveLimitOverride') }}</button>
+            <button class="quiet-button" type="button" [disabled]="loadingEntitlements || !overrideBusinessId.trim()" (click)="loadEntitlements()">{{ t('app.platformPlans.copy.inspectEntitlements') }}</button>
             @if (entitlements) {
-              <div class="entitlement-result"><strong>{{ entitlements.business_name }}</strong><small>{{ entitlements.business_id }}</small><p>{{ label('الباقة:', 'Plan:') }} {{ entitlements.assignment?.plan_key || label('الافتراضية / لا يوجد تعيين', 'Compatibility default / unassigned') }} · {{ entitlements.assignment?.status || '—' }}</p>
-                <div class="check-grid">@for (key of featureKeys; track key) { <span>{{ featureLabel(key) }}: {{ entitlements.features[key]?.enabled ? label('مفعّل', 'On') : label('موقوف', 'Off') }}</span> }</div>
+              <div class="entitlement-result"><strong>{{ entitlements.business_name }}</strong><small>{{ entitlements.business_id }}</small><p>{{ t('app.platformPlans.copy.planLabel') }} {{ entitlements.assignment?.plan_key || t('app.platformPlans.copy.compatibilityDefault') }} · {{ entitlements.assignment?.status || '—' }}</p>
+                <div class="check-grid">@for (key of featureKeys; track key) { <span>{{ featureLabel(key) }}: {{ entitlements.features[key]?.enabled ? t('app.platformPlans.copy.on') : t('app.platformPlans.copy.off') }}</span> }</div>
                 <div class="limit-list">@for (key of limitKeys; track key) { <span>{{ key }}: {{ entitlements.limits[key] }}</span> }</div>
               </div>
             }
           </article>
         </section>
       } @else {
-        <div class="notice">{{ label('صلاحية العرض فقط. إدارة الباقات والتعيينات والاستثناءات متاحة لمسؤول المنصة الأعلى.', 'Read-only access. Plan and tenant changes are restricted to the bootstrap Platform Super Admin.') }}</div>
+        <div class="notice">{{ t('app.platformPlans.copy.readOnly') }}</div>
       }
-      <p class="footer-note">{{ label('لا توجد مدفوعات أو فوترة أو أسعار منشورة في هذه المرحلة.', 'No payment, billing or public price publication is enabled in this phase.') }}</p>
+      <p class="footer-note">{{ t('app.platformPlans.copy.noPayments') }}</p>
     </section>
   `,
   styles: [`
@@ -133,9 +134,9 @@ export class PlatformPlansAdminComponent implements OnInit {
   success = '';
   entitlements: PlatformBusinessEntitlements | null = null;
 
-  planKey = 'starter';
-  nameAr = 'أساسي';
-  nameEn = 'Starter';
+  planKey = '';
+  nameAr = '';
+  nameEn = '';
   featureValues: Record<string, boolean> = { hr: false, ledger: false, byok: false, durable_engine: false, transport: false, mcp: false };
   limitValues: Record<string, string> = { ASSISTANT_CHAT: '', ASSISTANT_EXECUTION: '', CSV_IMPORT: '', MCP_TOOLS: '' };
   reason = '';
@@ -151,30 +152,33 @@ export class PlatformPlansAdminComponent implements OnInit {
   overrideLimitValue = '';
   overrideReason = '';
 
-  constructor(private readonly api: ApiService) {}
+  constructor(private readonly api: ApiService, private readonly localization: LocalizationService) {}
 
   get publishedPlans(): PlatformPlan[] { return this.plans.filter(plan => plan.status === 'published'); }
 
   ngOnInit(): void { void this.load(); }
 
-  label(ar: string, en: string): string { return this.language === 'ar' ? ar : en; }
+  t(key: string): string { return this.localization.translate(key); }
 
   statusLabel(status: string): string {
-    const labels: Record<string, [string, string]> = {
-      draft: ['مسودة', 'Draft'], published: ['منشورة', 'Published'], retired: ['مؤرشفة', 'Retired'],
+    const keys: Record<string, string> = {
+      draft: 'app.platformPlans.status.draft',
+      published: 'app.platformPlans.status.published',
+      retired: 'app.platformPlans.status.retired',
     };
-    const pair = labels[status];
-    return pair ? this.label(pair[0], pair[1]) : status;
+    return keys[status] ? this.t(keys[status]) : status;
   }
 
   featureLabel(key: string): string {
-    const labels: Record<string, [string, string]> = {
-      hr: ['الموارد البشرية', 'HR'], ledger: ['دفتر الأستاذ', 'Ledger'],
-      byok: ['مفاتيح مزود العميل', 'Customer BYOK'], durable_engine: ['محرك المهام', 'Durable engine'],
-      transport: ['النقل والتوصيل', 'Transport'], mcp: ['تكامل MCP', 'MCP'],
+    const keys: Record<string, string> = {
+      hr: 'app.platformPlans.feature.hr',
+      ledger: 'app.platformPlans.feature.ledger',
+      byok: 'app.platformPlans.feature.byok',
+      durable_engine: 'app.platformPlans.feature.durableEngine',
+      transport: 'app.platformPlans.feature.transport',
+      mcp: 'app.platformPlans.feature.mcp',
     };
-    const pair = labels[key];
-    return pair ? this.label(pair[0], pair[1]) : key;
+    return keys[key] ? this.t(keys[key]) : key;
   }
 
   objectKeys(value: Record<string, number>): string[] { return Object.keys(value); }
@@ -183,7 +187,7 @@ export class PlatformPlansAdminComponent implements OnInit {
     this.loading = true;
     this.error = '';
     try { this.plans = (await this.api.platformPlans()).items; }
-    catch { this.error = this.label('تعذر تحميل الباقات. تحقق من اتصال المنصة ثم أعد المحاولة.', 'Plans could not be loaded. Check the platform connection and retry.'); }
+    catch { this.error = this.t('app.platformPlans.copy.loadFailed'); }
     finally { this.loading = false; }
   }
 
@@ -196,20 +200,20 @@ export class PlatformPlansAdminComponent implements OnInit {
         plan_key: this.planKey.trim(), name_ar: this.nameAr.trim(), name_en: this.nameEn.trim(),
         features: { ...this.featureValues }, limits, reason: this.reason.trim(),
       });
-      this.success = this.label('تم حفظ نسخة الباقة كمسودة.', 'Plan version saved as a draft.');
+      this.success = this.t('app.platformPlans.copy.draftSaved');
       this.reason = ''; await this.load();
-    } catch { this.error = this.label('لم يتم حفظ المسودة. راجع البيانات والصلاحيات.', 'Draft was not saved. Check the values and permissions.'); }
+    } catch { this.error = this.t('app.platformPlans.copy.draftSaveFailed'); }
     finally { this.saving = false; }
   }
 
   async publishPlan(plan: PlatformPlan): Promise<void> {
-    if (!this.reason.trim()) { this.error = this.label('اكتب سبب النشر أولًا.', 'Enter a reason before publishing.'); return; }
+    if (!this.reason.trim()) { this.error = this.t('app.platformPlans.copy.publishReasonRequired'); return; }
     this.saving = true; this.error = ''; this.success = '';
     try {
       await this.api.platformPublishPlan(plan.id, this.reason.trim());
-      this.success = this.label('تم نشر نسخة الباقة داخليًا.', 'Plan version published internally.');
+      this.success = this.t('app.platformPlans.copy.published');
       this.reason = ''; await this.load();
-    } catch { this.error = this.label('تعذر نشر نسخة الباقة.', 'Plan version could not be published.'); }
+    } catch { this.error = this.t('app.platformPlans.copy.publishFailed'); }
     finally { this.saving = false; }
   }
 
@@ -221,9 +225,9 @@ export class PlatformPlansAdminComponent implements OnInit {
         trial_ends_at: this.assignmentStatus === 'trialing' ? new Date(this.trialEndsAt).toISOString() : undefined,
         reason: this.assignmentReason.trim(),
       });
-      this.success = this.label('تم تحديث تعيين الباقة لمساحة العمل.', 'Workspace plan assignment updated.');
+      this.success = this.t('app.platformPlans.copy.assignmentSaved');
       this.assignmentReason = ''; this.overrideBusinessId = this.businessId.trim(); await this.loadEntitlements();
-    } catch { this.error = this.label('تعذر تعيين الباقة. تحقق من مساحة العمل والنسخة المنشورة والتواريخ.', 'Plan assignment failed. Check the workspace, published version and dates.'); }
+    } catch { this.error = this.t('app.platformPlans.copy.assignmentFailed'); }
     finally { this.saving = false; }
   }
 
@@ -232,9 +236,9 @@ export class PlatformPlansAdminComponent implements OnInit {
     try {
       const enabled = this.overrideEnabled === 'inherit' ? null : this.overrideEnabled === 'true';
       await this.api.platformSetFeatureOverride(this.overrideBusinessId.trim(), this.overrideFeature, enabled, this.overrideReason.trim());
-      this.success = this.label('تم حفظ استثناء الخاصية.', 'Feature override saved.');
+      this.success = this.t('app.platformPlans.copy.featureOverrideSaved');
       await this.loadEntitlements();
-    } catch { this.error = this.label('تعذر حفظ استثناء الخاصية.', 'Feature override could not be saved.'); }
+    } catch { this.error = this.t('app.platformPlans.copy.featureOverrideFailed'); }
     finally { this.saving = false; }
   }
 
@@ -243,9 +247,9 @@ export class PlatformPlansAdminComponent implements OnInit {
     try {
       const value = this.overrideLimitValue.trim() ? Number(this.overrideLimitValue) : null;
       await this.api.platformSetLimitOverride(this.overrideBusinessId.trim(), this.overrideLimitKey, value, this.overrideReason.trim());
-      this.success = this.label('تم حفظ استثناء حد الاستخدام.', 'Usage-limit override saved.');
+      this.success = this.t('app.platformPlans.copy.limitOverrideSaved');
       await this.loadEntitlements();
-    } catch { this.error = this.label('تعذر حفظ استثناء حد الاستخدام.', 'Usage-limit override could not be saved.'); }
+    } catch { this.error = this.t('app.platformPlans.copy.limitOverrideFailed'); }
     finally { this.saving = false; }
   }
 
@@ -253,7 +257,7 @@ export class PlatformPlansAdminComponent implements OnInit {
     this.loadingEntitlements = true;
     this.error = '';
     try { this.entitlements = await this.api.platformBusinessEntitlements(this.overrideBusinessId.trim()); }
-    catch { this.error = this.label('تعذر قراءة استحقاقات مساحة العمل.', 'Workspace entitlements could not be loaded.'); this.entitlements = null; }
+    catch { this.error = this.t('app.platformPlans.copy.entitlementsLoadFailed'); this.entitlements = null; }
     finally { this.loadingEntitlements = false; }
   }
 }
