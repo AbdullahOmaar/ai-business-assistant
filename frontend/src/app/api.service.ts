@@ -716,16 +716,6 @@ export class ApiService {
     );
   }
 
-  platformUpdatePlan(planId: string, body: {
-    name_ar?: string; name_en?: string; features?: Record<string, boolean>;
-    limits?: Record<string, number>; price_amount?: string | null;
-    currency_code?: string | null; reason: string;
-  }): Promise<PlatformPlan> {
-    return this.request<PlatformPlan>(
-      `/api/v1/platform-admin/plans/${encodeURIComponent(planId)}`, 'PATCH', body
-    );
-  }
-
   platformPublishPlan(planId: string, reason: string): Promise<PlatformPlan> {
     return this.request<PlatformPlan>(
       `/api/v1/platform-admin/plans/${encodeURIComponent(planId)}/publish`, 'POST', { reason }
