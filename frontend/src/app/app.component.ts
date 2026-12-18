@@ -477,8 +477,6 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
                   </section>
                 }
               </section>
-            }
-
   } @placeholder {
     <aba-defer-placeholder [description]="t('ui.m_1oo6dkn')" />
   } @error {
@@ -486,6 +484,8 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
       <aba-state-message kind="error" [description]="t('ui.m_deferr1')" />
     </section>
   }
+            }
+
             @if (tab === 'products' && business?.id) {
   @defer (when tab === 'products' && business?.id) {
               <section abaCard class="panel">
@@ -589,8 +589,6 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
                   </section>
                 }
               </section>
-            }
-
   } @placeholder {
     <aba-defer-placeholder [description]="t('ui.m_1oo6dkn')" />
   } @error {
@@ -598,6 +596,8 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
       <aba-state-message kind="error" [description]="t('ui.m_deferr1')" />
     </section>
   }
+            }
+
             @if (tab === 'invoices') {
   @defer (when tab === 'invoices' && business) {
               <section abaCard class="panel">
@@ -837,8 +837,6 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
                   </section>
                 }
               }
-            }
-
   } @placeholder {
     <aba-defer-placeholder [description]="t('ui.m_1oo6dkn')" />
   } @error {
@@ -846,6 +844,8 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
       <aba-state-message kind="error" [description]="t('ui.m_deferr1')" />
     </section>
   }
+            }
+
             @if (tab === 'payments') {
               @defer (when tab === 'payments' && business) {
                 <aba-payments-workspace
