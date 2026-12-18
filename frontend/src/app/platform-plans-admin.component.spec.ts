@@ -38,6 +38,13 @@ test('commercial pricing remains unset and no payment or checkout action is expo
   assert.ok(api.includes('price_amount: string | null'));
   assert.ok(component.includes("t('app.platformPlans.copy.priceUnset')"));
   assert.ok(component.includes("t('app.platformPlans.copy.noPayments')"));
+  assert.ok(component.includes("price_amount: plan.price_amount ?? ''"));
+  assert.ok(component.includes("currency_code: plan.currency_code ?? ''"));
+  assert.ok(component.includes("return (!draft.price_amount.trim() && !draft.currency_code) || (!!draft.price_amount.trim() && !!draft.currency_code);"),
+    'draft price and currency must be both unset or both set');
+  assert.ok(api.includes('platformUpdatePlan(planId: string, body: {'));
+  assert.ok(api.includes('price_amount?: string | null;'));
+  assert.ok(api.includes('currency_code?: string | null;'));
   const en = JSON.parse(readFileSync(new URL('../../public/i18n/en.json', import.meta.url), 'utf8'));
   assert.match(en.app.platformPlans.copy.priceUnset, /Price unset/);
   assert.match(en.app.platformPlans.copy.noPayments, /No payment, billing or public price publication/);
