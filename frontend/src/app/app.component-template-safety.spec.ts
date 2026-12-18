@@ -1958,3 +1958,8 @@ test('rarely visited standalone surfaces are split behind their activation guard
 test('unused metric and quick-access components are not retained by the root shell', () => {
   assert.doesNotMatch(source, /AbaMetricCardComponent|AbaQuickAccessCardComponent/);
 });
+
+test('the Experience Center disabled-response classifier does not eagerly import the deferred page module', () => {
+  assert.match(source, /import \{ isDemoAccessDisabledError \} from '\.\/experience-center-utils';/);
+  assert.doesNotMatch(source, /import \{[^}]*isDemoAccessDisabledError[^}]*\} from '\.\/experience-center\.component';/);
+});
