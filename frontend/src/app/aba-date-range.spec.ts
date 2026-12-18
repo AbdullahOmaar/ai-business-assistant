@@ -174,8 +174,8 @@ test('platform-admin audit pair keeps its datetime-local inputs, filter form and
   // AbaFilterBarComponent and AbaSkeletonComponent joined the imports; the
   // form element now wraps the bar and the "filters audit-filters" class
   // moved to the projected extras container.
-  assert.match(platformAdminSource, /imports: \\[CommonModule, FormsModule, AbaDateRangeComponent, AbaIconComponent, AbaFilterBarComponent, AbaSkeletonComponent(?:, PlatformPlansAdminComponent)?\\]/,
-    'platform-admin must list the date-range component in its imports');
+  assert.ok(platformAdminSource.includes('imports: [CommonModule, FormsModule, AbaDateRangeComponent, AbaIconComponent, AbaFilterBarComponent, AbaSkeletonComponent, PlatformPlansAdminComponent]'),
+    'platform-admin must retain shared UI imports and register the plans admin component');
   assert.ok(platformAdminSource.includes('class="filters audit-filters"'), 'audit form class is kept');
   assert.ok(platformAdminSource.includes('<form class="admin-filter-form" (ngSubmit)="loadAudit(0)">'), 'audit submit behaviour is unchanged');
   const auditStart = platformAdminSource.indexOf('class="filters audit-filters"');
