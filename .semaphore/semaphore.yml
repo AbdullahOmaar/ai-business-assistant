@@ -12,7 +12,7 @@ blocks:
       jobs:
         - name: Install, test, and build frontend
           commands:
-            - checkout
+            - export SEMAPHORE_GIT_URL=https://github.com/AbdullahOmaar/ai-business-assistant.git && checkout
             - sem-version node 22.19.0
             - cd frontend
             - npm ci
