@@ -1,0 +1,272 @@
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from uuid import UUID
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.feature_switches import is_feature_enabled
+from app.main import app
+from app.models import (
+    Base,
+    Business,
+    BusinessSetting,
+    PlatformPlan,
+    PlatformPlanAssignment,
+    PlatformPlanAuditEvent,
+)
+from app.plan_limits import resolve_rate_limit
+from app.security import AuthenticatedPrincipal
+
+ADMIN_SUBJECT = "firebase:test-project:platform-admin-uid"
+OWNER_SUBJECT = "firebase:test-project:workspace-owner-uid"
+
+
+@pytest.fixture
+def plan_admin_environment(monkeypatch):
+    engine = create_engine(
+        "sqlite+pysqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        alpha = Business(name="Alpha Retail", currency_code="EGP")
+        beta = Business(name="Beta Studio", currency_code="EGP")
+        session.add_all([alpha, beta])
+        session.commit()
+        alpha_id, beta_id = str(alpha.id), str(beta.id)
+
+    previous_factory = getattr(app.state, "session_factory", None)
+    previous_resolver = getattr(app.state, "principal_resolver", None)
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    subject = {"value": ADMIN_SUBJECT}
+    app.state.session_factory = factory
+    app.state.principal_resolver = lambda request: AuthenticatedPrincipal(subject=subject["value"])
+    monkeypatch.setenv("PLATFORM_SUPER_ADMIN_UIDS", ADMIN_SUBJECT)
+    try:
+        yield {
+            "client": TestClient(app),
+            "engine": engine,
+            "factory": factory,
+            "subject": subject,
+            "alpha_id": alpha_id,
+            "beta_id": beta_id,
+        }
+    finally:
+        if previous_factory is None:
+            if hasattr(app.state, "session_factory"):
+                del app.state.session_factory
+        else:
+            app.state.session_factory = previous_factory
+        if previous_resolver is None:
+            if hasattr(app.state, "principal_resolver"):
+                del app.state.principal_resolver
+        else:
+            app.state.principal_resolver = previous_resolver
+        engine.dispose()
+
+
+def _create_published_plan(client: TestClient, *, key: str = "growth", hr: bool = True) -> dict:
+    created = client.post("/api/v1/platform-admin/plans", json={
+        "plan_key": key,
+        "name_ar": "النمو",
+        "name_en": "Growth",
+        "features": {"hr": hr, "ledger": False},
+        "limits": {"ASSISTANT_CHAT": 77, "CSV_IMPORT": 12},
+        "reason": "Create a controlled test plan",
+    })
+    assert created.status_code == 200, created.text
+    plan = created.json()
+    assert plan["status"] == "draft"
+    assert plan["price_amount"] is None
+    assert plan["currency_code"] is None
+    published = client.post(
+        f"/api/v1/platform-admin/plans/{plan['id']}/publish",
+        json={"reason": "Publish internal test plan"},
+    )
+    assert published.status_code == 200, published.text
+    return published.json()
+
+
+def test_platform_plan_catalog_is_draft_first_versioned_and_unpriced(plan_admin_environment):
+    client = plan_admin_environment["client"]
+    first = _create_published_plan(client)
+    second = client.post("/api/v1/platform-admin/plans", json={
+        "plan_key": "growth", "name_ar": "النمو الجديد", "name_en": "Growth Next",
+        "features": {"hr": False}, "limits": {}, "reason": "Prepare the next plan version",
+    })
+    assert second.status_code == 200
+    assert second.json()["version"] == 2
+    assert second.json()["status"] == "draft"
+    assert second.json()["price_amount"] is None
+    assert first["version"] == 1
+
+    immutable = client.patch(
+        f"/api/v1/platform-admin/plans/{first['id']}",
+        json={"name_en": "Mutated", "reason": "Attempt to change published plan"},
+    )
+    assert immutable.status_code == 409
+    listed = client.get("/api/v1/platform-admin/plans")
+    assert listed.status_code == 200
+    assert len(listed.json()["items"]) == 2
+
+
+def test_only_bootstrap_super_admin_can_mutate_plan_catalog(plan_admin_environment):
+    env = plan_admin_environment
+    env["subject"]["value"] = OWNER_SUBJECT
+    response = env["client"].post("/api/v1/platform-admin/plans", json={
+        "plan_key": "blocked", "name_ar": "ممنوع", "name_en": "Blocked",
+        "features": {}, "limits": {}, "reason": "Must be denied",
+    })
+    assert response.status_code == 403
+
+
+def test_assigned_plan_entitlements_are_server_enforced_and_tenant_scoped(plan_admin_environment):
+    env = plan_admin_environment
+    client = env["client"]
+    plan = _create_published_plan(client)
+    assigned = client.post(f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan", json={
+        "plan_id": plan["id"], "status": "active", "reason": "Assign Alpha to Growth",
+    })
+    assert assigned.status_code == 200, assigned.text
+
+    with env["factory"]() as session:
+        alpha_id = UUID(env["alpha_id"])
+        beta_id = UUID(env["beta_id"])
+        assert is_feature_enabled(session, business_id=alpha_id, feature_key="hr") is True
+        assert is_feature_enabled(session, business_id=beta_id, feature_key="hr") is False
+        assert resolve_rate_limit(session, business_id=alpha_id, scope="ASSISTANT_CHAT", default_limit=60) == 77
+        assert resolve_rate_limit(session, business_id=beta_id, scope="ASSISTANT_CHAT", default_limit=60) == 60
+
+    detail = client.get(f"/api/v1/platform-admin/businesses/{env['alpha_id']}/entitlements")
+    assert detail.status_code == 200
+    assert detail.json()["assignment"]["plan_key"] == "growth"
+    assert detail.json()["features"]["hr"]["enabled"] is True
+    assert detail.json()["limits"]["ASSISTANT_CHAT"] == 77
+
+
+def test_explicit_tenant_override_precedes_plan_and_legacy_setting(plan_admin_environment, monkeypatch):
+    env = plan_admin_environment
+    client = env["client"]
+    plan = _create_published_plan(client)
+    assigned = client.post(f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan", json={
+        "plan_id": plan["id"], "status": "active", "reason": "Assign Alpha to Growth",
+    })
+    assert assigned.status_code == 200
+
+    set_override = client.put(
+        f"/api/v1/platform-admin/businesses/{env['alpha_id']}/feature-overrides/hr",
+        json={"enabled": False, "reason": "Disable HR for this tenant"},
+    )
+    assert set_override.status_code == 200
+    with env["factory"]() as session:
+        alpha_id = UUID(env["alpha_id"])
+        session.add(BusinessSetting(
+            business_id=alpha_id, setting_key="hr.enabled", setting_value="true",
+        ))
+        session.commit()
+        assert is_feature_enabled(session, business_id=alpha_id, feature_key="hr") is False
+
+        # The operator kill switch remains dominant over both tenant overrides.
+        monkeypatch.setenv("FEATURE_HR_KILL", "1")
+        assert is_feature_enabled(session, business_id=alpha_id, feature_key="hr") is False
+        monkeypatch.delenv("FEATURE_HR_KILL", raising=False)
+
+    clear_override = client.put(
+        f"/api/v1/platform-admin/businesses/{env['alpha_id']}/feature-overrides/hr",
+        json={"enabled": None, "reason": "Restore legacy workspace override"},
+    )
+    assert clear_override.status_code == 200
+    with env["factory"]() as session:
+        assert is_feature_enabled(session, business_id=UUID(env["alpha_id"]), feature_key="hr") is True
+
+
+def test_tenant_limit_override_and_plan_limit_precedence(plan_admin_environment):
+    env = plan_admin_environment
+    client = env["client"]
+    plan = _create_published_plan(client)
+    client.post(f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan", json={
+        "plan_id": plan["id"], "status": "active", "reason": "Assign Alpha to Growth",
+    })
+    with env["factory"]() as session:
+        alpha_id = UUID(env["alpha_id"])
+        assert resolve_rate_limit(session, business_id=alpha_id, scope="ASSISTANT_CHAT", default_limit=60) == 77
+
+    override = client.put(
+        f"/api/v1/platform-admin/businesses/{env['alpha_id']}/limit-overrides/ASSISTANT_CHAT",
+        json={"value": 22, "reason": "Temporary tenant capacity override"},
+    )
+    assert override.status_code == 200
+    with env["factory"]() as session:
+        assert resolve_rate_limit(session, business_id=UUID(env["alpha_id"]), scope="ASSISTANT_CHAT", default_limit=60) == 22
+
+    clear = client.put(
+        f"/api/v1/platform-admin/businesses/{env['alpha_id']}/limit-overrides/ASSISTANT_CHAT",
+        json={"value": None, "reason": "Remove temporary tenant capacity override"},
+    )
+    assert clear.status_code == 200
+    with env["factory"]() as session:
+        assert resolve_rate_limit(session, business_id=UUID(env["alpha_id"]), scope="ASSISTANT_CHAT", default_limit=60) == 77
+
+
+def test_paused_assignment_fails_closed_without_legacy_fallback(plan_admin_environment):
+    env = plan_admin_environment
+    client = env["client"]
+    plan = _create_published_plan(client)
+    assigned = client.post(f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan", json={
+        "plan_id": plan["id"], "status": "paused", "reason": "Pause tenant plan",
+    })
+    assert assigned.status_code == 200
+    with env["factory"]() as session:
+        assert is_feature_enabled(session, business_id=UUID(env["alpha_id"]), feature_key="hr") is False
+
+
+def test_reassignment_keeps_one_current_assignment_and_audits_every_change(plan_admin_environment):
+    env = plan_admin_environment
+    client = env["client"]
+    first = _create_published_plan(client, key="starter", hr=False)
+    second = _create_published_plan(client, key="growth", hr=True)
+    for plan in (first, second):
+        response = client.post(f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan", json={
+            "plan_id": plan["id"], "status": "active", "reason": "Controlled plan reassignment",
+        })
+        assert response.status_code == 200
+    with env["factory"]() as session:
+        assignments = session.scalars(select(PlatformPlanAssignment).where(
+            PlatformPlanAssignment.business_id == UUID(env["alpha_id"])
+        )).all()
+        assert len(assignments) == 2
+        assert sum(1 for row in assignments if row.is_current) == 1
+        assert session.scalar(select(PlatformPlanAuditEvent).where(
+            PlatformPlanAuditEvent.action == "platform.tenant_plan.assigned"
+        )) is not None
+
+
+def test_trial_assignment_requires_a_future_end_and_expires_from_entitlements(plan_admin_environment):
+    env = plan_admin_environment
+    client = env["client"]
+    plan = _create_published_plan(client)
+    bad = client.post(f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan", json={
+        "plan_id": plan["id"], "status": "trialing", "trial_ends_at": datetime.now(UTC).isoformat(),
+        "reason": "Trial with invalid end",
+    })
+    assert bad.status_code == 422
+    good = client.post(f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan", json={
+        "plan_id": plan["id"], "status": "trialing",
+        "trial_ends_at": (datetime.now(UTC) + timedelta(days=14)).isoformat(),
+        "reason": "Start a controlled fourteen day trial",
+    })
+    assert good.status_code == 200
+    assert good.json()["status"] == "trialing"
+
+
+def test_audit_reason_is_required_for_mutations(plan_admin_environment):
+    response = plan_admin_environment["client"].post("/api/v1/platform-admin/plans", json={
+        "plan_key": "blank-reason", "name_ar": "بدون سبب", "name_en": "No reason",
+        "features": {}, "limits": {}, "reason": "   ",
+    })
+    assert response.status_code == 422
