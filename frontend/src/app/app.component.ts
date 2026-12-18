@@ -8,7 +8,6 @@ import { createServiceWorkerUpdateHandler } from './service-worker-update';
 import { WorkspaceLoadGuard, isCurrentTenantRequest, type TenantRequestContext, runTenantScopedRequest } from './workspace-load-guard';
 import { APP_BUILD_INFO } from './build-info';
 import { requireNonBlank } from './confirmation-guard';
-import { buildCsv } from './csv-export';
 import { auditActionLabel as formatAuditActionLabel, auditActorShortName, auditTargetLabel as formatAuditTargetLabel } from './audit-labels';
 import { filterCustomers, filterExpenses, filterInvoices, filterNotifications, filterProducts, filterPurchaseOrders, filterRecurringSchedules, firstRecordPage, mergeRecordPage } from './record-filters';
 import { countInvoiceStatuses, paginateInvoiceRecords, sortInvoiceRecords, type InvoiceSortDirection, type InvoiceSortKey, type InvoiceStatusCounts } from './invoice-list';
@@ -1774,7 +1773,7 @@ export class AppComponent implements OnInit, OnDestroy {
   }
 
 
-  exportCurrentList(): void {
+  async exportCurrentList(): Promise<void> {
     if (!this.business || this.business.role !== 'owner') return;
     let filename = '';
     let headers: string[] = [];
@@ -1799,6 +1798,7 @@ export class AppComponent implements OnInit, OnDestroy {
         item.status === 'issued' ? item.outstanding_amount ?? '' : '',
       ]);
     } else return;
+    const { buildCsv } = await import('./csv-export');
     const csv = buildCsv(headers, rows);
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
     const anchor = document.createElement('a'); anchor.href = url; anchor.download = filename; anchor.click();
