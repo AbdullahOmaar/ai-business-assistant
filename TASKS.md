@@ -1,15 +1,3 @@
-## IN_PROGRESS — Issue #242: frontend initial bundle recovery — 2026-12-18
-
-- **Writer/branch:** Project Master, single writer on `aiba/issue-242-initial-bundle-recovery`, created from latest `main` SHA `cc0b951f0069adcc1eed11a8912c71a6cc10d056`. The previously selected `master/nov-2026-phase-1-runtime-qa` branch is frozen and preserved; no force update or deletion.
-- **Baseline evidence:** GitHub Actions run [48291476059](https://github.com/AbdullahOmaar/ai-business-assistant/actions/runs/48291476059), exact main SHA above, `frontend-production-build` reported initial total **759.48 kB raw** (700 kB warning / 1 MB error budgets unchanged). This replaces the older 656.24 kB figure from a different SHA for this comparison.
-- **Candidate changes:** defer attendance, Experience Center, payments, taxes, and invoice-detail components behind their existing route/state/role conditions; keep designed placeholders and error feedback; remove unused root-shell imports; add source regression assertions. Candidate measurement and tests are **NOT RUN yet**; exact PR-head CI is authoritative.
-- **#481 disposition:** PR [#481](https://github.com/AbdullahOmaar/ai-business-assistant/pull/481) was closed 2026-12-18 without merge as superseded. The current-main CSS already contains all three fixes (clip-based skip link; dashboard action width, text sizing and block copy; 132px mobile dock runway). Its 240-commit-behind source branch remains preserved; no rebase/cherry-pick is needed unless a fresh live screenshot proves a regression.
-- **#552 disposition:** keep PR #552 open and unmerged. Outstanding items are (1) Owner decision explicitly authorizing the financial semantics/permission scope for cashier POS sale, and (2) end-to-end proof on a connected live Odoo POS instance/till. Fake POS tests and a sandbox order do not satisfy the live cashier acceptance gate.
-- **Release:** web-only release keeps every checked-in version surface aligned at 1.17.0; `write-build-info.mjs` rotates the Service Worker cache using the exact commit SHA. Final merge title must include `[release-web]` only. No backend version/code change, `[release-api]` marker, or database migration. Main currently reports successful Vercel web/API status contexts; Vercel MCP itself returned 403 invalidToken, so detailed project/quota/deployment metadata remains unavailable.
-- **Next action:** open one PR from this branch, run exact-head CI, fix any candidate failures, measure before/after from the same workflow build, complete self-review, then merge only if READY. Verify automatic deployment and live browser behavior separately; if access remains unavailable, keep live acceptance BLOCKED and request the manager's 390/1440 Production screenshots.
-
----
-
 ## Fix — empty PATCH no longer writes a phantom business.updated audit row — 2026-12-09 (branch aiba/fix-empty-patch-audit from main e9ac9c8e; carried Wave A batch-1 follow-up)
 
 - **Bug:** `patch_business` (`backend/app/core_features_api.py`) added the `business.updated` AuditEvent unconditionally — an empty PATCH body `{}` committed a phantom audit row ("Business X updated: .") although nothing changed.
