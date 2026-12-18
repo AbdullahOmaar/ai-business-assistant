@@ -1311,12 +1311,14 @@ export class AppComponent implements OnInit, OnDestroy {
   productOpeningQuantity = '0';
   importCsvText = '';
   importFileName = '';
+  productImportIdempotencyKey: string | null = null;
   importLoading = false;
   importPreview: Awaited<ReturnType<ApiService['previewProductCsv']>> | null = null;
   importMessage = '';
   importMessageKind: 'success' | 'warning' = 'success';
   customerImportCsvText = '';
   customerImportFileName = '';
+  customerImportIdempotencyKey: string | null = null;
   customerImportLoading = false;
   customerImportPreview: Awaited<ReturnType<ApiService['previewCustomerCsv']>> | null = null;
   customerImportMessage = '';
@@ -2198,12 +2200,14 @@ export class AppComponent implements OnInit, OnDestroy {
     // Import previews are workspace-scoped; never carry a pending CSV into another business.
     this.importCsvText = '';
     this.importFileName = '';
+    this.productImportIdempotencyKey = null;
     this.importPreview = null;
     this.importMessage = '';
     this.importMessageKind = 'success';
     this.importLoading = false;
     this.customerImportCsvText = '';
     this.customerImportFileName = '';
+    this.customerImportIdempotencyKey = null;
     this.customerImportPreview = null;
     this.customerImportMessage = '';
     this.customerImportMessageKind = 'success';
@@ -2266,6 +2270,7 @@ export class AppComponent implements OnInit, OnDestroy {
     this.paymentMessageKind = 'info';
     this.importCsvText = '';
     this.importFileName = '';
+    this.productImportIdempotencyKey = null;
     this.importPreview = null;
     this.importMessage = '';
     this.importLoading = false;
@@ -3544,7 +3549,7 @@ export class AppComponent implements OnInit, OnDestroy {
       input.value = '';
       return;
     }
-    if (file.size > 5 * 1024 * 1024) {
+    if (file.size > 2_000_000) {
       this.error = this.t('ui.m_uiq9m8');
       input.value = '';
       return;
@@ -3589,12 +3594,14 @@ export class AppComponent implements OnInit, OnDestroy {
     this.importMessageKind = 'success';
     this.error = '';
     try {
-      const result = await this.api.importProductCsv(businessId, csvText);
+      this.productImportIdempotencyKey ??= crypto.randomUUID();
+      const result = await this.api.importProductCsv(businessId, csvText, this.productImportIdempotencyKey);
       if (this.business?.id !== businessId) return;
       this.importMessage = this.t('ui.m_r5bt5z', { row_count: result.row_count });
       this.importPreview = null;
       this.importCsvText = '';
       this.importFileName = '';
+      this.productImportIdempotencyKey = null;
       try {
         const products = await this.api.products(businessId);
         if (this.business?.id !== businessId) return;
@@ -3695,12 +3702,14 @@ export class AppComponent implements OnInit, OnDestroy {
     this.customerImportMessageKind = 'success';
     this.error = '';
     try {
-      const result = await this.api.importCustomerCsv(businessId, csvText);
+      this.customerImportIdempotencyKey ??= crypto.randomUUID();
+      const result = await this.api.importCustomerCsv(businessId, csvText, this.customerImportIdempotencyKey);
       if (this.business?.id !== businessId) return;
       this.customerImportMessage = this.t('ui.m_r5bt5z', { row_count: result.row_count });
       this.customerImportPreview = null;
       this.customerImportCsvText = '';
       this.customerImportFileName = '';
+      this.customerImportIdempotencyKey = null;
       try {
         const customers = await this.api.customers(businessId);
         if (this.business?.id !== businessId) return;
