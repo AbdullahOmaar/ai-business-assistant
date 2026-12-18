@@ -23,7 +23,11 @@ import { ApiService, PlatformPlan, PlatformBusinessEntitlements } from './api.se
         @for (plan of plans; track plan.id) {
           <article class="plan-card">
             <div class="plan-card-top"><div><span class="plan-key">{{ plan.plan_key }} · v{{ plan.version }}</span><h3>{{ language === 'ar' ? plan.name_ar : plan.name_en }}</h3></div><span class="status-pill" [class.published]="plan.status === 'published'">{{ statusLabel(plan.status) }}</span></div>
-            <p class="price-note">{{ t('app.platformPlans.copy.priceUnset') }}</p>
+            @if (plan.price_amount !== null && plan.currency_code) {
+              <p class="price-note">{{ t('app.platformPlans.copy.configuredPrice') }}: {{ plan.price_amount }} {{ plan.currency_code }}</p>
+            } @else {
+              <p class="price-note">{{ t('app.platformPlans.copy.priceUnset') }}</p>
+            }
             <div class="feature-list">
               @for (key of featureKeys; track key) {
                 <span [class.enabled]="plan.features[key] === true">{{ featureLabel(key) }} · {{ plan.features[key] === true ? t('app.platformPlans.copy.on') : t('app.platformPlans.copy.off') }}</span>
@@ -33,6 +37,26 @@ import { ApiService, PlatformPlan, PlatformBusinessEntitlements } from './api.se
               <div class="limit-list">@for (key of objectKeys(plan.limits); track key) { <span>{{ key }}: {{ plan.limits[key] }}</span> }</div>
             }
             @if (canManage && plan.status === 'draft') {
+              @if (draftEdits[plan.id]; as draft) {
+                <form class="draft-edit-form" (ngSubmit)="updateDraft(plan)">
+                  <h4>{{ t('app.platformPlans.copy.editDraft') }}</h4>
+                  <div class="field-grid">
+                    <label><span>{{ t('app.platformPlans.copy.arabicName') }}</span><input [name]="'draft-ar-' + plan.id" [(ngModel)]="draft.name_ar" maxlength="120" required></label>
+                    <label><span>{{ t('app.platformPlans.copy.englishName') }}</span><input [name]="'draft-en-' + plan.id" [(ngModel)]="draft.name_en" maxlength="120" required></label>
+                    <label><span>{{ t('app.platformPlans.copy.priceAmount') }}</span><input type="number" min="0" step="0.01" [name]="'draft-price-' + plan.id" [(ngModel)]="draft.price_amount"></label>
+                    <label><span>{{ t('app.platformPlans.copy.currencyCode') }}</span><select [name]="'draft-currency-' + plan.id" [(ngModel)]="draft.currency_code"><option value="">{{ t('app.platformPlans.copy.selectCurrency') }}</option><option value="EGP">EGP</option><option value="SAR">SAR</option><option value="AED">AED</option><option value="USD">USD</option><option value="EUR">EUR</option><option value="GBP">GBP</option></select></label>
+                  </div>
+                  <p class="price-note">{{ t('app.platformPlans.copy.pricePairHint') }}</p>
+                  <fieldset><legend>{{ t('app.platformPlans.copy.features') }}</legend>
+                    <div class="check-grid">@for (key of featureKeys; track key) { <label class="check-row"><input type="checkbox" [name]="'draft-feature-' + plan.id + '-' + key" [(ngModel)]="draft.features[key]"><span>{{ featureLabel(key) }}</span></label> }</div>
+                  </fieldset>
+                  <fieldset><legend>{{ t('app.platformPlans.copy.limitsPerMinute') }}</legend>
+                    <div class="field-grid">@for (key of limitKeys; track key) { <label><span>{{ key }}</span><input type="number" min="1" max="1000000" [name]="'draft-limit-' + plan.id + '-' + key" [(ngModel)]="draft.limits[key]" [placeholder]="t('app.platformPlans.copy.defaultLimit')"></label> }</div>
+                  </fieldset>
+                  <label><span>{{ t('app.platformPlans.copy.auditReason') }}</span><textarea [name]="'draft-reason-' + plan.id" [(ngModel)]="draft.reason" maxlength="500" rows="2" required></textarea></label>
+                  <button class="outline-button" type="submit" [disabled]="saving || !draft.reason.trim() || !draft.name_ar.trim() || !draft.name_en.trim() || !draftPriceValid(plan.id)">{{ t('app.platformPlans.copy.saveDraftChanges') }}</button>
+                </form>
+              }
               <button class="primary-button" type="button" [disabled]="saving || !reason.trim()" (click)="publishPlan(plan)">{{ t('app.platformPlans.copy.publishVersion') }}</button>
             }
           </article>
@@ -113,7 +137,7 @@ import { ApiService, PlatformPlan, PlatformBusinessEntitlements } from './api.se
     .eyebrow{margin:0 0 6px;color:var(--aba-color-primary,#0f766e);font-size:10px;font-weight:800;letter-spacing:.1em}
     .plan-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:12px}
     .plan-card,.panel{min-width:0;background:var(--aba-color-surface,#fff);border:1px solid var(--aba-color-border,#e5eaf1);border-radius:14px;padding:16px;display:grid;gap:12px}
-    .plan-card-top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}.plan-key{font-size:10px;color:var(--aba-color-text-secondary);font-weight:700}.plan-card h3,.panel h3{margin:4px 0 0;font-size:16px}.price-note,.panel p{margin:0;color:var(--aba-color-text-secondary);font-size:12px;line-height:1.6}
+    .plan-card-top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}.plan-key{font-size:10px;color:var(--aba-color-text-secondary);font-weight:700}.plan-card h3,.panel h3{margin:4px 0 0;font-size:16px}.price-note,.panel p{margin:0;color:var(--aba-color-text-secondary);font-size:12px;line-height:1.6}.draft-edit-form{display:grid;gap:10px;padding-top:12px;border-top:1px solid var(--aba-color-border)}.draft-edit-form h4{margin:0;font-size:13px}.draft-edit-form label{display:grid;gap:5px;min-width:0}.draft-edit-form label>span,.draft-edit-form legend{font-size:11px;font-weight:700;color:var(--aba-color-text-secondary)}.draft-edit-form input,.draft-edit-form select,.draft-edit-form textarea{width:100%;min-width:0;border:1px solid var(--aba-color-border);border-radius:9px;padding:9px 10px;background:var(--aba-color-surface);color:var(--aba-color-text-primary)}.draft-edit-form fieldset{border:1px solid var(--aba-color-border);border-radius:10px;padding:10px;min-width:0}.draft-edit-form .check-row{display:flex;align-items:center;gap:8px}.draft-edit-form .check-row input{width:auto}
     .status-pill{border-radius:20px;padding:4px 9px;background:var(--aba-color-surface-subtle);font-size:10px;font-weight:800}.status-pill.published{background:var(--aba-color-success-soft,#dcfce7);color:var(--aba-color-success-text,#166534)}
     .feature-list,.limit-list,.check-grid{display:flex;flex-wrap:wrap;gap:7px}.feature-list span,.limit-list span,.check-grid>span{border:1px solid var(--aba-color-border);border-radius:8px;padding:5px 8px;font-size:11px;color:var(--aba-color-text-secondary)}.feature-list span.enabled{border-color:var(--aba-color-primary-border);background:var(--aba-color-primary-soft);color:var(--aba-color-primary-strong)}
     .admin-panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px}.panel form{display:grid;gap:12px}.panel label{display:grid;gap:5px;min-width:0}.panel label>span,.panel legend{font-size:11px;font-weight:700;color:var(--aba-color-text-secondary)}.panel input,.panel select,.panel textarea{width:100%;min-width:0;border:1px solid var(--aba-color-border);border-radius:9px;padding:9px 10px;background:var(--aba-color-surface);color:var(--aba-color-text-primary)}.field-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:10px}.panel fieldset{border:1px solid var(--aba-color-border);border-radius:10px;padding:10px;min-width:0}.check-row{display:flex!important;align-items:center;gap:8px}.check-row input{width:auto}.check-row span{color:var(--aba-color-text-primary)}.primary-button,.outline-button,.quiet-button{justify-self:start;border:1px solid var(--aba-color-border);border-radius:9px;padding:9px 12px;background:var(--aba-color-surface);color:var(--aba-color-text-primary);font-size:12px;font-weight:700}.primary-button{background:var(--aba-color-primary);border-color:var(--aba-color-primary);color:white}.primary-button:disabled,.outline-button:disabled,.quiet-button:disabled{opacity:.55;cursor:not-allowed}.notice{padding:12px;border-radius:10px;background:var(--aba-color-surface-subtle);font-size:12px}.notice.error{background:var(--aba-color-danger-soft,#fee2e2);color:var(--aba-color-danger-text,#991b1b)}.notice.success{background:var(--aba-color-success-soft,#dcfce7);color:var(--aba-color-success-text,#166534)}.empty-panel{padding:22px;border:1px dashed var(--aba-color-border);border-radius:12px;color:var(--aba-color-text-secondary);font-size:13px}.entitlement-result{display:grid;gap:8px;padding:12px;border-radius:10px;background:var(--aba-color-surface-subtle)}.entitlement-result small{overflow-wrap:anywhere;color:var(--aba-color-text-secondary)}.footer-note{font-size:11px;color:var(--aba-color-text-secondary);margin:0}
@@ -133,6 +157,7 @@ export class PlatformPlansAdminComponent implements OnInit {
   error = '';
   success = '';
   entitlements: PlatformBusinessEntitlements | null = null;
+  draftEdits: Record<string, { name_ar: string; name_en: string; price_amount: string; currency_code: string; features: Record<string, boolean>; limits: Record<string, string>; reason: string }> = {};
 
   planKey = '';
   nameAr = '';
@@ -186,7 +211,21 @@ export class PlatformPlansAdminComponent implements OnInit {
   async load(): Promise<void> {
     this.loading = true;
     this.error = '';
-    try { this.plans = (await this.api.platformPlans()).items; }
+    try {
+      this.plans = (await this.api.platformPlans()).items;
+      this.draftEdits = Object.fromEntries(this.plans.filter(plan => plan.status === 'draft').map(plan => [
+        plan.id,
+        {
+          name_ar: plan.name_ar,
+          name_en: plan.name_en,
+          price_amount: plan.price_amount ?? '',
+          currency_code: plan.currency_code ?? '',
+          features: { ...plan.features },
+          limits: Object.fromEntries(this.limitKeys.map(key => [key, plan.limits[key]?.toString() ?? ''])),
+          reason: '',
+        },
+      ]));
+    }
     catch { this.error = this.t('app.platformPlans.copy.loadFailed'); }
     finally { this.loading = false; }
   }
@@ -204,6 +243,44 @@ export class PlatformPlansAdminComponent implements OnInit {
       this.reason = ''; await this.load();
     } catch { this.error = this.t('app.platformPlans.copy.draftSaveFailed'); }
     finally { this.saving = false; }
+  }
+
+  draftPriceValid(planId: string): boolean {
+    const draft = this.draftEdits[planId];
+    if (!draft) return false;
+    return (!draft.price_amount.trim() && !draft.currency_code) || (!!draft.price_amount.trim() && !!draft.currency_code);
+  }
+
+  async updateDraft(plan: PlatformPlan): Promise<void> {
+    const draft = this.draftEdits[plan.id];
+    if (!draft || !this.draftPriceValid(plan.id) || !draft.reason.trim()) return;
+    this.saving = true; this.error = ''; this.success = '';
+    try {
+      const limits: Record<string, number> = {};
+      for (const [key, raw] of Object.entries(draft.limits)) {
+        if (!raw.trim()) continue;
+        const value = Number(raw);
+        if (!Number.isInteger(value) || value < 1 || value > 1_000_000) {
+          throw new Error(this.t('app.platformPlans.copy.invalidLimit'));
+        }
+        limits[key] = value;
+      }
+      const price = draft.price_amount.trim();
+      await this.api.platformUpdatePlan(plan.id, {
+        name_ar: draft.name_ar.trim(),
+        name_en: draft.name_en.trim(),
+        features: { ...draft.features },
+        limits,
+        price_amount: price || null,
+        currency_code: price ? draft.currency_code.toUpperCase() : null,
+        reason: draft.reason.trim(),
+      });
+      this.success = this.t('app.platformPlans.copy.draftUpdated');
+      await this.load();
+    } catch (error) {
+      this.error = error instanceof Error && error.message === this.t('app.platformPlans.copy.invalidLimit')
+        ? error.message : this.t('app.platformPlans.copy.draftUpdateFailed');
+    } finally { this.saving = false; }
   }
 
   async publishPlan(plan: PlatformPlan): Promise<void> {
