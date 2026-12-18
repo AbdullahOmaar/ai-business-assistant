@@ -1685,7 +1685,7 @@
       "v1150_auth": "Version 1.15.0: the sign-in gate now carries the app identity — the character and the app name on the sign-in card, the demo entry is a clear secondary action below the primary sign-in button, and error messages appear right by the form and clear when you switch between sign-in and sign-up.",
       "v1140_filters": "Version 1.14.0: list filters now fold behind the filter button — invoices, purchasing and the stock-movement log keep the current filter visible as a short summary while the controls stay tucked away until you open them, and purchasing gains status and supplier filters.",
       "v1130_layout": "Version 1.13.0: home indicator cards now lay out two per row on mobile and four across on wide screens, and the stray loading card that appeared under every screen is gone — the assistant now appears only on its own screen.",
-      "v1171_performance": "Less frequently used areas, including payments, taxes, invoice details, and attendance, load when opened instead of loading with the app shell."
+      "v1170_performance": "Less frequently used screens load when opened, reducing the code needed with the app shell."
     },
     "catalog": {
       "m_aba150_title": "Workspace and purchasing workflows",
@@ -1875,8 +1875,7 @@
       "m_d1g01": "Activity log",
       "m_d1g02": "The interactive business activity log — owners only.",
       "m_d1g03": "Filters, export, and drill-down",
-      "m_d1g04": "Filter by date and actor, export the filtered trail as CSV, and open the target record (invoice or customer) from its row.",
-      "v1171_title": "Version 1.17.1 — lighter startup"
+      "m_d1g04": "Filter by date and actor, export the filtered trail as CSV, and open the target record (invoice or customer) from its row."
     }
   },
   "catalog": {

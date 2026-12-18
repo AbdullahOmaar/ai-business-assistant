@@ -33,6 +33,10 @@
 - Removed two unused root imports (`AbaMetricCardComponent`, `AbaQuickAccessCardComponent`) identified by Angular NG8113 warnings.
 - Added source regression assertions for each deferred boundary and designed placeholder/error states.
 
+## Release-version constraint
+
+The repository release-chain check requires all checked-in version surfaces to agree. Keep frontend package/lock, backend version, Service Worker semantic version, and the latest release-guide `version`/`apiVersion` at **1.17.0** for this web-only performance release. The build-info script rotates the Service Worker cache with the exact commit SHA. The final merge title must include `[release-web]` only; do not change or deploy the API and do not run migrations.
+
 ## Acceptance
 - Baseline and candidate initial-bundle totals captured from the same build process; candidate <=700 kB. No budget increase.
 - Startup/authentication, lazy feature entry, PWA, route state, permission guards, and Arabic/English RTL/LTR regressions covered by existing or focused tests.
