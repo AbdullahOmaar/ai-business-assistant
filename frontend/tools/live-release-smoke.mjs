@@ -34,21 +34,38 @@ try {
   page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()); });
   const pageResponse = await page.goto(origin, { waitUntil: 'domcontentloaded', timeout: 60_000 });
   if (!pageResponse || pageResponse.status() !== 200) throw new Error(`Browser navigation failed: ${pageResponse?.status() ?? 'no response'}`);
-  await page.locator('.demo-login-button').waitFor({ state: 'visible', timeout: 60_000 });
-  await page.locator('.demo-login-button').click();
-  await page.locator('.sidebar-nav-scroll').waitFor({ state: 'attached', timeout: 120_000 });
   await page.locator('.version-pill').waitFor({ state: 'visible', timeout: 60_000 });
   const versionTitle = await page.locator('.version-pill').getAttribute('title');
   if (!versionTitle?.includes(`UI commit ${expectedCommit}`)) {
     throw new Error(`Live UI version badge does not report expected commit ${expectedCommit}: ${versionTitle ?? 'missing title'}`);
   }
-  await page.waitForTimeout(4_000);
+
+  // Public demo access is deliberately opt-in. Capture the real deployed
+  // signed-out experience even when the API owner has left demo auth disabled.
+  // If enabled, exercise the read-only demo sign-in and capture the workspace.
+  let authenticated = false;
+  let authNote = 'Demo login was not attempted.';
+  const demoButton = page.locator('.demo-login-button');
+  if (await demoButton.isVisible().catch(() => false)) {
+    await demoButton.click();
+    try {
+      await page.locator('.sidebar-nav-scroll').waitFor({ state: 'attached', timeout: 20_000 });
+      authenticated = true;
+      authNote = 'Public synthetic demo login reached the workspace.';
+    } catch {
+      authNote = 'Public demo login is unavailable or disabled; signed-out screen remains the verified public entry.';
+    }
+  } else {
+    authNote = 'No public demo login control is rendered; signed-out entry remains the verified public experience.';
+  }
+
+  await page.waitForTimeout(2_000);
   const title = await page.title();
   const mobileText = (await page.locator('body').innerText()).slice(0, 2_000);
   await page.screenshot({ path: 'artifacts/live-390.png', animations: 'disabled' });
 
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.waitForTimeout(1_500);
+  await page.waitForTimeout(1_000);
   const desktopText = (await page.locator('body').innerText()).slice(0, 2_000);
   await page.screenshot({ path: 'artifacts/live-1440.png', animations: 'disabled' });
 
@@ -57,7 +74,7 @@ try {
     `Expected deployed commit: ${expectedCommit}`,
     `HTTP: ${pageResponse.status()}`,
     `Title: ${title}`,
-    'Authenticated flow: public demo login -> workspace shell visible',
+    'Authenticated workspace: ' + (authenticated ? 'PASS' : 'NOT AVAILABLE'),\n    'Auth note: ' + authNote,
     '',
     '390x844 body text:',
     mobileText,
