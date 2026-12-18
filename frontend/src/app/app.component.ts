@@ -35,7 +35,8 @@ import { InvoiceDetailDrawerComponent } from './invoice-detail-drawer.component'
 import { PaymentsWorkspaceComponent } from './payments-workspace.component';
 import { AuthScreenComponent } from './auth-screen.component';
 import { AttendancePageComponent } from './attendance-page.component';
-import { ExperienceCenterComponent, isDemoAccessDisabledError } from './experience-center.component';
+import { ExperienceCenterComponent } from './experience-center.component';
+import { isDemoAccessDisabledError } from './experience-center-utils';
 import { NotificationsWorkspaceComponent } from './notifications-workspace.component';
 import { transportEnabledFromSettings, transportUnitNameFromSettings } from './transport-settings';
 import { canAccessWorkspaceTab, isMobileMoreTab as isMobileMoreTabValue } from './module-access';
