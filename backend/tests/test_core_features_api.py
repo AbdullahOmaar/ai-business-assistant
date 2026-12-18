@@ -481,7 +481,7 @@ def test_product_csv_import_rejects_duplicate_sku_batch_before_writing(configure
     duplicate_csv = "sku,name,unit_price\nSKU-1,First,1.00\nSKU-1,Second,2.00\n"
 
     response = configured_client.post(
-        endpoint, content=duplicate_csv, headers={"Content-Type": "text/csv"}
+        endpoint, content=duplicate_csv, headers={"Content-Type": "text/csv", "Idempotency-Key": str(uuid4())}
     )
     assert response.status_code == 422
 
