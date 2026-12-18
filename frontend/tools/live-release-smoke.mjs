@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 
-const origin = (process.env.AIBA_LIVE_WEB_URL || 'https://ai-business-assistant-web.pages.dev').replace(/\\/$/, '');
+const origin = (process.env.AIBA_LIVE_WEB_URL || 'https://ai-business-assistant-web-three.vercel.app').replace(/\\/$/, '');
 const expectedCommit = (process.env.GITHUB_SHA || '').slice(0, 12);
 if (!/^[a-f0-9]{12}$/.test(expectedCommit)) throw new Error('GITHUB_SHA is missing or invalid');
 
@@ -37,6 +37,11 @@ try {
   await page.locator('.demo-login-button').waitFor({ state: 'visible', timeout: 60_000 });
   await page.locator('.demo-login-button').click();
   await page.locator('.sidebar-nav-scroll').waitFor({ state: 'attached', timeout: 120_000 });
+  await page.locator('.version-pill').waitFor({ state: 'visible', timeout: 60_000 });
+  const versionTitle = await page.locator('.version-pill').getAttribute('title');
+  if (!versionTitle?.includes(`UI commit ${expectedCommit}`)) {
+    throw new Error(`Live UI version badge does not report expected commit ${expectedCommit}: ${versionTitle ?? 'missing title'}`);
+  }
   await page.waitForTimeout(4_000);
   const title = await page.title();
   const mobileText = (await page.locator('body').innerText()).slice(0, 2_000);
