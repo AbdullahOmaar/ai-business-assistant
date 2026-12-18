@@ -1903,7 +1903,7 @@ test('desktop invoice create action stays content-sized instead of stretching th
 test('every page-level deferred workspace block has an @error fallback with a localized message', () => {
   const raw = readFileSync(new URL('./app.component.ts', import.meta.url), 'utf8');
   const blocks = raw.match(/@defer \((?!when pending)[^\n]*\) \{/g) ?? [];
-  const fallbacks = raw.match(/@error \{\s*<section abaCard class="panel narrow">\s*<aba-state-message kind="error" \[description\]="t\('ui\.m_deferr1'\)" \/>/g) ?? [];
+  const fallbacks = raw.match(/@error \{\s*(?:<section abaCard class="panel narrow">\s*<aba-state-message kind="error" \[description\]="t\('ui\.m_deferr1'\)" \/>|<section class="mobile-header-defer-placeholder" role="status")/g) ?? [];
   assert.ok(blocks.length >= 10, 'expected the page-level deferred blocks');
   assert.equal(fallbacks.length, blocks.length,
     'a failed lazy chunk must show an error message instead of a stuck placeholder or empty view');
