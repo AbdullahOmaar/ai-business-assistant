@@ -30,7 +30,7 @@ test('tenant plan assignment and explicit feature and limit overrides use API se
 });
 
 test('commercial pricing remains unset and no payment or checkout action is exposed', () => {
-  assert.match(component, /price_amount: string \| null/);
+  assert.match(api, /price_amount: string \\| null/);
   assert.match(component, /Price unset/);
   assert.match(component, /No payment, billing or public price publication/);
   assert.doesNotMatch(component, /checkout|paymentIntent|chargeCard/i);
