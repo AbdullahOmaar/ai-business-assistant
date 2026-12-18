@@ -16,6 +16,7 @@ dependencies = [
     # D2 (3A-960): Vercel Workflow SDK 5.x (Python) — the durable
     # assistant engine. Pinned <0.14 while the SDK is beta.
     "vercel-workflow>=0.13.2,<0.14",
+    "email-validator>=2.2,<3",
 ]
 
 [[tool.vercel.workflows]]

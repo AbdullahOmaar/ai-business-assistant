@@ -8,7 +8,7 @@ import csv
 import io
 from collections.abc import Iterable, Mapping
 
-MAX_CSV_BYTES = 5 * 1024 * 1024
+MAX_CSV_BYTES = 2_000_000
 MAX_CSV_ROWS = 10_000
 
 IMPORT_COLUMNS: dict[str, tuple[str, ...]] = {
@@ -35,7 +35,7 @@ def parse_import_csv(content: str, *, entity_type: str) -> list[dict[str, str]]:
     if entity_type not in IMPORT_COLUMNS:
         raise CsvValidationError("Unsupported import entity type")
     if len(content.encode("utf-8")) > MAX_CSV_BYTES:
-        raise CsvValidationError("CSV exceeds the 5 MiB limit")
+        raise CsvValidationError("CSV exceeds the 2 MB limit")
     if not content.strip():
         raise CsvValidationError("CSV content is empty")
     try:

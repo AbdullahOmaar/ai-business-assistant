@@ -880,7 +880,7 @@ def test_staff_is_denied_sensitive_business_routes():
             "execute CSV import": lambda: client.post(
                 f"{base}/imports/customers.csv",
                 content="name\\nAlice\\n",
-                headers={"Content-Type": "text/csv"},
+                headers={"Content-Type": "text/csv", "Idempotency-Key": str(uuid4())},
             ),
             "delete customer": lambda: client.delete(f"{base}/customers/{unknown_id}"),
             "delete product": lambda: client.delete(f"{base}/products/{unknown_id}"),
@@ -2170,6 +2170,41 @@ def test_staff_can_create_and_edit_draft_invoice_but_cannot_issue_it_without_sid
                     Payment.business_id == business_id
                 )
             ) == payments_before
+    finally:
+        _restore_test_identity(previous_factory, previous_resolver)
+        engine.dispose()
+
+
+def test_supplier_email_is_normalized_optional_and_rejected_before_writes():
+    engine, business_id, _, _ = _sales_return_fixture()
+    previous_factory, previous_resolver = _configure_test_identity(engine)
+    client = TestClient(app)
+    base = f"/api/v1/businesses/{business_id}/suppliers"
+    try:
+        valid = client.post(base, json={"name": "Valid supplier", "email": "  Buyer+tag@Example.com  "})
+        blank = client.post(base, json={"name": "Blank email supplier", "email": "   "})
+        assert valid.status_code == 201, valid.text
+        assert blank.status_code == 201, blank.text
+        assert valid.json()["email"] == "Buyer+tag@example.com"
+        assert blank.json()["email"] is None
+        with Session(engine) as session:
+            before_suppliers = session.scalar(select(func.count()).select_from(Supplier).where(
+                Supplier.business_id == business_id,
+            ))
+            before_audits = session.scalar(select(func.count()).select_from(AuditEvent).where(
+                AuditEvent.business_id == business_id,
+            ))
+        invalid = client.post(base, json={"name": "Invalid supplier", "email": "not-an-email"})
+        too_long = client.post(base, json={"name": "Long email supplier", "email": "a" * 250 + "@example.com"})
+        assert invalid.status_code == 422
+        assert too_long.status_code == 422
+        with Session(engine) as session:
+            assert session.scalar(select(func.count()).select_from(Supplier).where(
+                Supplier.business_id == business_id,
+            )) == before_suppliers
+            assert session.scalar(select(func.count()).select_from(AuditEvent).where(
+                AuditEvent.business_id == business_id,
+            )) == before_audits
     finally:
         _restore_test_identity(previous_factory, previous_resolver)
         engine.dispose()

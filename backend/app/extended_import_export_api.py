@@ -5,12 +5,13 @@ on the one shared router from extended_common, and extended_api.py
 imports this module in the original registration order.
 """
 import csv
+import hashlib
 import io
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from uuid import UUID
 
-from fastapi import Body, Depends, HTTPException, Query, Response
+from fastapi import Body, Depends, Header, HTTPException, Query, Response
 from sqlalchemy import (
     func,
     select,
@@ -30,6 +31,7 @@ from app.models import (
     AuditEvent,
     Customer,
     Expense,
+    ImportIdempotency,
     ImportJob,
     Invoice,
     Product,
@@ -41,6 +43,14 @@ from app.security import (
     apply_expense_visibility,
 )
 from app.services import WorkflowError
+
+
+MAX_IMPORT_CSV_BYTES = 2_000_000
+
+
+def _validate_csv_size(csv_text: str) -> None:
+    if len(csv_text.encode('utf-8')) > MAX_IMPORT_CSV_BYTES:
+        raise WorkflowError('CSV file exceeds the 2 MB import limit')
 
 
 @router.get("/reports/summary")
@@ -227,11 +237,12 @@ def _validate_import_rows(session: Session, business_id: UUID, entity_type: str,
 
 @router.post("/imports/{entity_type}.csv/preview")
 def preview_import_csv(business_id: UUID, entity_type: str,
-                       csv_text: str = Body(media_type="text/csv", max_length=5 * 1024 * 1024),
+                       csv_text: str = Body(media_type="text/csv", max_length=MAX_IMPORT_CSV_BYTES),
                        session: Session = Depends(get_session),
                        principal: AuthenticatedPrincipal = Depends(get_principal)):
     def op():
         _authorized(session, principal, business_id, owner_only=True)
+        _validate_csv_size(csv_text)
         if entity_type not in {"customers", "products"}:
             raise WorkflowError("CSV import supports customers and products only")
         try:
@@ -248,12 +259,26 @@ def preview_import_csv(business_id: UUID, entity_type: str,
 
 @router.post("/imports/{entity_type}.csv", status_code=202, dependencies=[Depends(rate_limit("CSV_IMPORT", default_limit=20, per_business=True))])
 def import_csv(business_id: UUID, entity_type: str,
-               csv_text: str = Body(media_type="text/csv", max_length=2_000_000),
+               csv_text: str = Body(media_type="text/csv", max_length=MAX_IMPORT_CSV_BYTES),
+               idempotency_key: UUID = Header(alias="Idempotency-Key"),
                session: Session = Depends(get_session),
                principal: AuthenticatedPrincipal = Depends(get_principal)):
-    """Atomically import a small CSV batch. Large files belong in a background job."""
+    """Atomically import a small CSV batch and replay committed results by idempotency key."""
+    key = str(idempotency_key)
+    request_hash = hashlib.sha256((entity_type + "|" + csv_text).encode("utf-8")).hexdigest()
+
     def op():
         _authorized(session, principal, business_id, owner_only=True)
+        _validate_csv_size(csv_text)
+        existing = session.scalar(select(ImportIdempotency).where(
+            ImportIdempotency.business_id == business_id,
+            ImportIdempotency.entity_type == entity_type,
+            ImportIdempotency.idempotency_key == key,
+        ))
+        if existing is not None:
+            if existing.request_hash != request_hash:
+                raise HTTPException(status_code=409, detail="Idempotency key was already used with a different CSV payload.")
+            return existing.response_snapshot
         schemas = {
             "customers": {"name", "email", "phone", "address", "notes"},
             "products": {"name", "sku", "description", "unit", "unit_price", "is_stock_tracked"},
@@ -312,9 +337,28 @@ def import_csv(business_id: UUID, entity_type: str,
             action="data_import.completed", target_type="import_job", target_id=str(job.id),
             change_summary=f"{entity_type}: {len(rows)} rows"))
         session.flush()
-        return job
-    job = _commit(session, op)
-    return _dict(job, ("id", "job_type", "entity_type", "status", "row_count", "created_at"))
+        snapshot = _dict(job, ("id", "job_type", "entity_type", "status", "row_count", "created_at"))
+        session.add(ImportIdempotency(
+            business_id=business_id, entity_type=entity_type, idempotency_key=key,
+            request_hash=request_hash, response_snapshot=snapshot,
+        ))
+        session.flush()
+        return snapshot
+    try:
+        return _commit(session, op)
+    except HTTPException as exc:
+        if exc.status_code != 409:
+            raise
+        existing = session.scalar(select(ImportIdempotency).where(
+            ImportIdempotency.business_id == business_id,
+            ImportIdempotency.entity_type == entity_type,
+            ImportIdempotency.idempotency_key == key,
+        ))
+        if existing is None:
+            raise
+        if existing.request_hash != request_hash:
+            raise HTTPException(status_code=409, detail="Idempotency key was already used with a different CSV payload.") from exc
+        return existing.response_snapshot
 
 
 

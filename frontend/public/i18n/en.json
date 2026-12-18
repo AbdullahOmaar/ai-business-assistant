@@ -672,7 +672,7 @@
     "m_vj0603": "Customer saved successfully.",
     "m_9r6c8a": "The customer was saved, but the list could not refresh. Do not add the customer again; refresh the data first.",
     "m_1meqsrn": "Choose a CSV file only.",
-    "m_uiq9m8": "The file exceeds 5 MiB.",
+    "m_uiq9m8": "The file exceeds 2 MB.",
     "m_fq4yp3": "Could not read the file.",
     "m_r5bt5z": "Successfully imported {{row_count}} rows.",
     "m_1lap6fd": "Products were imported, but the list could not refresh. Do not import the file again; refresh the data first.",

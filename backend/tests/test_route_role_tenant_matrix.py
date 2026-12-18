@@ -966,7 +966,7 @@ def test_full_route_role_tenant_denial_matrix():
                 ):
                     kwargs = {
                         "content": "name\nProbe\n",
-                        "headers": {"content-type": "text/csv"},
+                        "headers": {"content-type": "text/csv", "Idempotency-Key": str(uuid4())},
                     }
                 elif method in ("POST", "PATCH", "PUT"):
                     kwargs = {"json": bodies.get((method, template), {})}
@@ -1716,7 +1716,7 @@ def test_owner_positive_matrix():
                     }
                 elif method in ("POST", "PATCH", "PUT"):
                     kwargs = {"json": bodies.get((method, template), {})}
-                if template.endswith(("/stock-movements", "/receive")):
+                if template.endswith(("/stock-movements", "/receive", "/imports/{entity_type}.csv")):
                     # These endpoints require a canonical UUID Idempotency-Key
                     # header (3A-342); denied actors never reach the check.
                     kwargs["headers"] = {"Idempotency-Key": str(uuid4())}

@@ -35,7 +35,7 @@ def test_import_rejects_unknown_duplicate_missing_or_extra_columns(content):
 def test_import_rejects_unsupported_entity_and_large_content():
     with pytest.raises(CsvValidationError, match="Unsupported"):
         parse_import_csv("name\nAli\n", entity_type="audit_events")
-    with pytest.raises(CsvValidationError, match="5 MiB"):
+    with pytest.raises(CsvValidationError, match="2 MB"):
         parse_import_csv("name,notes\n" + ("x" * (5 * 1024 * 1024)), entity_type="customers")
 
 

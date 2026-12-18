@@ -10,12 +10,13 @@ from decimal import Decimal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.dependencies import get_principal, get_session
+from app.email_validation import normalize_supplier_email
 from app.ledger_period_locks import (
     lock_period,
     parse_period,
@@ -60,6 +61,11 @@ class SupplierCreate(BaseModel):
     email: str | None = Field(default=None, max_length=254)
     phone: str | None = Field(default=None, max_length=32)
     address: str | None = Field(default=None, max_length=500)
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def validate_optional_email(cls, value: object) -> str | None:
+        return normalize_supplier_email(value)
 
 
 class ProductCreate(BaseModel):

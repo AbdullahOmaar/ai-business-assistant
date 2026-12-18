@@ -2,6 +2,7 @@
 
 import csv
 import io
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
@@ -20,6 +21,7 @@ from app.models import (
     BusinessMembership,
     Customer,
     Expense,
+    ImportIdempotency,
     ImportJob,
     Product,
 )
@@ -80,7 +82,7 @@ def test_customer_csv_preview_detects_duplicate_emails_without_writes():
 
         in_file = client.post(
             f"{base}/preview", content=duplicate_in_file,
-            headers={"Content-Type": "text/csv"},
+            headers={"Content-Type": "text/csv", "Idempotency-Key": str(uuid4())},
         )
         assert in_file.status_code == 200, in_file.text
         payload = in_file.json()
@@ -104,7 +106,7 @@ def test_customer_csv_preview_detects_duplicate_emails_without_writes():
 
         denied_import = client.post(
             base, content=duplicate_existing,
-            headers={"Content-Type": "text/csv"},
+            headers={"Content-Type": "text/csv", "Idempotency-Key": str(uuid4())},
         )
         assert denied_import.status_code == 422, denied_import.text
 
@@ -171,7 +173,7 @@ def test_owner_customer_csv_preview_is_read_only_then_import_records_audit():
             ) == before_audits
 
         imported = client.post(
-            base, content=csv_text, headers={"Content-Type": "text/csv"},
+            base, content=csv_text, headers={"Content-Type": "text/csv", "Idempotency-Key": str(uuid4())},
         )
         assert imported.status_code == 202, imported.text
         result = imported.json()
@@ -238,7 +240,7 @@ def test_staff_cannot_preview_or_execute_customer_csv_import():
         )
         imported = client.post(
             base, content=csv_text,
-            headers={"Content-Type": "text/csv"},
+            headers={"Content-Type": "text/csv", "Idempotency-Key": str(uuid4())},
         )
         assert preview.status_code == 403, preview.text
         assert imported.status_code == 403, imported.text
@@ -287,7 +289,7 @@ def test_customer_email_duplicate_check_is_scoped_to_current_business():
         assert preview.json()["write_performed"] is False
 
         imported = client.post(
-            base, content=csv_text, headers={"Content-Type": "text/csv"},
+            base, content=csv_text, headers={"Content-Type": "text/csv", "Idempotency-Key": str(uuid4())},
         )
         assert imported.status_code == 202, imported.text
         with Session(engine) as session:
@@ -329,7 +331,7 @@ def test_nonmember_cannot_export_or_import_customers_without_side_effects():
         ),
         "execute customer CSV import": lambda: client.post(
             csv_base, content=csv_text,
-            headers={"Content-Type": "text/csv"},
+            headers={"Content-Type": "text/csv", "Idempotency-Key": str(uuid4())},
         ),
     }
     try:
@@ -394,7 +396,7 @@ def test_nonmember_and_staff_cannot_export_or_import_supported_csv_entities_with
         "name,sku,description,unit,unit_price,is_stock_tracked\n"
         "CSV security product,SEC-CSV-1,security test,unit,12.50,false\n"
     )
-    csv_headers = {"Content-Type": "text/csv"}
+    csv_headers = {"Content-Type": "text/csv", "Idempotency-Key": str(uuid4())}
     requests = [
         ("export customers", lambda: client.get(f"{base}/exports/customers.csv")),
         ("export products", lambda: client.get(f"{base}/exports/products.csv")),
@@ -520,6 +522,116 @@ def test_owner_can_export_and_preview_supported_csv_entities():
                 for model in tracked_models
             }
         assert after == before, "OWNER exports and previews must not mutate business data or audit state"
+    finally:
+        _restore_test_identity(previous_factory, previous_resolver)
+        engine.dispose()
+
+
+def test_customer_csv_commit_replays_same_result_without_duplicate_rows_or_audit():
+    engine, business_id, _, _ = _sales_return_fixture()
+    previous_factory, previous_resolver = _configure_test_identity(engine)
+    client = TestClient(app)
+    base = f"/api/v1/businesses/{business_id}/imports/customers.csv"
+    csv_text = "name,email\nIdempotent customer,idem@example.com\n"
+    headers = {"Content-Type": "text/csv", "Idempotency-Key": str(uuid4())}
+    try:
+        first = client.post(base, content=csv_text, headers=headers)
+        second = client.post(base, content=csv_text, headers=headers)
+        assert first.status_code == 202, first.text
+        assert second.status_code == 202, second.text
+        assert second.json() == first.json()
+        with Session(engine) as session:
+            assert session.scalar(select(func.count()).select_from(Customer).where(
+                Customer.business_id == business_id, Customer.email == "idem@example.com",
+            )) == 1
+            assert session.scalar(select(func.count()).select_from(ImportJob).where(
+                ImportJob.business_id == business_id,
+            )) == 1
+            assert session.scalar(select(func.count()).select_from(ImportIdempotency).where(
+                ImportIdempotency.business_id == business_id,
+            )) == 1
+            assert session.scalar(select(func.count()).select_from(AuditEvent).where(
+                AuditEvent.business_id == business_id, AuditEvent.action == "data_import.completed",
+            )) == 1
+    finally:
+        _restore_test_identity(previous_factory, previous_resolver)
+        engine.dispose()
+
+
+def test_customer_csv_idempotency_key_rejects_different_payload_without_writes():
+    engine, business_id, _, _ = _sales_return_fixture()
+    previous_factory, previous_resolver = _configure_test_identity(engine)
+    client = TestClient(app)
+    base = f"/api/v1/businesses/{business_id}/imports/customers.csv"
+    headers = {"Content-Type": "text/csv", "Idempotency-Key": str(uuid4())}
+    try:
+        first = client.post(base, content="name\nFirst payload\n", headers=headers)
+        second = client.post(base, content="name\nDifferent payload\n", headers=headers)
+        assert first.status_code == 202, first.text
+        assert second.status_code == 409, second.text
+        with Session(engine) as session:
+            assert session.scalar(select(func.count()).select_from(Customer).where(
+                Customer.business_id == business_id, Customer.name == "First payload",
+            )) == 1
+            assert session.scalar(select(func.count()).select_from(ImportJob).where(
+                ImportJob.business_id == business_id,
+            )) == 1
+            assert session.scalar(select(func.count()).select_from(AuditEvent).where(
+                AuditEvent.business_id == business_id, AuditEvent.action == "data_import.completed",
+            )) == 1
+    finally:
+        _restore_test_identity(previous_factory, previous_resolver)
+        engine.dispose()
+
+
+def test_customer_csv_commit_requires_uuid_idempotency_key():
+    engine, business_id, _, _ = _sales_return_fixture()
+    previous_factory, previous_resolver = _configure_test_identity(engine)
+    client = TestClient(app)
+    base = f"/api/v1/businesses/{business_id}/imports/customers.csv"
+    try:
+        with Session(engine) as session:
+            customers_before = session.scalar(select(func.count()).select_from(Customer).where(
+                Customer.business_id == business_id,
+            ))
+        missing = client.post(base, content="name\nMissing key\n", headers={"Content-Type": "text/csv"})
+        invalid = client.post(base, content="name\\nInvalid key\\n", headers={
+            "Content-Type": "text/csv", "Idempotency-Key": "not-a-uuid",
+        })
+        assert missing.status_code == 422
+        assert invalid.status_code == 422
+        with Session(engine) as session:
+            assert session.scalar(select(func.count()).select_from(Customer).where(
+                Customer.business_id == business_id,
+            )) == customers_before
+            assert session.scalar(select(func.count()).select_from(ImportJob).where(
+                ImportJob.business_id == business_id,
+            )) == 0
+    finally:
+        _restore_test_identity(previous_factory, previous_resolver)
+        engine.dispose()
+
+
+def test_csv_preview_and_commit_share_utf8_byte_limit():
+    engine, business_id, _, _ = _sales_return_fixture()
+    previous_factory, previous_resolver = _configure_test_identity(engine)
+    client = TestClient(app)
+    base = f"/api/v1/businesses/{business_id}/imports/customers.csv"
+    oversized = "name\\n" + ("ا" * 1_100_000) + "\\n"
+    try:
+        preview = client.post(base + "/preview", content=oversized, headers={"Content-Type": "text/csv"})
+        commit = client.post(base, content=oversized, headers={
+            "Content-Type": "text/csv", "Idempotency-Key": str(uuid4()),
+        })
+        assert preview.status_code == 422
+        assert commit.status_code == 422
+        with Session(engine) as session:
+            assert session.scalar(select(func.count()).select_from(ImportJob).where(
+                ImportJob.business_id == business_id,
+            )) == 0
+            assert session.scalar(select(func.count()).select_from(AuditEvent).where(
+                AuditEvent.business_id == business_id, AuditEvent.action == "data_import.completed",
+            )) == 0
     finally:
         _restore_test_identity(previous_factory, previous_resolver)
         engine.dispose()
