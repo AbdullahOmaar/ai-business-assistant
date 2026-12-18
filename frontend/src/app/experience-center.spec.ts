@@ -14,6 +14,7 @@ import test from 'node:test';
 
 const appDirectory = dirname(fileURLToPath(import.meta.url));
 const component = readFileSync(resolve(appDirectory, 'experience-center.component.ts'), 'utf8');
+const classifier = readFileSync(resolve(appDirectory, 'experience-center-utils.ts'), 'utf8');
 const app = readFileSync(resolve(appDirectory, 'app.component.ts'), 'utf8');
 const authScreen = readFileSync(resolve(appDirectory, 'auth-screen.component.ts'), 'utf8');
 const publicDirectory = resolve(appDirectory, '../../public/i18n');
@@ -96,14 +97,15 @@ test('a disabled demo endpoint renders the designed state, never the raw detail'
   assert.ok(disabledBranch.includes('<aba-state-message kind="info"'));
   assert.ok(disabledBranch.includes("[title]=\"t('experience.disabled.title')\""));
   assert.ok(disabledBranch.includes("[description]=\"t('experience.disabled.text')\""));
-  // The raw server detail is never bound into the template; it exists
-  // in the source only as the detection literal inside the helper.
-  assert.equal(component.split('Demo access is not enabled.').length - 1, 1);
+  // The raw server detail is never bound into the template; the
+  // side-effect-free classifier lives outside this deferred component.
+  assert.equal(component.split('Demo access is not enabled.').length - 1, 0);
   assert.ok(!component.slice(component.indexOf('template:')).includes('Demo access is not enabled.'));
+  assert.equal(classifier.split('Demo access is not enabled.').length - 1, 1);
   // Detection: the documented 404 signal, with the exact detail as a
   // fallback (docs/PUBLIC_DEMO_ACCESS.md).
-  assert.ok(component.includes('export function isDemoAccessDisabledError'));
-  assert.ok(component.includes('value.status === 404'));
+  assert.ok(classifier.includes('export function isDemoAccessDisabledError'));
+  assert.ok(classifier.includes('value.status === 404'));
   // The shell checks the disabled signal BEFORE the generic handled
   // message, and routes it to the center's own state — not the auth
   // card's error.
