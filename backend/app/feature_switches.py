@@ -84,6 +84,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import BusinessSetting
+from app.platform_plan_resolution import assigned_plan_feature, tenant_feature_override
 
 # Configuration keys (BusinessSetting rows, per business).
 COMPANY_SIZE_TIER_KEY = "company.size_tier"
@@ -184,6 +185,13 @@ def is_feature_enabled(session: Session, *, business_id: UUID, feature_key: str)
         raise ValueError(f"Unregistered feature key: {feature_key!r}")
     if is_feature_killed(feature_key):
         return False
+    # Platform Admin's explicit tenant override is first; legacy owner-set
+    # BusinessSetting overrides remain honored for backward compatibility.
+    platform_override = tenant_feature_override(
+        session, business_id=business_id, feature_key=feature_key
+    )
+    if platform_override is not None:
+        return platform_override
     raw = _setting(session, business_id=business_id, key=feature_override_key(feature_key))
     if raw is not None:
         value = raw.strip().lower()
@@ -191,6 +199,11 @@ def is_feature_enabled(session: Session, *, business_id: UUID, feature_key: str)
             return True
         if value in _FALSE_VALUES:
             return False
+    assigned = assigned_plan_feature(
+        session, business_id=business_id, feature_key=feature_key
+    )
+    if assigned is not None:
+        return assigned
     tier = company_size_tier(session, business_id=business_id)
     return FEATURE_DEFAULTS[feature_key][tier]
 
