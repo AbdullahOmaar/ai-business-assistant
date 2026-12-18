@@ -20,7 +20,9 @@ test('Platform Admin exposes the plan catalogue in the existing bilingual admin 
 test('plan management is restricted to the bootstrap super-admin and drafts are immutable after publication', () => {
   assert.ok(admin.includes('[canManage]="canManagePlatformRoles"'));
   assert.ok(component.includes("canManage && plan.status === 'draft'"));
-  assert.ok(component.includes('Published versions are immutable'));
+  assert.ok(component.includes("t('app.platformPlans.copy.createPlanHint')"));
+  const en = JSON.parse(readFileSync(new URL('../../public/i18n/en.json', import.meta.url), 'utf8'));
+  assert.match(en.app.platformPlans.copy.createPlanHint, /Published versions are immutable/);
   assert.ok(api.includes('platformPublishPlan('));
 });
 
@@ -34,7 +36,10 @@ test('tenant plan assignment and explicit feature and limit overrides use API se
 
 test('commercial pricing remains unset and no payment or checkout action is exposed', () => {
   assert.ok(api.includes('price_amount: string | null'));
-  assert.ok(component.includes('Price unset'));
-  assert.ok(component.includes('No payment, billing or public price publication'));
+  assert.ok(component.includes("t('app.platformPlans.copy.priceUnset')"));
+  assert.ok(component.includes("t('app.platformPlans.copy.noPayments')"));
+  const en = JSON.parse(readFileSync(new URL('../../public/i18n/en.json', import.meta.url), 'utf8'));
+  assert.match(en.app.platformPlans.copy.priceUnset, /Price unset/);
+  assert.match(en.app.platformPlans.copy.noPayments, /No payment, billing or public price publication/);
   assert.doesNotMatch(component, /checkout|paymentIntent|chargeCard/i);
 });
