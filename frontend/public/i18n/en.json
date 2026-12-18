@@ -2452,7 +2452,17 @@
         "featureOverrideFailed": "Feature override could not be saved.",
         "limitOverrideSaved": "Usage-limit override saved.",
         "limitOverrideFailed": "Usage-limit override could not be saved.",
-        "entitlementsLoadFailed": "Workspace entitlements could not be loaded."
+        "entitlementsLoadFailed": "Workspace entitlements could not be loaded.",
+        "configuredPrice": "Configured price",
+        "editDraft": "Edit draft",
+        "priceAmount": "Price amount",
+        "currencyCode": "Currency",
+        "selectCurrency": "Select currency",
+        "pricePairHint": "Set both price and currency or leave both unset. Public pricing remains disabled until the Owner decides.",
+        "saveDraftChanges": "Save draft changes",
+        "invalidLimit": "Usage limits must be positive whole numbers.",
+        "draftUpdated": "Draft updated.",
+        "draftUpdateFailed": "Draft update failed."
       },
       "status": {
         "draft": "Draft",
