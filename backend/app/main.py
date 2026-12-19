@@ -77,15 +77,12 @@ async def attach_request_id(request, call_next):
     return response
 
 
-# Exact origins plus an optional origin regex (see app/cors.py). The regex
-# keeps Vercel preview and alias hostnames usable without listing each one;
-# without either setting the browser blocks every API call.
-allowed_origins, allowed_origin_regex = cors_settings()
-if allowed_origins or allowed_origin_regex:
+# CORS is exact-origin only. Every browser origin must be explicitly listed.
+allowed_origins = cors_settings()
+if allowed_origins:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=allowed_origins,
-        allow_origin_regex=allowed_origin_regex,
         allow_credentials=True,
         allow_methods=CORS_ALLOWED_METHODS,
         allow_headers=["Authorization", "Content-Type", "Accept", "X-AIBA-Cors-Probe"],
