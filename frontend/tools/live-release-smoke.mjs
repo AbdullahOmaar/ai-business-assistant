@@ -44,21 +44,21 @@ try {
   // Public demo access is deliberately opt-in. Capture the real deployed
   // signed-out experience even when the API owner has left demo auth disabled.
   // If enabled, exercise the read-only demo sign-in and capture the workspace.
-  let authenticated = false;
-  let authNote = 'Demo login was not attempted.';
+  // Angular may render the auth screen after the version badge becomes visible.
+  // Wait for the real demo action instead of treating an early zero-count as success.
   const demoButton = page.locator('.demo-login-button:visible').first();
-  if (await demoButton.count()) {
-    await demoButton.click();
-    try {
-      await page.locator('.sidebar-nav-scroll').waitFor({ state: 'attached', timeout: 20_000 });
-      authenticated = true;
-      authNote = 'Public synthetic demo login reached the workspace.';
-    } catch {
-      authNote = 'Public demo login is unavailable or disabled; signed-out screen remains the verified public entry.';
-    }
-  } else {
-    authNote = 'No public demo login control is rendered; signed-out entry remains the verified public experience.';
+  await demoButton.waitFor({ state: 'visible', timeout: 20_000 });
+  await demoButton.click();
+  try {
+    await page.locator('.sidebar-nav-scroll').waitFor({ state: 'visible', timeout: 20_000 });
+  } catch {
+    throw new Error(
+      'Synthetic demo login did not reach an authenticated workspace. ' +
+      'Browser errors: ' + (consoleErrors.join(' | ') || 'none captured')
+    );
   }
+  const authenticated = true;
+  const authNote = 'Synthetic demo login reached the authenticated workspace.';
 
   await page.waitForTimeout(2_000);
   const title = await page.title();
