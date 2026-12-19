@@ -275,17 +275,40 @@ def _json(text: str) -> dict | list | None:
     return parsed if isinstance(parsed, (dict, list)) else None
 
 
+def _cloudflare_access_headers() -> tuple[dict[str, str], str]:
+    """Build Pages-only Access headers from optional GitHub Actions secrets."""
+    client_id = os.getenv("CF_ACCESS_CLIENT_ID", "").strip()
+    client_secret = os.getenv("CF_ACCESS_CLIENT_SECRET", "").strip()
+    if not client_id and not client_secret:
+        return {}, "not configured; public Pages access is expected"
+    if not client_id or not client_secret:
+        return {}, "incomplete: both CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET are required"
+    return {
+        "CF-Access-Client-Id": client_id,
+        "CF-Access-Client-Secret": client_secret,
+    }, "configured for Pages requests only"
+
+
 def run_live(
     api_base: str, web_base: str, *, timeout: float = 120.0, skip_write: bool = False
 ) -> SmokeResult:
     """Run the 11 live smoke flows against the production deployments."""
     result = SmokeResult()
+    web_access_headers, web_access_note = _cloudflare_access_headers()
 
     def record(name: str, ok: bool, seconds: float, detail: str) -> None:
         result.flows.append(Flow(name, ok, seconds, detail))
 
     # 1. Web shell + security headers (one response carries both checks).
-    status, headers, shell_html, secs = http("GET", f"{web_base}/", timeout=timeout)
+    record(
+        "web-access-config",
+        not web_access_note.startswith("incomplete:"),
+        0.0,
+        web_access_note,
+    )
+    status, headers, shell_html, secs = http(
+        "GET", f"{web_base}/", headers=web_access_headers, timeout=timeout
+    )
     expected_headers = {
         "content-security-policy": None,
         "x-frame-options": "DENY",
@@ -316,7 +339,10 @@ def run_live(
         for src in parse_page_scripts(shell_html)["external"]:
             if re.match(r"https?://", src, re.I):
                 continue
-            fetch_status, _h, _t, _s = http("GET", f"{web_base}/{src.lstrip('/')}", timeout=timeout)
+            fetch_status, _h, _t, _s = http(
+                "GET", f"{web_base}/{src.lstrip('/')}",
+                headers=web_access_headers, timeout=timeout
+            )
             if fetch_status != 200:
                 fetched_ok = False
                 script_notes.append(f"script src did not return 200: {src} (HTTP {fetch_status})")
@@ -328,7 +354,9 @@ def run_live(
     )
 
     # 3. Live web version from the served service worker.
-    status, _headers, text, secs = http("GET", f"{web_base}/sw.js", timeout=timeout)
+    status, _headers, text, secs = http(
+        "GET", f"{web_base}/sw.js", headers=web_access_headers, timeout=timeout
+    )
     match = re.search(r"CACHE_NAME\s*=\s*'aba-shell-v([^-']+)-([0-9a-f]+)'", text)
     if match:
         result.web_version, result.web_commit = match.group(1), match.group(2)
