@@ -1,26 +1,17 @@
-"""Repair of products.reorder_point on a database behind the migration
-chain (live incident 2026-11-30: production's schema was stuck at
-migration 0022, so GET /products and 7 more endpoints returned 500;
-the fix is migrations 0023-0029 + ``alembic upgrade head``).
+"""Repair products.reorder_point on a database whose schema diverged.
 
-Why this test exists: every other test builds its schema with
-``Base.metadata.create_all`` from the models, so a database whose
-schema lags the migration chain is invisible to the suite — that is
-exactly how production ended up six migrations behind while CI stayed
-green. These tests build the schema ONLY by running the Alembic
-migrations on a scratch PostgreSQL database, then:
+Why this test exists: ``alembic upgrade head`` is a no-op when the
+revision marker says the database is current, even if an operator or
+an earlier deployment has lost a column. The test starts with a scratch
+PostgreSQL database at the historical 0028 revision, catches it up to
+the current model schema, then removes only ``products.reorder_point``.
+It proves that the API fails closed on the divergent schema and that
+the idempotent 0029 repair function restores the missing column and
+check constraint without changing the already-current Alembic marker.
 
-- prove the catch-up path works: a database at 0022 upgraded to head
-  gains every object 0023-0029 adds (including
-  ``products.reorder_point``, which 0024 adds) and lands on the current
-  head (pinned in exactly one place: test_ledger_schema.py);
-- reproduce the diverged-database symptom (drop the column on a
-  database stamped at the old head -> 500) and prove migration 0029
-  repairs it (-> 200) idempotently — 0029 is still needed for the
-  check constraint no migration ever created, and for any database
-  stamped at/above 0024 without the column;
-- guard the whole migrated schema against the models (the drift
-  check CI's ``alembic check`` failed to provide).
+A separate test proves the 0028-to-current migration chain and guards
+the whole migrated schema against the models (the drift check CI's
+``alembic check`` failed to provide).
 
 Needs a PostgreSQL server: skipped when ``DATABASE_URL`` is unset (CI
 always sets it for the backend job). The scratch database is created
@@ -52,8 +43,6 @@ from app.security import AuthenticatedPrincipal
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 OWNER = "reorder-point-repair-test-owner"
-REPAIR_REVISION = "0029_reorder_point_repair"
-
 # Captured at import time: an earlier test file in the full run
 # (test_byok_keys.py) pops DATABASE_URL from the process environment
 # in its teardown, so re-reading os.environ inside the fixtures
