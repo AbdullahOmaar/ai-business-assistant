@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 
 from app.core_features_api import _day_bounds
 from app.dependencies import get_principal, get_session
+from app.feature_switches import require_feature
 from app.extended_common import (
     ZERO,
     _authorized,
@@ -66,6 +67,7 @@ def receivables_aging(
     """Return open issued-invoice balances by currency without cross-currency netting."""
     try:
         _authorized(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="accounting")
         report_date = as_of or datetime.now(UTC).date()
         invoices = session.scalars(
             select(Invoice).where(
@@ -230,6 +232,7 @@ def payables_aging(
     """
     try:
         _authorized(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="accounting")
         report_date = as_of or datetime.now(UTC).date()
         orders = session.scalars(
             select(PurchaseOrder).where(
