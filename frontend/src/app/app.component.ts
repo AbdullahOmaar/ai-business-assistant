@@ -2083,6 +2083,14 @@ export class AppComponent implements OnInit, OnDestroy {
     return this.lastErrorKind === 'access-denied' && this.error === this.lastErrorMessage;
   }
 
+  retry(): void {
+    if (this.signedIn) {
+      void this.loadBusinesses();
+      return;
+    }
+    void this.initializeApp();
+  }
+
   get tenantTheme(): TenantIdentityProfile['theme_preset'] {
     return this.tenantIdentity?.theme_preset || 'modern-hybrid';
   }
@@ -2124,14 +2132,6 @@ export class AppComponent implements OnInit, OnDestroy {
   get showPlatformNameTag(): boolean {
     const profile = this.tenantIdentity;
     return Boolean(profile?.show_platform_name && (profile.display_name_ar || profile.display_name_en));
-  }
-
-  retry(): void {
-    if (this.signedIn) {
-      void this.loadBusinesses();
-      return;
-    }
-    void this.initializeApp();
   }
 
   async loadBusinesses(): Promise<void> {
