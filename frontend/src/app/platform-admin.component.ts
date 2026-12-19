@@ -14,13 +14,14 @@ import { AbaIconComponent } from './shared/ui/aba-icon.component';
 import { AbaFilterBarComponent } from './shared/ui/aba-filter-bar.component';
 import { AbaSkeletonComponent } from './shared/ui/aba-skeleton.component';
 import { PlatformPlansAdminComponent } from './platform-plans-admin.component';
+import { PlatformTenantIdentityAdminComponent } from './platform-tenant-identity-admin.component';
 
-type AdminSection = 'overview' | 'businesses' | 'activity' | 'users' | 'permissions' | 'plans';
+type AdminSection = 'overview' | 'businesses' | 'activity' | 'users' | 'permissions' | 'plans' | 'identity';
 
 @Component({
   selector: 'aba-platform-admin',
   standalone: true,
-  imports: [CommonModule, FormsModule, AbaDateRangeComponent, AbaIconComponent, AbaFilterBarComponent, AbaSkeletonComponent, PlatformPlansAdminComponent],
+  imports: [CommonModule, FormsModule, AbaDateRangeComponent, AbaIconComponent, AbaFilterBarComponent, AbaSkeletonComponent, PlatformPlansAdminComponent, PlatformTenantIdentityAdminComponent],
   template: `
     <section class="admin-shell" [class.english]="language === 'en'" [attr.lang]="language" [attr.dir]="language === 'ar' ? 'rtl' : 'ltr'">
       <header class="admin-header">
@@ -59,6 +60,7 @@ type AdminSection = 'overview' | 'businesses' | 'activity' | 'users' | 'permissi
         <button type="button" [class.active]="section === 'overview'" [attr.aria-current]="section === 'overview' ? 'page' : null" (click)="setSection('overview')"><span aria-hidden="true">◫</span>{{ t('ui.m_kazjgg') }}</button>
         <button type="button" [class.active]="section === 'businesses'" [attr.aria-current]="section === 'businesses' ? 'page' : null" (click)="setSection('businesses')"><span aria-hidden="true">▦</span>{{ t('ui.m_1p3i223') }}<span class="nav-count">{{ overview?.businesses?.total ?? '—' }}</span></button>
         <button type="button" [class.active]="section === 'plans'" [attr.aria-current]="section === 'plans' ? 'page' : null" (click)="setSection('plans')"><span aria-hidden="true">◇</span>{{ t('app.platformPlans.nav') }}</button>
+        <button type="button" [class.active]="section === 'identity'" [attr.aria-current]="section === 'identity' ? 'page' : null" (click)="setSection('identity')"><span aria-hidden="true">✦</span>{{ language === 'ar' ? 'هوية العملاء' : 'Tenant identity' }}</button>
         <button type="button" [class.active]="section === 'activity'" [attr.aria-current]="section === 'activity' ? 'page' : null" (click)="setSection('activity')"><span aria-hidden="true">◷</span>{{ t('ui.m_t34ukc') }}</button>
         @if (canViewUsers) { <button type="button" [class.active]="section === 'users'" [attr.aria-current]="section === 'users' ? 'page' : null" (click)="setSection('users')"><span aria-hidden="true">♙</span>{{ t('ui.m_qv5wq3') }}<span class="nav-count">{{ users.length || '—' }}</span></button> }
         <button type="button" [class.active]="section === 'permissions'" [attr.aria-current]="section === 'permissions' ? 'page' : null" (click)="setSection('permissions')"><span aria-hidden="true">◇</span>{{ t('ui.m_1ivb1p6') }}</button>
@@ -303,6 +305,7 @@ type AdminSection = 'overview' | 'businesses' | 'activity' | 'users' | 'permissi
         </section>
       }
       @if (section === 'plans') { <aba-platform-plans-admin [language]="language" [canManage]="canManagePlatformRoles" /> }
+      @if (section === 'identity') { <aba-platform-tenant-identity-admin [language]="language" [businesses]="businesses" [canManage]="canManagePlatformRoles" /> }
       <footer class="admin-footer"><span><span class="live-dot"></span>{{ t('ui.m_i95nob') }}</span><span>{{ t('ui.m_2tz1y1') }}</span></footer>
     </section>
   `,
