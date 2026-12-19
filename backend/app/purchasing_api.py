@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.dependencies import get_principal, get_session
+from app.feature_switches import require_feature
 from app.domain_rules import money
 from app.models import (
     AuditEvent,
@@ -278,6 +279,7 @@ def list_purchase_order_receipts(
 ):
     try:
         _authorize(session, principal, business_id, owner_only=True)
+        require_feature(session, business_id=business_id, feature_key="inventory")
         order = _load_order(session, business_id, order_id)
         if order is None:
             raise HTTPException(status_code=404, detail="Purchase order not found")
@@ -352,6 +354,7 @@ def list_inventory_movements(
     """Read the immutable, tenant-scoped stock movement ledger."""
     try:
         _authorize(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="inventory")
         allowed_types = {"opening", "receipt", "sale", "return", "adjustment"}
         if movement_type is not None and movement_type not in allowed_types:
             raise HTTPException(status_code=422, detail="Unsupported stock movement type")
