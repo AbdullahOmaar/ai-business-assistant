@@ -519,15 +519,18 @@ def test_migration_0033_upgrade_and_downgrade_sql() -> None:
 # month, unique per business + period). Single head, on top of 0034.
 
 
-def test_migration_0039_is_the_single_head_and_preserves_0035_chain() -> None:
+def test_migration_0040_is_the_single_head_and_preserves_0039_and_0035_chain() -> None:
     from alembic.config import Config
     from alembic.script import ScriptDirectory
 
     config = Config()
     config.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
     script = ScriptDirectory.from_config(config)
-    # PLAT-02 must advance the one linear Alembic head from 0038 to 0039.
-    assert script.get_heads() == ["0039_tenant_identity_profiles"]
+    # PLAT-02 adds 0039, then the legacy entitlement compatibility backfill
+    # advances the same single linear chain to 0040.
+    assert script.get_heads() == ["0040_legacy_core_access"]
+    compatibility = script.get_revision("0040_legacy_core_access")
+    assert compatibility.down_revision == "0039_tenant_identity_profiles"
     identity = script.get_revision("0039_tenant_identity_profiles")
     assert identity.down_revision == "0038_platform_plan_catalog"
     # Older ledger history remains attached to the same linear chain.
