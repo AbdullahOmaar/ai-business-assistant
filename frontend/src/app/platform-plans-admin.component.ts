@@ -148,7 +148,7 @@ export class PlatformPlansAdminComponent implements OnInit {
   @Input() language: 'ar' | 'en' = 'ar';
   @Input() canManage = false;
 
-  readonly featureKeys = ['hr', 'ledger', 'byok', 'durable_engine', 'transport', 'mcp'];
+  readonly featureKeys = ['hr', 'ledger', 'byok', 'durable_engine', 'transport', 'mcp', 'invoices', 'inventory', 'accounting'];
   readonly limitKeys = ['ASSISTANT_CHAT', 'ASSISTANT_EXECUTION', 'CSV_IMPORT', 'MCP_TOOLS'];
   plans: PlatformPlan[] = [];
   loading = false;
@@ -162,7 +162,7 @@ export class PlatformPlansAdminComponent implements OnInit {
   planKey = '';
   nameAr = '';
   nameEn = '';
-  featureValues: Record<string, boolean> = { hr: false, ledger: false, byok: false, durable_engine: false, transport: false, mcp: false };
+  featureValues: Record<string, boolean> = { hr: false, ledger: false, byok: false, durable_engine: false, transport: false, mcp: false, invoices: false, inventory: false, accounting: false };
   limitValues: Record<string, string> = { ASSISTANT_CHAT: '', ASSISTANT_EXECUTION: '', CSV_IMPORT: '', MCP_TOOLS: '' };
   reason = '';
   businessId = '';
@@ -202,6 +202,9 @@ export class PlatformPlansAdminComponent implements OnInit {
       durable_engine: 'app.platformPlans.feature.durableEngine',
       transport: 'app.platformPlans.feature.transport',
       mcp: 'app.platformPlans.feature.mcp',
+      invoices: 'app.platformPlans.feature.invoices',
+      inventory: 'app.platformPlans.feature.inventory',
+      accounting: 'app.platformPlans.feature.accounting',
     };
     return keys[key] ? this.t(keys[key]) : key;
   }
