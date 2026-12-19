@@ -405,6 +405,9 @@ def test_inventory_feature_gate_blocks_reads_and_writes_without_side_effects(inv
             "name": "Blocked stock product", "unit_price": "2.00",
             "is_stock_tracked": True, "opening_quantity": "0",
         }),
+        client.post(f"{base}/products", json={
+            "name": "Blocked catalogue product", "unit_price": "2.00",
+        }),
         client.patch(f"{base}/products/{product['id']}", json={"reorder_point": "5"}),
         client.delete(f"{base}/products/{product['id']}"),
     ]
