@@ -484,8 +484,11 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
                        disabled states are unchanged; no action was added or removed. -->
                   <section abaCard class="panel statement-panel">
                     <aba-section-header [level]="3" [title]="t('ui.m_152dm1w') + ' · ' + (customerStatement?.customer?.name || statementCustomerName)" [description]="t('ui.m_ysb7zm')">
-                      <button class="secondary statement-action" type="button" (click)="customerStatement=null; statementVisible=false; statementError=''"><aba-icon name="close" />{{ t('ui.m_1whnkun') }}</button>
+                      <button class="secondary statement-action" type="button" (click)="customerStatement=null; statementVisible=false; statementUnavailable=false; statementError=''"><aba-icon name="close" />{{ t('ui.m_1whnkun') }}</button>
                     </aba-section-header>
+                    @if (statementUnavailable) {
+                      <aba-state-message kind="info" [description]="t(featureResolutionUnavailable ? 'ui.moduleStatusUnavailable' : 'ui.moduleComingSoon')" />
+                    } @else {
                     <div class="inline-form statement-filters">
                       <div class="statement-filters__dates">
                         <aba-date-range>
@@ -506,6 +509,7 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
                       <aba-record-table [ariaLabel]="t('ui.m_152dm1w')" [columns]="customerStatementTableColumns" [rows]="customerStatementTableRows" [emptyTitle]="t('ui.m_3op8q6')" [emptyDescription]="t('ui.m_18o73kt')" />
                       <div class="statement-pager"><span class="muted">{{ statementOffset + 1 }}–{{ statementOffset + customerStatement.items.length }} / {{ customerStatement.total }}</span><div class="statement-pager__actions"><button class="secondary statement-action" type="button" (click)="loadCustomerStatementPage(statementOffset > 50 ? statementOffset - 50 : 0)" [disabled]="statementLoading || statementOffset === 0"><aba-icon name="chevron-left" class="statement-pager__chevron" />{{ t('ui.m_14wy3hz') }}</button><button class="secondary statement-action" type="button" (click)="loadCustomerStatementPage(statementOffset + 50)" [disabled]="statementLoading || statementOffset + customerStatement.items.length >= customerStatement.total">{{ t('ui.m_thb9eg') }}<aba-icon name="chevron-right" class="statement-pager__chevron" /></button></div></div>
                       @for (limitation of customerStatement.limitations; track limitation) { <p class="muted">• {{ limitation }}</p> }
+                    }
                     }
                   </section>
                 }
@@ -1259,6 +1263,7 @@ export class AppComponent implements OnInit, OnDestroy {
   statementLoading = false;
   statementError = '';
   statementVisible = false;
+  statementUnavailable = false;
   customerCreateRequest = 0;
   statementCustomerName = '';
   statementCustomerId = '';
@@ -2264,6 +2269,7 @@ export class AppComponent implements OnInit, OnDestroy {
     this.statementLoading = false;
     this.statementError = '';
     this.statementVisible = false;
+    this.statementUnavailable = false;
     this.statementCustomerName = '';
     this.statementCustomerId = '';
     this.statementOffset = 0;
@@ -2392,6 +2398,7 @@ export class AppComponent implements OnInit, OnDestroy {
       return;
     }
     this.statementVisible = false;
+    this.statementUnavailable = false;
     this.customerStatement = null;
     this.statementCustomerId = '';
     this.statementError = '';
@@ -3496,6 +3503,17 @@ export class AppComponent implements OnInit, OnDestroy {
     const business = this.business;
     const userId = this.currentAuthUid;
     if (!business || !this.signedIn || !userId || !customerId) return;
+    if (!this.isModuleTabAvailable('reports')) {
+      this.statementVisible = true;
+      this.statementUnavailable = true;
+      this.statementLoading = false;
+      this.statementError = '';
+      this.customerStatement = null;
+      this.statementCustomerId = customerId;
+      this.scrollStatementIntoView();
+      return;
+    }
+    this.statementUnavailable = false;
     const businessId = business.id;
     const role = business.role ?? null;
     const requestVersion = this.statementLoadGuard.begin();
@@ -3559,6 +3577,14 @@ export class AppComponent implements OnInit, OnDestroy {
 
   async loadCustomerStatementPage(offset: number): Promise<void> {
     if (!this.business || !this.statementCustomerId || !this.signedIn || !this.currentAuthUid) return;
+    if (!this.isModuleTabAvailable('reports')) {
+      this.statementUnavailable = true;
+      this.statementLoading = false;
+      this.statementError = '';
+      this.customerStatement = null;
+      return;
+    }
+    this.statementUnavailable = false;
     const requestVersion = this.statementLoadGuard.begin();
     const requestedCustomerId = this.statementCustomerId;
     const businessId = this.business.id;
