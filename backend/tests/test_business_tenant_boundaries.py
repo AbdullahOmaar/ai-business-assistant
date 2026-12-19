@@ -1652,6 +1652,11 @@ def test_owner_cannot_cross_read_foreign_customer_statement_reports_or_purchase_
             json={"setting_value": "true"},
         )
         assert inventory.status_code == 200, inventory.text
+        invoices = client.put(
+            f"/api/v1/businesses/{business_id}/settings/invoices.enabled",
+            json={"setting_value": "true"},
+        )
+        assert invoices.status_code == 200, invoices.text
         return business_id
 
     def create_resources(business_id: str, suffix: str, currency: str, approve_po: bool):
