@@ -246,14 +246,14 @@ def test_catalog_can_run_without_inventory_and_cannot_be_self_granted_across_ten
     product_id = created.json()["id"]
     assert created.json()["is_stock_tracked"] is False
 
-    listed = client.get(f"{base}/products")
+    listed = client.get(f"/api/v1/products?business_id={business_id}")
     assert listed.status_code == 200, listed.text
     assert listed.json()[0]["name"] == "Catalog-only product"
     assert listed.json()[0]["is_stock_tracked"] is False
     assert listed.json()[0]["reorder_point"] is None
     assert listed.json()[0]["stock_quantity"] is None
 
-    renamed = client.patch(f"{base}/products/{product_id}", json={"description": "Catalog remains enabled"})
+    renamed = client.patch(f"/api/v1/products/{product_id}?business_id={business_id}", json={"description": "Catalog remains enabled"})
     assert renamed.status_code == 200, renamed.text
     assert renamed.json()["description"] == "Catalog remains enabled"
 
@@ -266,7 +266,7 @@ def test_catalog_can_run_without_inventory_and_cannot_be_self_granted_across_ten
     })
     assert invoice.status_code == 201, invoice.text
 
-    inventory_write = client.patch(f"{base}/products/{product_id}", json={"reorder_point": "5"})
+    inventory_write = client.patch(f"/api/v1/products/{product_id}?business_id={business_id}", json={"reorder_point": "5"})
     assert inventory_write.status_code == 422
     assert inventory_write.json()["detail"] == "Inventory is disabled for this business."
 
@@ -277,18 +277,18 @@ def test_catalog_can_run_without_inventory_and_cannot_be_self_granted_across_ten
     assert stock_create.status_code == 422
     assert stock_create.json()["detail"] == "Inventory is disabled for this business."
 
-    export = client.get(f"{base}/exports/products.csv")
+    export = client.get(f"/api/v1/exports/products.csv?business_id={business_id}")
     assert export.status_code == 200, export.text
     assert "is_stock_tracked" not in export.text.splitlines()[0]
 
     import_preview = client.post(
-        f"{base}/imports/products.csv/preview",
+        f"/api/v1/imports/products.csv/preview?business_id={business_id}",
         content="name,unit_price,is_stock_tracked\\nImported catalog item,4.00,false\\n",
         headers={"Content-Type": "text/csv"},
     )
     assert import_preview.status_code == 200, import_preview.text
     tracked_preview = client.post(
-        f"{base}/imports/products.csv/preview",
+        f"/api/v1/imports/products.csv/preview?business_id={business_id}",
         content="name,unit_price,is_stock_tracked\\nTracked item,4.00,true\\n",
         headers={"Content-Type": "text/csv"},
     )
