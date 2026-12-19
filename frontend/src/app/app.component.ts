@@ -3331,7 +3331,7 @@ export class AppComponent implements OnInit, OnDestroy {
   private featureForTab(tab: Tab): keyof BusinessFeatures['features'] | null {
     if (tab === 'invoices' || tab === 'recurring') return 'invoices';
     if (tab === 'products' || tab === 'suppliers' || tab === 'purchases') return 'inventory';
-    if (tab === 'payments' || tab === 'expenses' || tab === 'reports' || tab === 'taxes') return 'accounting';
+    if (tab === 'payments' || tab === 'expenses' || tab === 'reports' || tab === 'taxes' || tab === 'integrity') return 'accounting';
     return null;
   }
 
