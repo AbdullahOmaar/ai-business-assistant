@@ -85,18 +85,6 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
           <button class="secondary" type="button" (click)="dismissAppUpdate()">{{ t('ui.m_1gc2kb4') }}</button>
         </aside>
       }
-      @if (featureResolutionUnavailable) {
-        <aside class="module-coming-soon-banner" role="status" aria-live="polite">{{ t('ui.moduleStatusUnavailable') }}</aside>
-      } @else if (businessFeatures) {
-        @if (!businessFeatures.features.invoices?.enabled || !businessFeatures.features.inventory?.enabled || !businessFeatures.features.accounting?.enabled) {
-          <aside class="module-coming-soon-banner" role="status" aria-live="polite">
-            <strong>{{ t('ui.moduleComingSoonHeading') }}</strong>
-            @if (!businessFeatures.features.invoices?.enabled) { <span>{{ t('ui.moduleInvoices') }} · {{ t('ui.moduleComingSoon') }}</span> }
-            @if (!businessFeatures.features.inventory?.enabled) { <span>{{ t('ui.moduleInventory') }} · {{ t('ui.moduleComingSoon') }}</span> }
-            @if (!businessFeatures.features.accounting?.enabled) { <span>{{ t('ui.moduleAccounting') }} · {{ t('ui.moduleComingSoon') }}</span> }
-          </aside>
-        }
-      }
       @if (attendanceToken) {
         @defer (when attendanceToken) {
           <aba-attendance-page [token]="attendanceToken" [language]="language" />
@@ -167,7 +155,6 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
                       [class.active]="tab === module.tab" [attr.aria-current]="tab === module.tab ? 'page' : null"
                       (click)="setTab(module.tab)">
                       <span class="nav-icon" aria-hidden="true">{{ module.icon }}</span><span>{{ t(module.titleKey) }}</span>
-                      @if (!isModuleTabAvailable(module.tab)) { <small class="module-coming-soon-label">{{ t(featureResolutionUnavailable ? 'ui.moduleStatusUnavailable' : 'ui.moduleComingSoon') }}</small> }
                     </button>
                   }
                 </section>
@@ -203,8 +190,7 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
                     <button class="nav-item" type="button" [class.active]="tab === module.tab" [attr.aria-current]="tab === module.tab ? 'page' : null" (click)="selectMobileMoreTab(module.tab)">
                       <span class="nav-icon" aria-hidden="true">{{ module.icon }}</span>
                       <span>{{ t(module.titleKey) }}</span>
-                      @if (!isModuleTabAvailable(module.tab)) { <small class="module-coming-soon-label">{{ t(featureResolutionUnavailable ? 'ui.moduleStatusUnavailable' : 'ui.moduleComingSoon') }}</small> }
-                    </button>
+                      </button>
                   }
                 </section>
                 }
