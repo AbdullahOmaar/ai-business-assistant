@@ -1585,7 +1585,11 @@
       "exportedTruncated": "Downloaded the first {count} rows only — narrow the filters to see the rest.",
       "open": "Open record",
       "dateRangeError": "The start date must be before the end date."
-    }
+    },
+    "moduleComingSoonHeading": "Additional modules",
+    "moduleInvoices": "Invoices",
+    "moduleInventory": "Inventory",
+    "moduleAccounting": "Accounting"
   },
   "common": {
     "app_title": "AI Business Assistant",
