@@ -2003,6 +2003,7 @@ test('new tenants retain the basic workspace when plan-controlled modules are of
   assert.match(source, /Inventory/);
   assert.match(source, /Accounting/);
   assert.match(source, /isModuleTabAvailable\(tab: Tab\)/);
+  assert.match(source, /'integrity'\) return 'accounting'/);
   assert.match(source, /@if \(isModuleTabAvailable\(tab\)\)/);
   assert.match(source, /aba-state-message kind="info"/);
   assert.match(source, /invoicesEnabled = featureSnapshot\?\.features\.invoices\?\.enabled \?\? false/);
