@@ -27,7 +27,7 @@ def _client(origins: list[str], origin_regex: str | None) -> TestClient:
         allow_origin_regex=origin_regex,
         allow_credentials=True,
         allow_methods=["GET", "POST"],
-        allow_headers=["Authorization", "Content-Type", "Accept"],
+        allow_headers=["Authorization", "Content-Type", "Accept", "X-AIBA-Cors-Probe"],
         expose_headers=["X-Request-ID"],
     )
     return TestClient(app)
@@ -102,16 +102,17 @@ def test_first_party_cloudflare_origins_are_exact_and_not_a_wildcard(monkeypatch
 
     client = _client(origins, origin_regex)
     for origin in (stable_demo, branch_preview):
-        response = client.options(
-            "/health",
-            headers={
-                "Origin": origin,
-                "Access-Control-Request-Method": "POST",
-                "Access-Control-Request-Headers": "content-type",
-            },
-        )
-        assert response.status_code == 200
-        assert response.headers["access-control-allow-origin"] == origin
+        for path in ("/version", "/api/v1/demo/session"):
+            response = client.options(
+                path,
+                headers={
+                    "Origin": origin,
+                    "Access-Control-Request-Method": "POST",
+                    "Access-Control-Request-Headers": "content-type",
+                },
+            )
+            assert response.status_code == 200
+            assert response.headers["access-control-allow-origin"] == origin
 
     # No sibling Pages preview or lookalike host is implicitly trusted.
     for origin in (
