@@ -1585,7 +1585,11 @@
       "exportedTruncated": "اتنزّل أول {count} صف بس — ضيّق الفلاتر عشان تشوف الباقي.",
       "open": "فتح السجل",
       "dateRangeError": "تاريخ البداية لازم يكون قبل تاريخ النهاية."
-    }
+    },
+    "moduleComingSoonHeading": "مميزات إضافية",
+    "moduleInvoices": "الفواتير",
+    "moduleInventory": "المخزون",
+    "moduleAccounting": "المحاسبة"
   },
   "common": {
     "app_title": "مساعد الأعمال الذكي",
