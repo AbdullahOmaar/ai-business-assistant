@@ -19,8 +19,9 @@ The mechanism:
 - Resolution (``is_feature_enabled``): operator kill switch first,
   then an explicit Platform Admin tenant override, then the active
   published plan entitlement. Legacy owner-managed BusinessSetting
-  overrides remain available only when no plan assignment governs the
-  tenant; they cannot self-enable a feature excluded by its plan.
+  overrides remain available only to migration-grandfathered tenants
+  without a current plan assignment; new tenants cannot self-enable
+  paid core modules through generic settings.
 - Kill switch (D7): the operator env var ``FEATURE_<KEY>_KILL``
   (e.g. ``FEATURE_HR_KILL=1``) forces a feature OFF for EVERY
   business, beating the tier default AND the per-business override.
@@ -228,11 +229,10 @@ def is_feature_enabled(session: Session, *, business_id: UUID, feature_key: str)
     """Resolve one feature for one business.
 
     Order: operator kill switch; explicit Platform Admin tenant
-    override; active published plan entitlement; legacy owner-managed
-    BusinessSetting override only when no plan assignment governs the
-    tenant; then registry default for the business's size tier. This
-    prevents a workspace owner from self-enabling a plan-excluded
-    feature while preserving legacy behavior for unassigned tenants.
+    override; active published plan entitlement; migration-marked
+    legacy owner setting only for a grandfathered tenant with no current
+    assignment; then registry default for the business's size tier.
+    New tenants cannot self-enable core modules by writing legacy keys.
     An unregistered feature key is
     a programming error and raises — a silent default here could
     either hide a paid feature or expose an unfinished one.
