@@ -11,10 +11,7 @@ Set these as platform secrets/configuration (never commit real values):
 - `DATABASE_URL`: PostgreSQL SQLAlchemy URL using `postgresql+psycopg://...`.
 - `FIREBASE_PROJECT_ID`: exact Firebase project ID used by the frontend.
 - `FIREBASE_SERVICE_ACCOUNT_JSON`: service-account JSON for the same Firebase project, stored as a secret. Omit only when the host provides working Google Application Default Credentials.
-- `CORS_ALLOWED_ORIGINS`: comma-separated exact frontend origins, e.g. the Vercel production origin.
-- `CORS_ALLOWED_ORIGIN_REGEX`: optional. One regular expression matched against the whole `Origin` header, for origins that
-  are not fixed - Vercel preview URLs and re-created projects (`https://ai-business-assistant-web[a-z0-9-]*\.vercel\.app`).
-  Keep it anchored to the project's own hostnames; never use `.*` or a bare `https://.*\.vercel\.app`.
+- `CORS_ALLOWED_ORIGINS`: comma-separated exact frontend origins. Add each production or preview origin literally (including its HTTPS scheme); wildcard, regex, suffix and broad subdomain matching are not supported. The stable Cloudflare Pages demo and current PR preview are included as exact code defaults.
 - `OPENAI_API_KEY`: optional. AI chat returns 503 until configured; keep this key backend-only.
 - `BYOK_MASTER_KEY`: platform secret (D5, 3A-961) — the Fernet master key encrypting customer BYOK keys. Without it, BYOK add/rotate/verify answer a designed 503. Rotation: `docs/BACKEND_HOSTING.md`.
 - `OPENAI_MODEL`: retired in D5 — the chat model now comes from the tier mapping (`model_tier_models`: standard `gpt-4.1-mini`, premium `gpt-4.1`). The variable is ignored.
