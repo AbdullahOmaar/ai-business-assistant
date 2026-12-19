@@ -516,6 +516,11 @@ def test_full_route_role_tenant_denial_matrix():
                 json={"setting_value": "true"},
             )
             assert switch.status_code == 200, switch.text
+            switch = client.put(
+                f"PLACEHOLDER",
+                json={"setting_value": "true"},
+            )
+            assert switch.status_code == 200, switch.text
             customer_id = client.post(
                 f"/api/v1/businesses/{a_id}/customers", json={"name": "Customer A"}
             ).json()["id"]
@@ -1264,6 +1269,11 @@ def test_owner_positive_matrix():
             # deliberately closed default.
             switch = client.put(
                 f"{base}/settings/invoices.enabled",
+                json={"setting_value": "true"},
+            )
+            assert switch.status_code == 200, switch.text
+            switch = client.put(
+                f"PLACEHOLDER",
                 json={"setting_value": "true"},
             )
             assert switch.status_code == 200, switch.text
