@@ -1,6 +1,5 @@
 """Tenant identity read path and super-admin controlled branding editor."""
 
-from datetime import UTC, datetime
 from typing import Literal
 from uuid import UUID
 
@@ -21,10 +20,6 @@ from app.platform_admin_api import _require_platform_permission, _require_platfo
 from app.security import AuthenticatedPrincipal
 
 router = APIRouter(prefix="/api/v1", tags=["tenant identity"])
-
-BRAND_MARKS = frozenset({"initials", "briefcase", "store", "factory", "sparkles", "leaf"})
-THEME_PRESETS = frozenset({"classic", "ocean", "forest", "violet", "sand"})
-
 
 class TenantIdentityUpdateInput(BaseModel):
     display_name_ar: str | None = Field(default=None, max_length=120)
