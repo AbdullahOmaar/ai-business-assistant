@@ -69,6 +69,8 @@ MATRIX = [
     # method, path template, staff expectation
     ("GET", "/api/v1/businesses", "allow"),
     ("GET", "/api/v1/businesses/{business_id}", "allow"),
+    # PLAT-02: tenant identity is a membership-scoped read.
+    ("GET", "/api/v1/businesses/{business_id}/identity", "allow"),
     # D6: session activation is membership-level (any member may
     # activate a business they belong to); the switch itself is
     # audited, so the allow rows assert 2xx only, not no-side-effects.
@@ -321,6 +323,9 @@ MATRIX = [
     ("GET", "/api/v1/platform-admin/overview", "deny"),
     ("GET", "/api/v1/platform-admin/businesses", "deny"),
     ("GET", "/api/v1/platform-admin/businesses/{business_id}", "deny"),
+    # PLAT-02 identity reads are platform-admin-only; updates are bootstrap-super-admin-only.
+    ("GET", "/api/v1/platform-admin/businesses/{business_id}/identity", "deny"),
+    ("PATCH", "/api/v1/platform-admin/businesses/{business_id}/identity", "deny"),
     ("PATCH", "/api/v1/platform-admin/businesses/{business_id}/status", "deny"),
     ("GET", "/api/v1/platform-admin/audit-events", "deny"),
     ("GET", "/api/v1/platform-admin/audit-events/export.csv", "deny"),
@@ -760,6 +765,12 @@ def test_full_route_role_tenant_denial_matrix():
                 },
                 ("DELETE", "/api/v1/businesses/{business_id}"): {"confirm_name": "Matrix A"},
                 ("PATCH", "/api/v1/businesses/{business_id}"): {"name": "Renamed"},
+                ("PATCH", "/api/v1/platform-admin/businesses/{business_id}/identity"): {
+                    "display_name_ar": "مصفوفة", "display_name_en": "Matrix",
+                    "brand_mark": "monogram", "theme_preset": "modern-hybrid",
+                    "show_platform_name": True, "expected_version": 0,
+                    "reason": "Route authorization matrix test",
+                },
                 ("PATCH", "/api/v1/businesses/{business_id}/memberships/{membership_id}"): {"role": "staff"},
                 ("POST", "/api/v1/businesses/{business_id}/customers"): {"name": "Probe"},
                 ("POST", "/api/v1/businesses/{business_id}/suppliers"): {"name": "Probe"},
