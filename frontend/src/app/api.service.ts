@@ -379,6 +379,7 @@ export interface BusinessFeatures {
     mcp: BusinessFeatureState;
     invoices: BusinessFeatureState;
     inventory: BusinessFeatureState;
+    catalog: BusinessFeatureState;
     accounting: BusinessFeatureState;
   };
 }
