@@ -815,9 +815,14 @@ def test_accounting_routes_are_default_closed_and_tenant_isolated(configured_cli
         "kind": "deposit", "amount": "20.00", "currency_code": "EGP",
         "reason": "Feature gate acceptance",
     }
+    accounting_customer = client.post(
+        f"{enabled_base}/customers", json={"name": "Accounting Gate Customer"}
+    )
+    assert accounting_customer.status_code == 201, accounting_customer.text
     payment_payload = {
         "amount": "1.00", "currency_code": "EGP",
         "idempotency_key": "accounting-disabled-payment",
+        "customer_id": accounting_customer.json()["id"],
     }
     disabled_writes = [
         client.post(f"{enabled_base}/payments", json=payment_payload),
