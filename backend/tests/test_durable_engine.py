@@ -175,6 +175,11 @@ def env():
             json={"setting_value": "true"},
         )
         assert inventory_on_a.status_code == 200, inventory_on_a.text
+        accounting_on_a = client.put(
+            f"/api/v1/businesses/{a_id}/settings/accounting.enabled",
+            json={"setting_value": "true"},
+        )
+        assert accounting_on_a.status_code == 200, accounting_on_a.text
         customer_id = post(f"/api/v1/businesses/{a_id}/customers", {"name": "Customer A"})["id"]
         # Product lines are always priced from the catalogue (the
         # server ignores a client-supplied line unit_price), so each
@@ -280,6 +285,11 @@ def env():
             json={"setting_value": "true"},
         )
         assert inventory_on_b.status_code == 200, inventory_on_b.text
+        accounting_on_b = client.put(
+            f"/api/v1/businesses/{b_id}/settings/accounting.enabled",
+            json={"setting_value": "true"},
+        )
+        assert accounting_on_b.status_code == 200, accounting_on_b.text
         b_customer = post(f"/api/v1/businesses/{b_id}/customers", {"name": "Customer B"})["id"]
         b_product = post(
             f"/api/v1/businesses/{b_id}/products",
