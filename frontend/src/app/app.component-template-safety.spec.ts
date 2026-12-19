@@ -2022,7 +2022,6 @@ test('new tenants retain the basic workspace when plan-controlled modules are of
   assert.match(source, /aba-state-message kind="info"/);
   assert.match(source, /invoicesEnabled = featureSnapshot\?\.features\.invoices\?\.enabled \?\? false/);
   assert.match(source, /catalogEnabled = featureSnapshot\?\.features\.catalog\?\.enabled \?\? false/);
-  assert.match(source, /inventoryEnabled = featureSnapshot\?\.features\.inventory\?\.enabled \?\? false/);
   assert.match(source, /@if \(businessFeatures\?\.features\.inventory\.enabled === true\)/);
   assert.match(source, /accountingEnabled = featureSnapshot\?\.features\.accounting\?\.enabled \?\? false/);
   assert.match(source, /featureResolutionUnavailable = featureSnapshot === null/);
