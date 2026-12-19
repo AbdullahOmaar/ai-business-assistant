@@ -31,6 +31,8 @@ const recordTableSource = expandTranslationCalls(readFileSync(new URL('./shared/
 const quickAccessSource = expandTranslationCalls(readFileSync(new URL('./shared/ui/aba-quick-access-card.component.ts', import.meta.url), 'utf8'));
 const workspaceLoadGuardSource = expandTranslationCalls(readFileSync(new URL('./workspace-load-guard.ts', import.meta.url), 'utf8'));
 const customerWorkspaceSource = expandTranslationCalls(readFileSync(new URL('./customer-workspace.component.ts', import.meta.url), 'utf8'));
+const productWorkspaceSource = expandTranslationCalls(readFileSync(new URL('./product-workspace.component.ts', import.meta.url), 'utf8'));
+const productProfileSource = expandTranslationCalls(readFileSync(new URL('./product-profile.component.ts', import.meta.url), 'utf8'));
 const purchasingWorkspaceSource = expandTranslationCalls(readFileSync(new URL('./purchasing-workspace.component.ts', import.meta.url), 'utf8'));
 const customerEditorSource = expandTranslationCalls(readFileSync(new URL('./customer-editor.component.ts', import.meta.url), 'utf8'));
 const auditLabelsSource = expandTranslationCalls(readFileSync(new URL('./audit-labels.ts', import.meta.url), 'utf8'));
@@ -1989,6 +1991,14 @@ test('inline customer, product and invoice workspaces load only after their tab 
   assert.match(source, /@if \(tab === 'customers' && business\?\.id\) \{\s*@defer \(when tab === 'customers' && business\?\.id\) \{/);
   assert.match(source, /@if \(tab === 'products' && business\?\.id\) \{\s*@defer \(when tab === 'products' && business\?\.id\) \{/);
   assert.match(source, /@if \(tab === 'invoices'\) \{\s*@defer \(when tab === 'invoices' && business\) \{/);
+});
+
+test('catalog-only product profile hides stock state when inventory is disabled', () => {
+  assert.match(source, /\[inventoryEnabled\]="businessFeatures\?\.features\.inventory\.enabled === true"/);
+  assert.match(productWorkspaceSource, /readonly inventoryEnabled = input\(false\)/);
+  assert.match(productWorkspaceSource, /\[inventoryEnabled\]="inventoryEnabled\(\)"/);
+  assert.match(productProfileSource, /@if \(inventoryEnabled\(\)\)/);
+  assert.match(productProfileSource, /readonly inventoryEnabled = input\(false\)/);
 });
 
 test('new tenants retain the basic workspace when plan-controlled modules are off', () => {
