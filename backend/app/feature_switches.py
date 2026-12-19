@@ -107,13 +107,12 @@ FEATURE_DEFAULTS: dict[str, dict[str, bool]] = {
     "durable_engine": {"small": False, "medium": False, "large": False},
     "transport": {"small": False, "medium": False, "large": False},
     "mcp": {"small": False, "medium": False, "large": False},
-    # Legacy workspaces have no assigned plan. Preserve their established
-    # core invoice, stock and accounting surfaces until an explicit plan or
-    # tenant override governs them. An active assigned plan with a missing
-    # feature entry still resolves OFF in platform_plan_resolution.
-    "invoices": {"small": True, "medium": True, "large": True},
-    "inventory": {"small": True, "medium": True, "large": True},
-    "accounting": {"small": True, "medium": True, "large": True},
+    # These modules are explicitly managed and remain OFF until a tenant
+    # setting or a published assigned plan grants access. Existing core
+    # operations that are not behind these module guards remain unchanged.
+    "invoices": {"small": False, "medium": False, "large": False},
+    "inventory": {"small": False, "medium": False, "large": False},
+    "accounting": {"small": False, "medium": False, "large": False},
 }
 
 # Display labels for the designed refusal (``require_feature``): the
