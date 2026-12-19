@@ -384,6 +384,7 @@ def customer_statement(
     """Build a currency-separated customer statement with SQL-side pagination and balances."""
     try:
         _authorized(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="accounting")
         if from_date is not None and to_date is not None and from_date > to_date:
             raise HTTPException(status_code=422, detail="from_date must be on or before to_date")
         customer = session.scalars(select(Customer).where(
