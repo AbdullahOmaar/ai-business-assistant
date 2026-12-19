@@ -212,6 +212,22 @@ def test_accounting_is_default_closed_and_tenant_override_is_isolated(session):
     assert other_tenant.value.detail == "Accounting is disabled for this business."
 
 
+def test_catalog_kill_switch_beats_platform_legacy_override(session, monkeypatch):
+    from fastapi import HTTPException
+
+    business_id = _business(session)
+    session.get(Business, business_id).legacy_core_access = True
+    session.commit()
+    _set(session, business_id, "catalog.enabled", "true")
+    monkeypatch.setenv("FEATURE_CATALOG_KILL", "1")
+
+    assert is_feature_killed("catalog") is True
+    with pytest.raises(HTTPException) as disabled:
+        require_feature(session, business_id=business_id, feature_key="catalog")
+    assert disabled.value.status_code == 422
+    assert disabled.value.detail == "Product catalog is disabled for this business."
+
+
 def test_accounting_kill_switch_beats_tenant_override(session, monkeypatch):
     from fastapi import HTTPException
 
