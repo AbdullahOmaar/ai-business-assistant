@@ -106,6 +106,7 @@ from app.odoo_settings import (
     CAPABILITY_INVOICE_POST,
     CAPABILITY_PARTNER_CREATE,
     CAPABILITY_PARTNER_UPDATE,
+    CAPABILITY_POS_SALE,
     CAPABILITY_PURCHASE_CREATE,
     CAPABILITY_STOCK_MOVE_CREATE,
     WRITE_CAPABILITIES,
@@ -148,6 +149,13 @@ STOCK_MOVE_CONTRACT: dict[str, dict[str, str]] = {
     model: MODEL_CONTRACTS[model]
     for model in ("stock.move", "product.product")
 }
+#: The cashier sale writes ``pos.order`` + ``pos.order.line`` and
+#: reads ``product.product`` (the line's display name; the price
+#: comes from the approved proposal, never from a live re-read).
+POS_SALE_CONTRACT: dict[str, dict[str, str]] = {
+    model: MODEL_CONTRACTS[model]
+    for model in ("pos.order", "pos.order.line", "product.product")
+}
 
 #: Handshake contract per capability. Unknown capabilities never
 #: reach here (``propose_write`` refuses them first); the mapping
@@ -159,6 +167,7 @@ CONTRACT_FOR_CAPABILITY: dict[str, dict[str, dict[str, str]]] = {
     CAPABILITY_INVOICE_POST: INVOICE_POST_CONTRACT,
     CAPABILITY_PURCHASE_CREATE: PURCHASE_CONTRACT,
     CAPABILITY_STOCK_MOVE_CREATE: STOCK_MOVE_CONTRACT,
+    CAPABILITY_POS_SALE: POS_SALE_CONTRACT,
 }
 
 #: Fields the write path may send on ``res.partner``. Closed list:
@@ -197,6 +206,22 @@ _STOCK_MOVE_READBACK_FIELDS = [
     "location_dest_id",
     "origin",
 ]
+
+#: Fields read back after a cashier sale (plus ``lines``, read
+#: separately per line).
+_POS_ORDER_READBACK_FIELDS = [
+    "state",
+    "amount_total",
+    "amount_tax",
+    "amount_paid",
+    "session_id",
+    "lines",
+]
+_POS_LINE_READBACK_FIELDS = ["product_id", "qty", "price_unit"]
+
+#: Upper bound on a cashier sale's lines: a proposal is reviewed by
+#: a human owner, and an unbounded list is not reviewable.
+_POS_SALE_MAX_LINES = 50
 
 #: Proposal lifetime (the assistant B6 owner decision 2026-11-25).
 PROPOSAL_TTL = timedelta(minutes=5)
@@ -279,6 +304,18 @@ class PurchaseOrderLine:
 
     product_id: int
     name: str
+    quantity: Decimal
+    price_unit: Decimal
+
+
+@dataclass(frozen=True)
+class PosSaleLine:
+    """One line of a cashier sale: a product, a quantity and the
+    unit price the approval binds. The price is REQUIRED in the
+    proposal (never re-read from the product at execution), so the
+    approver sees the exact amount that will be charged."""
+
+    product_id: int
     quantity: Decimal
     price_unit: Decimal
 
@@ -542,6 +579,64 @@ def _validate_payload(capability: str, payload: object) -> dict:
                 "unknown stock move payload keys: " + ", ".join(sorted(unknown))
             )
         return canonical_move
+    if capability == CAPABILITY_POS_SALE:
+        session_id = _positive_odoo_id(
+            payload.get("session_id"), "a POS sale session"
+        )
+        payment_method_id = _positive_odoo_id(
+            payload.get("payment_method_id"), "a POS sale payment method"
+        )
+        raw_lines = payload.get("lines")
+        if not isinstance(raw_lines, list) or not raw_lines:
+            raise OdooWriteError("a POS sale needs at least one line")
+        if len(raw_lines) > _POS_SALE_MAX_LINES:
+            raise OdooWriteError(
+                f"a POS sale holds at most {_POS_SALE_MAX_LINES} lines"
+            )
+        canonical_pos_lines: list[dict[str, object]] = []
+        for line in raw_lines:
+            if not isinstance(line, dict):
+                raise OdooWriteError("a POS sale line must be an object")
+            product_id = _positive_odoo_id(
+                line.get("product_id"), "a POS sale line product"
+            )
+            quantity = _decimal_amount(
+                line.get("quantity"), "a POS sale line quantity"
+            )
+            price = _decimal_amount(
+                line.get("price_unit"), "a POS sale line price"
+            )
+            if quantity <= 0:
+                raise OdooWriteError("a POS sale line quantity must be positive")
+            if price < 0:
+                raise OdooWriteError("a POS sale line price cannot be negative")
+            unknown_line = set(line) - {"product_id", "quantity", "price_unit"}
+            if unknown_line:
+                raise OdooWriteError(
+                    "unknown POS sale line keys: "
+                    + ", ".join(sorted(unknown_line))
+                )
+            canonical_pos_lines.append(
+                {
+                    "product_id": product_id,
+                    "quantity": str(quantity),
+                    "price_unit": str(price),
+                }
+            )
+        unknown = set(payload) - {
+            "session_id",
+            "payment_method_id",
+            "lines",
+        }
+        if unknown:
+            raise OdooWriteError(
+                "unknown POS sale payload keys: " + ", ".join(sorted(unknown))
+            )
+        return {
+            "session_id": session_id,
+            "payment_method_id": payment_method_id,
+            "lines": canonical_pos_lines,
+        }
     raise OdooWriteProposalError(f"unknown write capability '{capability}'")
 
 
@@ -846,6 +941,25 @@ def execute_proposal(
                 ref=payload.get("ref"),
             )
             target_type = "odoo.stock.move"
+        elif proposal.capability == CAPABILITY_POS_SALE:
+            pos_lines = [
+                PosSaleLine(
+                    product_id=int(line["product_id"]),
+                    quantity=Decimal(str(line["quantity"])),
+                    price_unit=Decimal(str(line["price_unit"])),
+                )
+                for line in payload["lines"]
+            ]
+            odoo_id = _create_pos_sale(
+                session,
+                business_id=business_id,
+                client=odoo,
+                actor_subject=actor,
+                session_id=int(payload["session_id"]),
+                payment_method_id=int(payload["payment_method_id"]),
+                lines=pos_lines,
+            )
+            target_type = "odoo.pos.order"
         else:  # pragma: no cover - propose_write refuses unknown
             # capabilities first, so the dispatch is total.
             raise OdooWriteProposalError(
@@ -1512,6 +1626,205 @@ def _create_stock_move(
         summary=(
             f"created draft stock move (odoo id {odoo_id}) for product "
             f"{product_id}, qty {quantity}"
+        ),
+    )
+    return odoo_id
+
+
+def _create_pos_sale(
+    session: Session,
+    *,
+    business_id: UUID,
+    client: OdooClient | None = None,
+    actor_subject: str = "odoo.write",
+    session_id: int,
+    payment_method_id: int,
+    lines: list[PosSaleLine],
+) -> int:
+    """Run one cashier sale on an OPEN point-of-sale session and
+    read it back. Returns the Odoo ``pos.order`` id.
+
+    The order is created with the approved line prices (never a
+    live product re-read), one payment for the exact total, then
+    confirmed with the POS module's own ``action_pos_order_paid``
+    — the same three steps a cashier performs at the till. The
+    session must already be open and the payment method must
+    belong to that session's config: this capability does not open
+    a till session or create payment methods (both are operational
+    setup decisions outside a sale).
+
+    Read-back refuses on any mismatch (state other than ``paid``,
+    a total that differs from the approved sum, a different
+    session, a different line set). As with a stock move, a
+    refusal after the order exists leaves that order in Odoo —
+    the audit row is only written on a verified sale.
+    """
+    if not isinstance(session_id, int) or session_id <= 0:
+        raise OdooWriteError("a POS sale needs a positive session id")
+    if not isinstance(payment_method_id, int) or payment_method_id <= 0:
+        raise OdooWriteError("a POS sale needs a positive payment method id")
+    if not lines:
+        raise OdooWriteError("a POS sale needs at least one line")
+    total = Decimal("0")
+    for line in lines:
+        if line.quantity <= 0:
+            raise OdooWriteError("a POS sale line quantity must be positive")
+        if line.price_unit < 0:
+            raise OdooWriteError("a POS sale line price cannot be negative")
+        total += line.quantity * line.price_unit
+    _require_capability(
+        session, business_id=business_id, capability=CAPABILITY_POS_SALE
+    )
+    odoo = _client_for(
+        session, business_id=business_id, client=client,
+        contract=POS_SALE_CONTRACT,
+    )
+    session_rows = odoo.execute_kw(
+        "pos.session", "read", [[session_id]], {"fields": ["state", "config_id"]}
+    )
+    if not session_rows:
+        raise OdooWriteError(f"POS session {session_id} does not exist in Odoo")
+    if session_rows[0].get("state") != "opened":
+        raise OdooWriteError(
+            f"POS session {session_id} is not open in Odoo "
+            f"(state '{session_rows[0].get('state')}') - a sale needs an open till"
+        )
+    config_ref = session_rows[0].get("config_id")
+    config_id = config_ref[0] if isinstance(config_ref, list) else config_ref
+    if not isinstance(config_id, int):
+        raise OdooWriteError(f"POS session {session_id} has no config in Odoo")
+    config_rows = odoo.execute_kw(
+        "pos.config", "read", [[config_id]], {"fields": ["payment_method_ids"]}
+    )
+    if not config_rows:
+        raise OdooWriteError(f"POS config {config_id} does not exist in Odoo")
+    allowed_methods = config_rows[0].get("payment_method_ids") or []
+    if payment_method_id not in allowed_methods:
+        raise OdooWriteError(
+            f"payment method {payment_method_id} does not belong to the "
+            f"session's point of sale (config {config_id})"
+        )
+    product_ids = [line.product_id for line in lines]
+    products = odoo.execute_kw(
+        "product.product",
+        "read",
+        [product_ids],
+        {"fields": ["display_name"]},
+    )
+    names = {
+        int(row["id"]): str(row.get("display_name") or row["id"])
+        for row in products
+        if row.get("id") is not None
+    }
+    missing = [pid for pid in product_ids if pid not in names]
+    if missing:
+        raise OdooWriteError(
+            "product(s) missing from Odoo: "
+            + ", ".join(str(pid) for pid in missing)
+        )
+    order_vals: dict[str, object] = {
+        "session_id": session_id,
+        "amount_total": float(total),
+        "amount_tax": 0.0,
+        "amount_paid": float(total),
+        "amount_return": 0.0,
+    }
+    odoo_id = int(odoo.execute_write("pos.order", "create", [order_vals]))
+    line_ids: list[int] = []
+    for line in lines:
+        subtotal = line.quantity * line.price_unit
+        line_ids.append(
+            int(
+                odoo.execute_write(
+                    "pos.order.line",
+                    "create",
+                    [
+                        {
+                            "order_id": odoo_id,
+                            "product_id": line.product_id,
+                            "qty": float(line.quantity),
+                            "price_unit": float(line.price_unit),
+                            "price_subtotal": float(subtotal),
+                            "price_subtotal_incl": float(subtotal),
+                            "name": names[line.product_id],
+                            "tax_ids": [(6, 0, [])],
+                        }
+                    ],
+                )
+            )
+        )
+    odoo.execute_write(
+        "pos.payment",
+        "create",
+        [
+            {
+                "pos_order_id": odoo_id,
+                "amount": float(total),
+                "payment_method_id": payment_method_id,
+                "payment_date": _now().strftime("%Y-%m-%d %H:%M:%S"),
+            }
+        ],
+    )
+    odoo.execute_pos_confirm("pos.order", "action_pos_order_paid", [[odoo_id]])
+    rows = odoo.execute_kw(
+        "pos.order", "read", [[odoo_id]], {"fields": _POS_ORDER_READBACK_FIELDS}
+    )
+    if not rows:
+        raise OdooWriteError(f"POS order read-back failed for Odoo id {odoo_id}")
+    row = rows[0]
+    session_back = row.get("session_id")
+    session_back_id = session_back[0] if isinstance(session_back, list) else session_back
+    if (
+        row.get("state") != "paid"
+        or Decimal(str(row.get("amount_total"))) != total
+        or Decimal(str(row.get("amount_paid"))) != total
+        or session_back_id != session_id
+    ):
+        raise OdooWriteError(
+            f"POS order read-back mismatch for Odoo id {odoo_id} "
+            f"(state '{row.get('state')}', total {row.get('amount_total')})"
+        )
+    back_ids = row.get("lines") or []
+    back_lines = odoo.execute_kw(
+        "pos.order.line",
+        "read",
+        [list(back_ids)],
+        {"fields": _POS_LINE_READBACK_FIELDS},
+    )
+    if len(back_lines) != len(lines):
+        raise OdooWriteError(
+            f"POS order {odoo_id} read back {len(back_lines)} line(s), "
+            f"the proposal holds {len(lines)}"
+        )
+
+    def _key_product(row_item: dict) -> int:
+        ref = row_item.get("product_id")
+        return ref[0] if isinstance(ref, list) else int(ref)
+
+    proposed_sorted = sorted(lines, key=lambda item: (item.product_id, item.quantity))
+    back_sorted = sorted(
+        back_lines, key=lambda item: (_key_product(item), Decimal(str(item["qty"])))
+    )
+    for proposed, back in zip(proposed_sorted, back_sorted, strict=False):
+        if (
+            _key_product(back) != proposed.product_id
+            or Decimal(str(back.get("qty"))) != proposed.quantity
+            or Decimal(str(back.get("price_unit"))) != proposed.price_unit
+        ):
+            raise OdooWriteError(
+                f"POS order {odoo_id} line read-back mismatch "
+                f"(product {_key_product(back)})"
+            )
+    _audit(
+        session,
+        business_id=business_id,
+        actor_subject=actor_subject,
+        action="odoo.pos.sale",
+        target_type="odoo.pos.order",
+        target_id=odoo_id,
+        summary=(
+            f"cashier sale on POS session {session_id}: "
+            f"{len(lines)} line(s), total {total}"
         ),
     )
     return odoo_id
