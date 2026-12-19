@@ -44,7 +44,7 @@ try {
   // Force a real browser preflight from the deployed frontend origin to both
   // API surfaces. GET is deliberately read-only; the custom header triggers
   // OPTIONS without minting a demo token or consuming the demo rate limit.
-  const apiBase = (process.env.AIBA_API_BASE || 'https://ai-business-assistant-api.vercel.app').replace(/\\/$/, '');
+  const apiBase = (process.env.AIBA_API_BASE || 'https://ai-business-assistant-api.vercel.app').replace(/\/$/, '');
   const apiCorsChecks = await page.evaluate(async (base) => {
     const results = [];
     for (const path of ['/version', '/api/v1/demo/session']) {
