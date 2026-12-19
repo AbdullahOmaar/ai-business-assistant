@@ -91,9 +91,9 @@ def test_registered_existing_features_keep_their_current_defaults(session):
     # "mcp" (OFF at every tier, gated through the resolver). D7
     # registers "transport" the same way (OFF at every tier, 3A-920).
     assert set(FEATURE_DEFAULTS) == {
-        "hr", "ledger", "byok", "durable_engine", "mcp", "transport", "invoices",
+        "hr", "ledger", "byok", "durable_engine", "mcp", "transport", "invoices", "inventory",
     }
-    for feature_key in ("ledger", "byok", "durable_engine", "mcp", "transport", "invoices"):
+    for feature_key in ("ledger", "byok", "durable_engine", "mcp", "transport", "invoices", "inventory"):
         business_id = _business(session)
         _set(session, business_id, "company.size_tier", "large")
         assert is_feature_enabled(
@@ -121,6 +121,42 @@ def test_invoices_default_closed_and_tenant_override_is_isolated(session):
         require_feature(session, business_id=disabled_business, feature_key="invoices")
     assert other_tenant.value.status_code == 422
     assert other_tenant.value.detail == "Invoices is disabled for this business."
+
+
+def test_inventory_is_default_closed_and_tenant_override_is_isolated(session):
+    from fastapi import HTTPException
+
+    enabled_business = _business(session)
+    disabled_business = _business(session)
+
+    assert is_feature_enabled(
+        session, business_id=enabled_business, feature_key="inventory"
+    ) is False
+    with pytest.raises(HTTPException) as disabled:
+        require_feature(session, business_id=disabled_business, feature_key="inventory")
+    assert disabled.value.status_code == 422
+    assert disabled.value.detail == "Inventory is disabled for this business."
+
+    _set(session, enabled_business, "inventory.enabled", "true")
+    require_feature(session, business_id=enabled_business, feature_key="inventory")
+    with pytest.raises(HTTPException) as other_tenant:
+        require_feature(session, business_id=disabled_business, feature_key="inventory")
+    assert other_tenant.value.status_code == 422
+    assert other_tenant.value.detail == "Inventory is disabled for this business."
+
+
+def test_inventory_kill_switch_beats_tenant_override(session, monkeypatch):
+    business_id = _business(session)
+    _set(session, business_id, "inventory.enabled", "true")
+    assert is_feature_enabled(
+        session, business_id=business_id, feature_key="inventory"
+    ) is True
+    monkeypatch.setenv("FEATURE_INVENTORY_KILL", "1")
+    assert is_feature_killed("inventory") is True
+    with pytest.raises(HTTPException) as disabled:
+        require_feature(session, business_id=business_id, feature_key="inventory")
+    assert disabled.value.status_code == 422
+    assert disabled.value.detail == "Inventory is disabled for this business."
 
 
 def test_override_turns_hr_on_and_off(session):
