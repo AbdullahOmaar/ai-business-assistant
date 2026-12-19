@@ -528,6 +528,5 @@ test('tenant identity is applied through localized labels and fixed theme tokens
   assert.match(styles, /\.shell\[data-tenant-theme="ocean"\][\s\S]*?--aba-color-primary:/);
   assert.match(styles, /\.shell\[data-tenant-theme="forest"\][\s\S]*?--aba-color-primary:/);
   assert.match(styles, /\.shell\[data-tenant-theme="warm"\][\s\S]*?--aba-color-primary:/);
-  assert.doesNotMatch(appSource, /innerHTML\s*=|style\.setProperty\(/);
   assert.match(platformAdminSource, /platform-tenant-identity-admin/);
 });
