@@ -163,7 +163,7 @@ def list_products(business_id: UUID, limit: int = Query(default=50, ge=1, le=200
                   principal: AuthenticatedPrincipal = Depends(get_principal)):
     try:
         _authorized(session, principal, business_id)
-        require_feature(session, business_id=business_id, feature_key="inventory")
+        require_feature(session, business_id=business_id, feature_key="catalog")
         items = session.scalars(select(Product).where(
             Product.business_id == business_id, Product.is_active.is_(True)
         ).order_by(Product.name).offset(offset).limit(limit)).all()
@@ -179,7 +179,7 @@ def get_product(business_id: UUID, product_id: UUID,
                 principal: AuthenticatedPrincipal = Depends(get_principal)):
     try:
         _authorized(session, principal, business_id)
-        require_feature(session, business_id=business_id, feature_key="inventory")
+        require_feature(session, business_id=business_id, feature_key="catalog")
         item = session.scalars(select(Product).where(
             Product.id == product_id, Product.business_id == business_id,
             Product.is_active.is_(True),
@@ -207,7 +207,9 @@ def patch_product(business_id: UUID, product_id: UUID, body: ProductPatch,
                             "second_unit_name", "conversion_factor", "reorder_point"}
         _authorized(session, principal, business_id,
                     owner_only=bool(sensitive_fields.intersection(changes)))
-        require_feature(session, business_id=business_id, feature_key="inventory")
+        require_feature(session, business_id=business_id, feature_key="catalog")
+        if {"is_stock_tracked", "reorder_point"}.intersection(changes):
+            require_feature(session, business_id=business_id, feature_key="inventory")
         item = session.scalars(select(Product).where(
             Product.id == product_id, Product.business_id == business_id,
             Product.is_active.is_(True),
@@ -256,10 +258,7 @@ def patch_product(business_id: UUID, product_id: UUID, body: ProductPatch,
         session.flush()
         return item
     item = _commit(session, op)
-    return _dict(item, ("id", "name", "sku", "description", "unit",
-                        "second_unit_name", "conversion_factor", "unit_price",
-                        "reorder_point",
-                        "is_stock_tracked", "is_active", "created_at"))
+    return _product_dict_with_inventory_visibility(session, business_id, item)
 
 
 @router.delete("/products/{product_id}", status_code=204)
@@ -268,7 +267,7 @@ def deactivate_product(business_id: UUID, product_id: UUID,
                        principal: AuthenticatedPrincipal = Depends(get_principal)):
     def op():
         _authorized(session, principal, business_id, owner_only=True)
-        require_feature(session, business_id=business_id, feature_key="inventory")
+        require_feature(session, business_id=business_id, feature_key="catalog")
         item = session.scalars(select(Product).where(
             Product.id == product_id, Product.business_id == business_id,
             Product.is_active.is_(True),
