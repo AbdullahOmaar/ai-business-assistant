@@ -2,7 +2,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, String, Uuid, func
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, String, Uuid, func, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -24,7 +24,7 @@ class TenantIdentityProfile(Base):
     display_name_en: Mapped[str | None] = mapped_column(String(120), nullable=True)
     brand_mark: Mapped[str] = mapped_column(String(32), nullable=False, default="monogram", server_default="monogram")
     theme_preset: Mapped[str] = mapped_column(String(32), nullable=False, default="modern-hybrid", server_default="modern-hybrid")
-    show_platform_name: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    show_platform_name: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
     updated_by_subject: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
