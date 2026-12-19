@@ -14,6 +14,7 @@ from app.models import (
     AuditEvent,
     Base,
     BusinessMembership,
+    BusinessSetting,
     Customer,
     Invoice,
     InvoiceLine,
@@ -889,6 +890,9 @@ def test_tax_summary_keeps_currencies_separate_and_is_workspace_scoped():
             ))
             session.flush()
             session.add(BusinessMembership(business_id=business_id, user_subject="tax-owner", role=MembershipRole.OWNER))
+            session.add(BusinessSetting(
+                business_id=business_id, setting_key="accounting.enabled", setting_value="true"
+            ))
             session.add_all([
                 Invoice(business_id=business_id, customer_id=None, invoice_number="TAX-EGP-1", status="issued", currency_code="EGP", issue_date=datetime(2026, 10, 5, tzinfo=UTC), subtotal=Decimal("100.00"), tax_total=Decimal("14.00"), discount_total=Decimal("0.00"), total=Decimal("114.00")),
                 Invoice(business_id=business_id, customer_id=None, invoice_number="TAX-EGP-2", status="issued", currency_code="EGP", issue_date=datetime(2026, 10, 15, tzinfo=UTC), subtotal=Decimal("50.00"), tax_total=Decimal("7.00"), discount_total=Decimal("0.00"), total=Decimal("57.00")),
@@ -1237,6 +1241,9 @@ def test_receivables_aging_uses_allocations_and_separates_missing_due_dates():
             session.add(BusinessMembership(
                 business_id=business_id, user_subject="aging-owner", role=MembershipRole.OWNER
             ))
+            session.add(BusinessSetting(
+                business_id=business_id, setting_key="accounting.enabled", setting_value="true"
+            ))
             session.add_all([
                 Invoice(
                     id=paid_invoice_id, business_id=business_id, customer_id=None,
@@ -1530,6 +1537,9 @@ def test_staff_owner_only_route_matrix_and_allowed_read_reports():
                 BusinessMembership(
                     business_id=business_id, user_subject=staff_subject,
                     role=MembershipRole.STAFF,
+                ),
+                BusinessSetting(
+                    business_id=business_id, setting_key="accounting.enabled", setting_value="true"
                 ),
                 Customer(
                     id=customer_id, business_id=business_id,
