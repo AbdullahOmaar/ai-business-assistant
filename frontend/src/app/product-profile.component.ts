@@ -31,9 +31,13 @@ import { AbaSkeletonComponent } from './shared/ui/aba-skeleton.component';
         }
         <div class="product-profile__wide"><span>{{ t('productProfile.description') }}</span><p>{{ record.description || t('productProfile.emptyDescription') }}</p></div>
         <div><span>{{ t('productProfile.price') }}</span><strong class="product-profile__price"><bdi dir="ltr">{{ record.unit_price }} {{ record.currency_code || currencyCode() }}</bdi></strong></div>
-        <div><span>{{ t('productProfile.stock') }}</span><strong class="product-profile__stock">@if (record.is_stock_tracked) { <bdi dir="ltr">{{ record.stock_quantity ?? '—' }}</bdi> } @else { {{ t('productProfile.notTracked') }} }</strong></div>
+        @if (inventoryEnabled()) {
+          <div><span>{{ t('productProfile.stock') }}</span><strong class="product-profile__stock">@if (record.is_stock_tracked) { <bdi dir="ltr">{{ record.stock_quantity ?? '—' }}</bdi> } @else { {{ t('productProfile.notTracked') }} }</strong></div>
+        }
       </section>
-      <p class="product-profile__note">{{ record.is_stock_tracked ? t('productProfile.stockTracked') : t('productProfile.notTracked') }}</p>
+      @if (inventoryEnabled()) {
+        <p class="product-profile__note">{{ record.is_stock_tracked ? t('productProfile.stockTracked') : t('productProfile.notTracked') }}</p>
+      }
     </article>
     } @else {
       <aba-state-message kind="empty" [title]="t('productProfile.emptyTitle')" [description]="t('productProfile.emptyDescription')" />
@@ -50,6 +54,7 @@ export class ProductProfileComponent {
   readonly loading = input(false);
   readonly error = input('');
   readonly currencyCode = input('');
+  readonly inventoryEnabled = input(false);
   readonly edit = output<void>();
   readonly retry = output<void>();
 }
