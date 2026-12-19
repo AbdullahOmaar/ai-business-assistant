@@ -233,8 +233,8 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
                 }
           } @else {
           <header class="topbar">
-            <div class="topbar-identity">@if (tenantIdentity?.display_name_ar || tenantIdentity?.display_name_en || (tenantIdentity && tenantIdentity.brand_mark !== 'monogram')) {
-              <span class="topbar-mark" [attr.data-mark]="tenantIdentity.brand_mark" aria-hidden="true">{{ tenantMarkText }}</span>
+            <div class="topbar-identity">@if (hasCustomTenantIdentity) {
+              <span class="topbar-mark" [attr.data-mark]="tenantIdentity?.brand_mark || 'monogram'" aria-hidden="true">{{ tenantMarkText }}</span>
             } @else {
               <span class="topbar-mark" aria-hidden="true"><svg viewBox="0 0 100 100" aria-hidden="true" focusable="false"><polygon points="68.75,4.73 76.52,23.48 95.27,31.25 87.50,50.00 95.27,68.75 76.52,76.52 68.75,95.27 50.00,87.50 31.25,95.27 23.48,76.52 4.73,68.75 12.50,50.00 4.73,31.25 23.48,23.48 31.25,4.73 50.00,12.50" fill="#FFFFFF"/><rect x="27.25" y="49.00" width="11.5" height="20" rx="3.68" fill="#093A44"/><rect x="44.25" y="35.00" width="11.5" height="34" rx="3.68" fill="#093A44"/><rect x="61.25" y="19.00" width="11.5" height="50" rx="3.68" fill="#F5A623"/><circle cx="67.00" cy="9.80" r="5.17" fill="#F5A623"/></svg></span><span class="topbar-app-name">{{ tenantDisplayName }}</span>
             }
@@ -2110,9 +2110,16 @@ export class AppComponent implements OnInit, OnDestroy {
     }
   }
 
+  get hasCustomTenantIdentity(): boolean {
+    const profile = this.tenantIdentity;
+    return Boolean(profile && (
+      profile.display_name_ar || profile.display_name_en || profile.brand_mark !== 'monogram'
+    ));
+  }
+
   get showPlatformNameTag(): boolean {
-    return Boolean(this.tenantIdentity?.show_platform_name &&
-      (this.tenantIdentity.display_name_ar || this.tenantIdentity.display_name_en));
+    const profile = this.tenantIdentity;
+    return Boolean(profile?.show_platform_name && (profile.display_name_ar || profile.display_name_en));
   }
 
   get accessDenied(): boolean {
