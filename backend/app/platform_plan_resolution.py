@@ -5,6 +5,16 @@ from uuid import UUID
 from sqlalchemy import inspect, or_, select
 from sqlalchemy.orm import Session
 
+from app.models import (
+    PlatformPlan,
+    PlatformPlanAssignment,
+    PlatformPlanFeature,
+    PlatformPlanLimit,
+    PlatformTenantFeatureOverride,
+    PlatformTenantLimitOverride,
+)
+
+
 def _platform_plan_schema_available(session: Session) -> bool:
     """Whether this database has the additive platform-plan schema.
 
@@ -19,15 +29,6 @@ def _platform_plan_schema_available(session: Session) -> bool:
         )
     return bool(session.info[cache_key])
 
-
-from app.models import (
-    PlatformPlan,
-    PlatformPlanAssignment,
-    PlatformPlanFeature,
-    PlatformPlanLimit,
-    PlatformTenantFeatureOverride,
-    PlatformTenantLimitOverride,
-)
 
 
 def current_plan_assignment(session: Session, *, business_id: UUID) -> PlatformPlanAssignment | None:
