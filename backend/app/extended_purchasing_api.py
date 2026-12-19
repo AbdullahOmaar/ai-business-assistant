@@ -23,6 +23,7 @@ from app import byok_keys
 from app.core_features_api import _day_bounds
 from app.dependencies import get_principal, get_session
 from app.feature_switches import require_feature
+from app.feature_switches import require_feature
 from app.domain_rules import money
 from app.extended_common import (
     ZERO,
@@ -171,6 +172,7 @@ def report_tax_summary(
     """Summarize saved tax totals from issued invoices, separated by currency."""
     try:
         _authorized(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="accounting")
     except AuthorizationError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     if start_date and end_date and start_date > end_date:
