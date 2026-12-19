@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
 from starlette.testclient import TestClient
 
-from app.cors import parse_allowed_origins, parse_origin_regex
+from app.cors import cors_settings, parse_allowed_origins, parse_origin_regex
 
 PROJECT_ALIAS_REGEX = r"https://ai-business-assistant-web[a-z0-9-]*\.vercel\.app"
 
@@ -88,3 +88,57 @@ def test_unlisted_origin_preflight_is_refused() -> None:
     )
     assert refused.status_code == 400
     assert "access-control-allow-origin" not in refused.headers
+
+def test_first_party_cloudflare_origins_are_exact_and_not_a_wildcard(monkeypatch) -> None:
+    monkeypatch.delenv("CORS_ALLOWED_ORIGINS", raising=False)
+    monkeypatch.delenv("CORS_ALLOWED_ORIGIN_REGEX", raising=False)
+    origins, origin_regex = cors_settings()
+
+    stable_demo = "https://ai-business-assistant-web.pages.dev"
+    branch_preview = "https://aiba-platform-tenant-identit.ai-business-assistant-web.pages.dev"
+    assert stable_demo in origins
+    assert branch_preview in origins
+    assert origin_regex is None
+
+    client = _client(origins, origin_regex)
+    for origin in (stable_demo, branch_preview):
+        response = client.options(
+            "/health",
+            headers={
+                "Origin": origin,
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "content-type",
+            },
+        )
+        assert response.status_code == 200
+        assert response.headers["access-control-allow-origin"] == origin
+
+    # No sibling Pages preview or lookalike host is implicitly trusted.
+    for origin in (
+        "https://another-branch.ai-business-assistant-web.pages.dev",
+        "https://ai-business-assistant-web.pages.dev.attacker.example",
+        "http://ai-business-assistant-web.pages.dev",
+    ):
+        response = client.options(
+            "/health",
+            headers={
+                "Origin": origin,
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "content-type",
+            },
+        )
+        assert response.status_code == 400
+        assert "access-control-allow-origin" not in response.headers
+
+
+def test_operator_exact_origins_are_merged_without_duplicates(monkeypatch) -> None:
+    monkeypatch.setenv(
+        "CORS_ALLOWED_ORIGINS",
+        "https://ai-business-assistant-web.pages.dev,https://tenant.example",
+    )
+    monkeypatch.delenv("CORS_ALLOWED_ORIGIN_REGEX", raising=False)
+    origins, _ = cors_settings()
+
+    assert origins.count("https://ai-business-assistant-web.pages.dev") == 1
+    assert "https://aiba-platform-tenant-identit.ai-business-assistant-web.pages.dev" in origins
+    assert "https://tenant.example" in origins
