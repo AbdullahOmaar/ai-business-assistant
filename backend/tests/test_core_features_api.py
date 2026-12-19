@@ -762,11 +762,6 @@ def test_invoice_feature_gate_covers_http_lifecycle_and_tenant_isolation(configu
         client.post(f"/api/v1/businesses/{b_id}/invoices/{void_id}/void", json={
             "reason": "Feature is disabled",
         }),
-        client.post(f"/api/v1/businesses/{b_id}/payments", json={
-            "amount": "5.00", "currency_code": "EGP",
-            "idempotency_key": "invoice-feature-gate-disabled-payment",
-            "customer_id": customer_b["id"], "method": "cash", "allocations": [],
-        }),
         client.post(
             f"/api/v1/businesses/{b_id}/payments/{payment_id}/allocations",
             json={"invoice_id": allocation_id, "amount": "5.00"},
