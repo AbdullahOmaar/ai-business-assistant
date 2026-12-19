@@ -12,6 +12,7 @@ from app.models import (
     Base,
     Business,
     BusinessMembership,
+    BusinessSetting,
     InvoiceLine,
     MembershipRole,
     SalesReturn,
@@ -43,6 +44,10 @@ def return_workspace():
         session.add(BusinessMembership(
             business_id=business.id, user_subject="return-user",
             role=MembershipRole.OWNER,
+        ))
+        session.add(BusinessSetting(
+            business_id=business.id, setting_key="invoices.enabled",
+            setting_value="true",
         ))
         session.commit()
         yield engine, business.id, AuthenticatedPrincipal(subject="return-user")
