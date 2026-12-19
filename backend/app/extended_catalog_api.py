@@ -273,6 +273,8 @@ def deactivate_product(business_id: UUID, product_id: UUID,
         ).with_for_update()).one_or_none()
         if item is None:
             raise HTTPException(status_code=404, detail="Product not found")
+        if item.is_stock_tracked:
+            require_feature(session, business_id=business_id, feature_key="inventory")
         item.is_active = False
         session.add(AuditEvent(business_id=business_id, actor_subject=principal.subject,
             action="product.deactivated", target_type="product", target_id=str(item.id)))
