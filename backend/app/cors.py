@@ -1,22 +1,17 @@
 """CORS origin policy for the API.
 
-Two independent allowlists:
+The policy combines exact first-party Cloudflare Pages origins with two
+operator-owned environment settings:
 
-* ``CORS_ALLOWED_ORIGINS`` — exact origins, comma-separated (unchanged).
-* ``CORS_ALLOWED_ORIGIN_REGEX`` — one regular expression matched against the
-  whole ``Origin`` header.
+* ``CORS_ALLOWED_ORIGINS`` — additional exact origins, comma-separated.
+* ``CORS_ALLOWED_ORIGIN_REGEX`` — optional regex for the Vercel project
+  alias family, matched against the whole ``Origin`` header.
 
-The regex exists because the frontend's origin is not stable: it changes when
-the Vercel project is re-created, renamed, or served from a preview URL
-(``ai-business-assistant-web-<suffix>-<team>.vercel.app``). An origin that is
-missing from the exact list gets HTTP 400 on every preflight, the browser then
-blocks every API call, and the signed-in user sees the app's "cannot reach the
-data server" state instead of a working workspace. Allowing the project's own
-alias family once keeps previews and re-created projects usable without
-pinning each hostname.
-
-Both values stay operator-owned environment settings; no origin is baked into
-code.
+The stable demo and the current PR preview are explicit literal origins below.
+Other Pages previews are not implicitly trusted; operators must add each
+required origin to ``CORS_ALLOWED_ORIGINS``. The regex is optional and is
+not a wildcard origin. No ``*`` origin is accepted, and credentials remain
+enabled only for origins admitted by these allowlists.
 """
 from __future__ import annotations
 
@@ -26,7 +21,7 @@ ORIGINS_ENV = "CORS_ALLOWED_ORIGINS"
 ORIGIN_REGEX_ENV = "CORS_ALLOWED_ORIGIN_REGEX"
 
 # Exact first-party Cloudflare Pages origins used by the stable demo and the
-# current protected PR preview. These are literal origins, not a wildcard or
+# current PR preview. These are literal origins, not a wildcard or
 # a suffix match; every other preview must be added through the operator-owned
 # CORS_ALLOWED_ORIGINS setting before it can call the API from a browser.
 FIRST_PARTY_EXACT_ORIGINS = (
