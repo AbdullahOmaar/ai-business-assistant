@@ -2510,7 +2510,8 @@
         "mcp": "تكامل MCP",
         "invoices": "الفواتير",
         "inventory": "المخزون",
-        "accounting": "المحاسبة"
+        "accounting": "المحاسبة",
+        "catalog": "كتالوج المنتجات"
       },
       "nav": "الباقات",
       "announcement": "إدارة الباقات والاستحقاقات"
