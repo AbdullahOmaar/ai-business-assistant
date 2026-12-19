@@ -1023,6 +1023,7 @@ def dashboard(business_id: UUID, start_date: date | None = None, end_date: date 
     try:
         membership = _authorize(session, principal, business_id)
         require_feature(session, business_id=business_id, feature_key="accounting")
+        require_feature(session, business_id=business_id, feature_key="invoices")
     except AuthorizationError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     timezone_name = _business_timezone(session, business_id)
@@ -1103,6 +1104,7 @@ def profit_loss(
     try:
         membership = _authorize(session, principal, business_id)
         require_feature(session, business_id=business_id, feature_key="accounting")
+        require_feature(session, business_id=business_id, feature_key="invoices")
     except AuthorizationError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 
