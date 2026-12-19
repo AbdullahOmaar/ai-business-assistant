@@ -2477,7 +2477,6 @@ export class AppComponent implements OnInit, OnDestroy {
       const featureSnapshot = await this.api.features(id).catch(() => null);
       const invoicesEnabled = featureSnapshot?.features.invoices?.enabled ?? false;
       const catalogEnabled = featureSnapshot?.features.catalog?.enabled ?? false;
-      const inventoryEnabled = featureSnapshot?.features.inventory?.enabled ?? false;
       const accountingEnabled = featureSnapshot?.features.accounting?.enabled ?? false;
       const paymentsRequest = this.canAccessTab('payments') && accountingEnabled && invoicesEnabled ? this.api.payments(id) : Promise.resolve([]);
       // 3A-256 C6: lazy generation on workspace load — the due summary is
