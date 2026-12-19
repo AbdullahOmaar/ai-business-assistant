@@ -832,6 +832,7 @@ def test_accounting_routes_are_default_closed_and_tenant_isolated(configured_cli
     for response in [
         client.get(f"{disabled_base}/cashbox/balance"),
         client.get(f"{disabled_base}/profit-loss"),
+        client.post(f"{disabled_base}/payments", json=payment_payload),
         client.post(f"{disabled_base}/expenses", json=expense_payload),
         client.post(f"{disabled_base}/cashbox/entries", json=cashbox_payload),
     ]:
