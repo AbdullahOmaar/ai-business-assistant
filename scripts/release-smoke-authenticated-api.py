@@ -112,6 +112,20 @@ def main() -> None:
                 f"AIBA candidate smoke other {run_suffix}", headers_other
             )
 
+            # New workspaces start with invoices disabled. The smoke is
+            # explicitly testing invoice CRUD, so opt in through the same
+            # owner-only, audited settings API used by the real workspace.
+            invoice_enable = client.put(
+                f"/api/v1/businesses/{owner_business_id}/settings/invoices.enabled",
+                headers=headers_owner,
+                json={"setting_value": "true"},
+            )
+            if invoice_enable.status_code != 200:
+                fail(
+                    "Owner could not explicitly enable invoices for the "
+                    f"synthetic smoke workspace: HTTP {invoice_enable.status_code}."
+                )
+
             owner_workspaces = client.get("/api/v1/businesses", headers=headers_owner)
             other_workspaces = client.get("/api/v1/businesses", headers=headers_other)
             if owner_workspaces.status_code != 200 or {
