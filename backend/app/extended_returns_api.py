@@ -15,6 +15,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Session
 
 from app.dependencies import get_principal, get_session
+from app.feature_switches import require_feature
 from app.domain_rules import discounted_return_line_total, money, validate_return_amount
 from app.extended_common import (
     ZERO,
@@ -183,6 +184,15 @@ def approve_sales_return(business_id: UUID, return_id: UUID,
             InvoiceLine.invoice_id == invoice.id,
             InvoiceLine.business_id == business_id,
         ).order_by(InvoiceLine.id)).all()
+        tracked_product_ids = {
+            row.product_id for row in discount_allocation_lines if row.product_id is not None
+        }
+        if tracked_product_ids and session.scalar(select(func.count()).select_from(Product).where(
+            Product.business_id == business_id,
+            Product.id.in_(tracked_product_ids),
+            Product.is_stock_tracked.is_(True),
+        )):
+            require_feature(session, business_id=business_id, feature_key="inventory")
         invoice_lines = {}
         for invoice_line_id, requested in sorted(
             requested_by_line.items(), key=lambda item: str(item[0])
