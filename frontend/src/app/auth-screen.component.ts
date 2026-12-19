@@ -136,6 +136,7 @@ import { AbaStateMessageComponent } from './shared/ui/aba-state-message.componen
 .demo-login-icon{font-size:19px}
 .demo-login-arrow{margin-inline-start:auto;font-size:18px}
 .demo-login-note{margin:7px 0 0!important;text-align:center;font-size:10px!important;color:var(--aba-color-text-tertiary,#64748b)!important}
+/* Keep secondary auth actions aligned with the approved Modern Hybrid tokens. */
 .auth-card .text-button{display:flex;align-items:center;justify-content:center;width:fit-content;max-width:100%;min-height:44px;margin:6px auto 0;padding:10px 14px;border:0;border-radius:10px;background:transparent;color:var(--aba-color-primary,#0f766e);font:inherit;font-size:13px;font-weight:700;cursor:pointer;transition:background .18s ease,color .18s ease}
 .auth-card .text-button:hover{background:var(--aba-color-primary-soft,#ecfdf5)}
 .auth-card .text-button:focus-visible{outline:3px solid var(--aba-color-primary,#0f766e);outline-offset:2px}
