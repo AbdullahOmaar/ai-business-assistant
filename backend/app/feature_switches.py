@@ -244,6 +244,13 @@ def is_feature_enabled(session: Session, *, business_id: UUID, feature_key: str)
         raise ValueError(f"Unregistered feature key: {feature_key!r}")
     if is_feature_killed(feature_key):
         return False
+    # Inventory is an extension of the product catalogue, never a standalone
+    # product master. A plan/override cannot expose stock operations when the
+    # tenant has no catalogue entitlement.
+    if feature_key == "inventory" and not is_feature_enabled(
+        session, business_id=business_id, feature_key="catalog"
+    ):
+        return False
     # Only an explicit Platform Admin override may supersede the plan.
     platform_override = tenant_feature_override(
         session, business_id=business_id, feature_key=feature_key
