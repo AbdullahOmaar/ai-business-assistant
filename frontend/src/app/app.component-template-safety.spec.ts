@@ -1994,14 +1994,15 @@ test('inline customer, product and invoice workspaces load only after their tab 
 test('new tenants retain the basic workspace when plan-controlled modules are off', () => {
   assert.match(inventoryApiSource, /invoices: BusinessFeatureState/);
   assert.match(inventoryApiSource, /inventory: BusinessFeatureState/);
+  assert.match(inventoryApiSource, /catalog: BusinessFeatureState/);
   assert.match(inventoryApiSource, /accounting: BusinessFeatureState/);
   assert.match(source, /this\.api\.features\(id\)/);
   assert.match(source, /accountingEnabled && invoicesEnabled \? this\.api\.dashboard\(id\) : Promise\.resolve\(null\)/);
-  assert.match(source, /inventoryEnabled \? this\.api\.products\(id\) : Promise\.resolve\(\[\]\)/);
+  assert.match(source, /catalogEnabled \? this\.api\.products\(id\) : Promise\.resolve\(\[\]\)/);
   assert.match(source, /invoicesEnabled \? this\.api\.invoices\(id\) : Promise\.resolve\(\[\]\)/);
   assert.match(source, /isModuleTabAvailable\(tab: Tab\)/);
   assert.match(moduleAccessSource, /invoices: \['invoices'\]/);
-  assert.match(moduleAccessSource, /products: \['inventory'\]/);
+  assert.match(moduleAccessSource, /products: \['catalog'\]/);
   assert.match(moduleAccessSource, /expenses: \['accounting'\]/);
   assert.match(moduleAccessSource, /payments: \['accounting', 'invoices'\]/);
   assert.match(moduleAccessSource, /reports: \['accounting', 'invoices'\]/);
@@ -2020,7 +2021,9 @@ test('new tenants retain the basic workspace when plan-controlled modules are of
   assert.match(source, /@if \(isModuleTabAvailable\(tab\)\)/);
   assert.match(source, /aba-state-message kind="info"/);
   assert.match(source, /invoicesEnabled = featureSnapshot\?\.features\.invoices\?\.enabled \?\? false/);
+  assert.match(source, /catalogEnabled = featureSnapshot\?\.features\.catalog\?\.enabled \?\? false/);
   assert.match(source, /inventoryEnabled = featureSnapshot\?\.features\.inventory\?\.enabled \?\? false/);
+  assert.match(source, /@if \(businessFeatures\?\.features\.inventory\.enabled === true\)/);
   assert.match(source, /accountingEnabled = featureSnapshot\?\.features\.accounting\?\.enabled \?\? false/);
   assert.match(source, /featureResolutionUnavailable = featureSnapshot === null/);
   assert.match(source, /featureResolutionUnavailable \?/);
