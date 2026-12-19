@@ -25,6 +25,15 @@ import os
 ORIGINS_ENV = "CORS_ALLOWED_ORIGINS"
 ORIGIN_REGEX_ENV = "CORS_ALLOWED_ORIGIN_REGEX"
 
+# Exact first-party Cloudflare Pages origins used by the stable demo and the
+# current protected PR preview. These are literal origins, not a wildcard or
+# a suffix match; every other preview must be added through the operator-owned
+# CORS_ALLOWED_ORIGINS setting before it can call the API from a browser.
+FIRST_PARTY_EXACT_ORIGINS = (
+    "https://ai-business-assistant-web.pages.dev",
+    "https://aiba-platform-tenant-identit.ai-business-assistant-web.pages.dev",
+)
+
 
 def parse_allowed_origins(raw: str | None) -> list[str]:
     """Split the exact-origin list; blanks are dropped and trailing slashes removed."""
@@ -41,8 +50,8 @@ def parse_origin_regex(raw: str | None) -> str | None:
 
 
 def cors_settings() -> tuple[list[str], str | None]:
-    """Read both allowlists from the environment."""
-    return (
-        parse_allowed_origins(os.getenv(ORIGINS_ENV)),
-        parse_origin_regex(os.getenv(ORIGIN_REGEX_ENV)),
-    )
+    """Read operator allowlists plus the two exact first-party demo origins."""
+    configured = parse_allowed_origins(os.getenv(ORIGINS_ENV))
+    # Keep first-party origins explicit and deduplicate without changing order.
+    exact_origins = list(dict.fromkeys((*FIRST_PARTY_EXACT_ORIGINS, *configured)))
+    return exact_origins, parse_origin_regex(os.getenv(ORIGIN_REGEX_ENV))
