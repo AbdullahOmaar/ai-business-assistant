@@ -25,6 +25,7 @@ from app.ledger_period_locks import (
 )
 from app.models import Product, StockMovementIdempotency
 from app.feature_switches import require_feature
+from app.feature_switches import require_feature
 from app.security import (
     AuthenticatedPrincipal,
     AuthorizationError,
@@ -487,6 +488,7 @@ def lock_ledger_period(business_id: UUID, body: PeriodLockCreate,
     posting — and any reversal — dated inside the period."""
     def op():
         _require_owner(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="accounting")
         return lock_period(
             session, business_id=business_id,
             period=parse_period(body.period),
@@ -512,6 +514,7 @@ def unlock_ledger_period(business_id: UUID, period: str,
     that is not locked is a designed 422."""
     def op():
         _require_owner(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="accounting")
         return unlock_period(
             session, business_id=business_id,
             period=parse_period(period),
