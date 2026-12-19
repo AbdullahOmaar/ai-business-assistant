@@ -3,7 +3,16 @@ import { chromium } from 'playwright';
 
 const origin = (process.env.AIBA_LIVE_WEB_URL || 'https://ai-business-assistant-web-three.vercel.app').replace(/\/$/, '');
 const expectedCommit = (process.env.AIBA_EXPECTED_COMMIT || process.env.GITHUB_SHA || '').slice(0, 12);
-if (!/^[a-f0-9]{12}$/.test(expectedCommit)) throw new Error('GITHUB_SHA is missing or invalid');
+if (!/^[a-f0-9]{12}$/.test(expectedCommit)) throw new Error('AIBA_EXPECTED_COMMIT is missing or invalid');
+const accessId = process.env.CF_ACCESS_CLIENT_ID || '';
+const accessSecret = process.env.CF_ACCESS_CLIENT_SECRET || '';
+if (Boolean(accessId) !== Boolean(accessSecret)) {
+  throw new Error('Both CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET must be configured together.');
+}
+const accessHeaders = accessId ? {
+  'CF-Access-Client-Id': accessId,
+  'CF-Access-Client-Secret': accessSecret,
+} : {};
 
 // The workflow's preceding curl gate already verifies the exact deployed service-worker commit.
 
@@ -14,6 +23,16 @@ try {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
   const consoleErrors = [];
   page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()); });
+  if (Object.keys(accessHeaders).length) {
+    await page.route('**/*', async route => {
+      const requestUrl = new URL(route.request().url());
+      if (requestUrl.origin === origin) {
+        await route.continue({ headers: { ...route.request().headers(), ...accessHeaders } });
+      } else {
+        await route.continue();
+      }
+    });
+  }
   const pageResponse = await page.goto(origin, { waitUntil: 'domcontentloaded', timeout: 60_000 });
   if (!pageResponse || pageResponse.status() !== 200) throw new Error(`Browser navigation failed: ${pageResponse?.status() ?? 'no response'}`);
   await page.locator('.version-pill').waitFor({ state: 'visible', timeout: 60_000 });
