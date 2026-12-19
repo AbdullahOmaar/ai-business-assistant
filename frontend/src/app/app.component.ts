@@ -745,7 +745,7 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
                                 } @else if (invoice.status === 'issued') {
                                   <button class="secondary" type="button" (click)="printInvoice(invoice)" [disabled]="loading">{{ t('ui.m_qskvru') }}</button>
                                   @if (business?.role === 'owner') {
-                                    @if (hasOutstandingBalance(invoice)) { <button class="secondary" type="button" (click)="payInvoice(invoice)" [disabled]="loading">{{ t('ui.m_1r6bzbj') }}</button> }
+                                    @if (hasOutstandingBalance(invoice) && isModuleTabAvailable('payments')) { <button class="secondary" type="button" (click)="payInvoice(invoice)" [disabled]="loading">{{ t('ui.m_1r6bzbj') }}</button> }
                                     <button class="secondary danger" type="button" (click)="requestInvoiceVoid(invoice, $event)" [disabled]="loading">{{ t('ui.m_lnwycg') }}</button>
                                   }
                                 }
@@ -822,7 +822,7 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
                           } @else if (invoice.status === 'issued') {
                             <button class="secondary" type="button" (click)="printInvoice(invoice)" [disabled]="loading">{{ t('ui.m_qskvru') }}</button>
                             @if (business?.role === 'owner') {
-                              @if (hasOutstandingBalance(invoice)) { <button class="secondary" type="button" (click)="payInvoice(invoice)" [disabled]="loading">{{ t('ui.m_1r6bzbj') }}</button> }
+                              @if (hasOutstandingBalance(invoice) && isModuleTabAvailable('payments')) { <button class="secondary" type="button" (click)="payInvoice(invoice)" [disabled]="loading">{{ t('ui.m_1r6bzbj') }}</button> }
                               <button class="secondary danger" type="button" (click)="requestInvoiceVoid(invoice, $event)" [disabled]="loading">{{ t('ui.m_lnwycg') }}</button>
                             }
                           }
@@ -858,6 +858,7 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
                     [statusTone]="invoiceCardStatusTone(selectedInvoiceForDetails)"
                     [statusLabel]="invoiceCardStatusLabel(selectedInvoiceForDetails)"
                     [hasOutstanding]="hasOutstandingBalance(selectedInvoiceForDetails)"
+                     [paymentsAvailable]="isModuleTabAvailable('payments')"
                     [transportUnitName]="transportUnitName"
                     (close)="closeInvoiceDetails()"
                     (edit)="editInvoiceFromDetails()"
@@ -4418,6 +4419,11 @@ export class AppComponent implements OnInit, OnDestroy {
   }
 
   payInvoice(invoice: Invoice): void {
+    if (!this.isModuleTabAvailable('payments')) {
+      this.invoiceMessage = this.t(this.featureResolutionUnavailable ? 'ui.moduleStatusUnavailable' : 'ui.moduleComingSoon');
+      this.invoiceMessageKind = 'info';
+      return;
+    }
     if (this.paymentLoading || this.paymentRetryPending) {
       this.error = this.t('ui.m_1c87pqx');
       return;
@@ -4445,6 +4451,11 @@ export class AppComponent implements OnInit, OnDestroy {
 
 
   async createPayment(): Promise<void> {
+    if (!this.isModuleTabAvailable('payments')) {
+      this.paymentMessage = this.t(this.featureResolutionUnavailable ? 'ui.moduleStatusUnavailable' : 'ui.moduleComingSoon');
+      this.paymentMessageKind = 'info';
+      return;
+    }
     const businessSnapshot = this.business;
     if (!businessSnapshot || businessSnapshot.role !== 'owner' || !this.signedIn || !this.currentAuthUid || this.paymentLoading) return;
     const businessId = businessSnapshot.id;
