@@ -82,6 +82,7 @@ def post_pricing_rule(business_id: UUID, body: PricingRuleInput,
                       principal: AuthenticatedPrincipal = Depends(get_principal)):
     def op():
         _authorized(session, principal, business_id, owner_only=True)
+        require_feature(session, business_id=business_id, feature_key="invoices")
         rule = PricingRule(business_id=business_id, name=body.name.strip(),
                            rule_type=body.rule_type, rate=body.rate, is_active=True)
         session.add(rule)
