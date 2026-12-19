@@ -343,6 +343,9 @@ def test_inventory_feature_gate_blocks_reads_and_writes_without_side_effects(inv
         client.get(f"{base}/low-stock"),
         client.get(f"{base}/inventory/movements"),
         client.get(f"{base}/purchase-orders"),
+        client.get(f"{base}/purchase-orders/{count_id}"),
+        client.get(f"{base}/purchase-orders/{count_id}/receipts"),
+        client.get(f"{base}/purchase-orders/{count_id}/activity"),
     ]
     for response in reads:
         assert response.status_code == 422, response.text
@@ -370,6 +373,12 @@ def test_inventory_feature_gate_blocks_reads_and_writes_without_side_effects(inv
             "lines": [{"product_id": product["id"], "quantity": "1", "unit_cost": "2"}],
         }),
         client.post(f"{base}/purchase-orders/{count_id}/duplicate"),
+        client.put(f"{base}/purchase-orders/{count_id}", json={
+            "supplier_id": str(uuid4()), "order_number": "BLOCKED-EDIT",
+            "currency_code": "EGP",
+            "lines": [{"product_id": product["id"], "quantity": "1", "unit_cost": "2"}],
+        }),
+        client.post(f"{base}/purchase-orders/{count_id}/cancel"),
         client.post(f"{base}/purchase-orders/{count_id}/receive", headers={
             "Idempotency-Key": str(uuid4()),
         }, json={"lines": [{"line_id": str(uuid4()), "quantity": "1"}]}),
