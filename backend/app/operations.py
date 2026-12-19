@@ -9,6 +9,7 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.feature_switches import require_feature
 from app.domain_rules import (
     discounted_return_line_total,
     money,
@@ -58,6 +59,7 @@ def receive_purchase_order(
 ) -> PurchaseOrder:
     """Receive quantities against an approved order and record stock ledger events."""
     _authorize(session, principal, business_id, owner_only=True)
+    require_feature(session, business_id=business_id, feature_key="inventory")
     order = session.scalars(select(PurchaseOrder).where(
         PurchaseOrder.id == purchase_order_id,
         PurchaseOrder.business_id == business_id,
@@ -137,6 +139,15 @@ def approve_sales_return(
     discount_allocation_values = [
         (str(row.id), row.line_total) for row in invoice_lines_for_allocation
     ]
+    tracked_product_ids = {
+        row.product_id for row in invoice_lines_for_allocation if row.product_id is not None
+    }
+    if tracked_product_ids and session.scalar(select(func.count()).select_from(Product).where(
+        Product.business_id == business_id,
+        Product.id.in_(tracked_product_ids),
+        Product.is_stock_tracked.is_(True),
+    )):
+        require_feature(session, business_id=business_id, feature_key="inventory")
 
     # Validate aggregate quantity and amount per source line, including duplicate
     # rows within this draft return, before recording any stock movements.
