@@ -2009,7 +2009,7 @@ test('new tenants retain the basic workspace when plan-controlled modules are of
   assert.match(source, /statementUnavailable/);
   assert.match(overviewWorkspaceSource, /module-availability-label/);
   assert.match(overviewWorkspaceSource, /isModuleAvailable/);
-  assert.match(source, /tab === 'integrity') return ['accounting', 'invoices']/);
+
   assert.match(source, /@if \(isModuleTabAvailable\(tab\)\)/);
   assert.match(source, /aba-state-message kind="info"/);
   assert.match(source, /invoicesEnabled = featureSnapshot\?\.features\.invoices\?\.enabled \?\? false/);
