@@ -2,16 +2,18 @@
 2026-11-30; built with C7, 3A-257): registry + resolver tests.
 
 Covered: the size tier defaults to small and falls back to small on
-an unparsable value; HR (and the other registered features) default
-OFF at every tier; a per-business ``<feature>.enabled`` override
-beats the tier default in both directions; an unregistered feature
-key is a programming error (ValueError), never a silent answer.
+an unparsable value; registered features default OFF at every tier;
+legacy core-module settings are honored only for migration-grandfathered
+tenants, while new tenants cannot self-enable invoices/inventory/accounting/catalog;
+an unregistered feature key is a programming error (ValueError).
 """
 from __future__ import annotations
 
 import uuid
 
 import pytest
+
+pytestmark = pytest.mark.new_tenant
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -91,14 +93,191 @@ def test_registered_existing_features_keep_their_current_defaults(session):
     # "mcp" (OFF at every tier, gated through the resolver). D7
     # registers "transport" the same way (OFF at every tier, 3A-920).
     assert set(FEATURE_DEFAULTS) == {
-        "hr", "ledger", "byok", "durable_engine", "mcp", "transport",
+        "hr", "ledger", "byok", "durable_engine", "mcp", "transport", "invoices", "inventory", "accounting", "catalog",
     }
-    for feature_key in ("ledger", "byok", "durable_engine", "mcp", "transport"):
+    for feature_key in ("ledger", "byok", "durable_engine", "mcp", "transport", "invoices", "inventory", "accounting", "catalog"):
         business_id = _business(session)
         _set(session, business_id, "company.size_tier", "large")
         assert is_feature_enabled(
             session, business_id=business_id, feature_key=feature_key
         ) is False
+
+
+def test_invoices_default_closed_and_tenant_override_is_isolated(session):
+    from fastapi import HTTPException
+
+    enabled_business = _business(session)
+    disabled_business = _business(session)
+
+    assert is_feature_enabled(
+        session, business_id=enabled_business, feature_key="invoices"
+    ) is False
+    with pytest.raises(HTTPException) as disabled:
+        require_feature(session, business_id=disabled_business, feature_key="invoices")
+    assert disabled.value.status_code == 422
+    assert disabled.value.detail == "Invoices is disabled for this business."
+
+    _set(session, enabled_business, "invoices.enabled", "true")
+    # A new tenant cannot self-grant through a raw legacy setting.
+    assert is_feature_enabled(session, business_id=enabled_business, feature_key="invoices") is False
+    session.get(Business, enabled_business).legacy_core_access = True
+    session.commit()
+    assert is_feature_enabled(session, business_id=enabled_business, feature_key="invoices") is True
+    require_feature(session, business_id=enabled_business, feature_key="invoices")
+    with pytest.raises(HTTPException) as other_tenant:
+        require_feature(session, business_id=disabled_business, feature_key="invoices")
+    assert other_tenant.value.status_code == 422
+    assert other_tenant.value.detail == "Invoices is disabled for this business."
+
+
+def test_inventory_is_default_closed_and_tenant_override_is_isolated(session):
+    from fastapi import HTTPException
+
+    enabled_business = _business(session)
+    disabled_business = _business(session)
+
+    assert is_feature_enabled(
+        session, business_id=enabled_business, feature_key="inventory"
+    ) is False
+    with pytest.raises(HTTPException) as disabled:
+        require_feature(session, business_id=disabled_business, feature_key="inventory")
+    assert disabled.value.status_code == 422
+    assert disabled.value.detail == "Inventory is disabled for this business."
+
+    _set(session, enabled_business, "inventory.enabled", "true")
+    assert is_feature_enabled(session, business_id=enabled_business, feature_key="inventory") is False
+    session.get(Business, enabled_business).legacy_core_access = True
+    session.commit()
+    assert is_feature_enabled(session, business_id=enabled_business, feature_key="inventory") is True
+    require_feature(session, business_id=enabled_business, feature_key="inventory")
+    with pytest.raises(HTTPException) as other_tenant:
+        require_feature(session, business_id=disabled_business, feature_key="inventory")
+    assert other_tenant.value.status_code == 422
+    assert other_tenant.value.detail == "Inventory is disabled for this business."
+
+
+def test_inventory_requires_catalog_entitlement(session):
+    from fastapi import HTTPException
+
+    business_id = _business(session)
+    session.get(Business, business_id).legacy_core_access = True
+    session.commit()
+    _set(session, business_id, "inventory.enabled", "true")
+    _set(session, business_id, "catalog.enabled", "false")
+
+    assert is_feature_enabled(session, business_id=business_id, feature_key="inventory") is False
+    with pytest.raises(HTTPException) as disabled:
+        require_feature(session, business_id=business_id, feature_key="inventory")
+    assert disabled.value.status_code == 422
+    assert disabled.value.detail == "Inventory is disabled for this business."
+
+    _set(session, business_id, "catalog.enabled", "true")
+    assert is_feature_enabled(session, business_id=business_id, feature_key="inventory") is True
+    require_feature(session, business_id=business_id, feature_key="inventory")
+
+
+def test_catalog_is_default_closed_independent_from_inventory_and_tenant_isolated(session):
+    from fastapi import HTTPException
+
+    new_tenant = _business(session)
+    other_tenant = _business(session)
+    _set(session, new_tenant, "catalog.enabled", "true")
+    _set(session, new_tenant, "inventory.enabled", "true")
+
+    # Neither legacy self-grant can unlock a new tenant's catalogue.
+    assert is_feature_enabled(session, business_id=new_tenant, feature_key="catalog") is False
+    with pytest.raises(HTTPException) as disabled:
+        require_feature(session, business_id=new_tenant, feature_key="catalog")
+    assert disabled.value.status_code == 422
+    assert disabled.value.detail == "Product catalog is disabled for this business."
+
+    # A migration-grandfathered workspace keeps its historical product
+    # catalogue grant through inventory.enabled until Platform Admin
+    # explicitly manages the new catalog key.
+    legacy_tenant = _business(session)
+    session.get(Business, legacy_tenant).legacy_core_access = True
+    session.commit()
+    _set(session, legacy_tenant, "inventory.enabled", "true")
+    assert is_feature_enabled(session, business_id=legacy_tenant, feature_key="catalog") is True
+    require_feature(session, business_id=legacy_tenant, feature_key="catalog")
+
+    with pytest.raises(HTTPException) as isolated:
+        require_feature(session, business_id=other_tenant, feature_key="catalog")
+    assert isolated.value.status_code == 422
+    assert isolated.value.detail == "Product catalog is disabled for this business."
+
+
+def test_accounting_is_default_closed_and_tenant_override_is_isolated(session):
+    from fastapi import HTTPException
+
+    enabled_business = _business(session)
+    disabled_business = _business(session)
+    assert is_feature_enabled(
+        session, business_id=enabled_business, feature_key="accounting"
+    ) is False
+    with pytest.raises(HTTPException) as disabled:
+        require_feature(session, business_id=disabled_business, feature_key="accounting")
+    assert disabled.value.status_code == 422
+    assert disabled.value.detail == "Accounting is disabled for this business."
+
+    _set(session, enabled_business, "accounting.enabled", "true")
+    assert is_feature_enabled(session, business_id=enabled_business, feature_key="accounting") is False
+    session.get(Business, enabled_business).legacy_core_access = True
+    session.commit()
+    assert is_feature_enabled(session, business_id=enabled_business, feature_key="accounting") is True
+    require_feature(session, business_id=enabled_business, feature_key="accounting")
+    with pytest.raises(HTTPException) as other_tenant:
+        require_feature(session, business_id=disabled_business, feature_key="accounting")
+    assert other_tenant.value.status_code == 422
+    assert other_tenant.value.detail == "Accounting is disabled for this business."
+
+
+def test_catalog_kill_switch_beats_platform_legacy_override(session, monkeypatch):
+    from fastapi import HTTPException
+
+    business_id = _business(session)
+    session.get(Business, business_id).legacy_core_access = True
+    session.commit()
+    _set(session, business_id, "catalog.enabled", "true")
+    monkeypatch.setenv("FEATURE_CATALOG_KILL", "1")
+
+    assert is_feature_killed("catalog") is True
+    with pytest.raises(HTTPException) as disabled:
+        require_feature(session, business_id=business_id, feature_key="catalog")
+    assert disabled.value.status_code == 422
+    assert disabled.value.detail == "Product catalog is disabled for this business."
+
+
+def test_accounting_kill_switch_beats_tenant_override(session, monkeypatch):
+    from fastapi import HTTPException
+
+    business_id = _business(session)
+    session.get(Business, business_id).legacy_core_access = True
+    session.commit()
+    _set(session, business_id, "accounting.enabled", "true")
+    monkeypatch.setenv("FEATURE_ACCOUNTING_KILL", "1")
+    with pytest.raises(HTTPException) as disabled:
+        require_feature(session, business_id=business_id, feature_key="accounting")
+    assert disabled.value.status_code == 422
+    assert disabled.value.detail == "Accounting is disabled for this business."
+
+
+def test_inventory_kill_switch_beats_tenant_override(session, monkeypatch):
+    from fastapi import HTTPException
+
+    business_id = _business(session)
+    session.get(Business, business_id).legacy_core_access = True
+    session.commit()
+    _set(session, business_id, "inventory.enabled", "true")
+    assert is_feature_enabled(
+        session, business_id=business_id, feature_key="inventory"
+    ) is True
+    monkeypatch.setenv("FEATURE_INVENTORY_KILL", "1")
+    assert is_feature_killed("inventory") is True
+    with pytest.raises(HTTPException) as disabled:
+        require_feature(session, business_id=business_id, feature_key="inventory")
+    assert disabled.value.status_code == 422
+    assert disabled.value.detail == "Inventory is disabled for this business."
 
 
 def test_override_turns_hr_on_and_off(session):

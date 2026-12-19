@@ -54,6 +54,7 @@ from app.main import app
 from app.models import (
     AttendanceRecord,
     Base,
+    Business,
     BusinessMembership,
     ByokKey,
     DurableRun,
@@ -69,6 +70,8 @@ MATRIX = [
     # method, path template, staff expectation
     ("GET", "/api/v1/businesses", "allow"),
     ("GET", "/api/v1/businesses/{business_id}", "allow"),
+    # PLAT-02: tenant identity is a membership-scoped read.
+    ("GET", "/api/v1/businesses/{business_id}/identity", "allow"),
     # D6: session activation is membership-level (any member may
     # activate a business they belong to); the switch itself is
     # audited, so the allow rows assert 2xx only, not no-side-effects.
@@ -321,6 +324,9 @@ MATRIX = [
     ("GET", "/api/v1/platform-admin/overview", "deny"),
     ("GET", "/api/v1/platform-admin/businesses", "deny"),
     ("GET", "/api/v1/platform-admin/businesses/{business_id}", "deny"),
+    # PLAT-02 identity reads are platform-admin-only; updates are bootstrap-super-admin-only.
+    ("GET", "/api/v1/platform-admin/businesses/{business_id}/identity", "deny"),
+    ("PATCH", "/api/v1/platform-admin/businesses/{business_id}/identity", "deny"),
     ("PATCH", "/api/v1/platform-admin/businesses/{business_id}/status", "deny"),
     ("GET", "/api/v1/platform-admin/audit-events", "deny"),
     ("GET", "/api/v1/platform-admin/audit-events/export.csv", "deny"),
@@ -489,6 +495,12 @@ def test_full_route_role_tenant_denial_matrix():
             )
             assert business_a.status_code == 201, business_a.text
             a_id = business_a.json()["id"]
+            # This suite tests role/tenant authorization, not new-tenant plan
+            # provisioning. Mark its synthetic owner workspace as a migration-
+            # grandfathered fixture so the legacy module grants below are valid.
+            with app.state.session_factory() as session:
+                session.get(Business, UUID(a_id)).legacy_core_access = True
+                session.commit()
             # 3A-960 D2: the durable engine switch is ON for business A —
             # the month-end row fires as STAFF and must reach the engine
             # (a 409 here would fail the allow expectation).
@@ -501,6 +513,23 @@ def test_full_route_role_tenant_denial_matrix():
             # must meet authorization (403), never the switch's 422.
             switch = client.put(
                 f"/api/v1/businesses/{a_id}/settings/hr.enabled",
+                json={"setting_value": "true"},
+            )
+            assert switch.status_code == 200, switch.text
+            # The denial matrix verifies authorization, so keep invoice
+            # capability enabled to ensure permission checks run first.
+            switch = client.put(
+                f"/api/v1/businesses/{a_id}/settings/invoices.enabled",
+                json={"setting_value": "true"},
+            )
+            assert switch.status_code == 200, switch.text
+            switch = client.put(
+                f"/api/v1/businesses/{a_id}/settings/inventory.enabled",
+                json={"setting_value": "true"},
+            )
+            assert switch.status_code == 200, switch.text
+            switch = client.put(
+                f"/api/v1/businesses/{a_id}/settings/accounting.enabled",
                 json={"setting_value": "true"},
             )
             assert switch.status_code == 200, switch.text
@@ -760,6 +789,12 @@ def test_full_route_role_tenant_denial_matrix():
                 },
                 ("DELETE", "/api/v1/businesses/{business_id}"): {"confirm_name": "Matrix A"},
                 ("PATCH", "/api/v1/businesses/{business_id}"): {"name": "Renamed"},
+                ("PATCH", "/api/v1/platform-admin/businesses/{business_id}/identity"): {
+                    "display_name_ar": "مصفوفة", "display_name_en": "Matrix",
+                    "brand_mark": "monogram", "theme_preset": "modern-hybrid",
+                    "show_platform_name": True, "expected_version": 0,
+                    "reason": "Route authorization matrix test",
+                },
                 ("PATCH", "/api/v1/businesses/{business_id}/memberships/{membership_id}"): {"role": "staff"},
                 ("POST", "/api/v1/businesses/{business_id}/customers"): {"name": "Probe"},
                 ("POST", "/api/v1/businesses/{business_id}/suppliers"): {"name": "Probe"},
@@ -926,6 +961,12 @@ def test_full_route_role_tenant_denial_matrix():
                 # period as its typed confirmation (the seeded record
                 # is period 2026-01 — see the seeding above).
                 ("POST", "/api/v1/businesses/{business_id}/payroll/{payroll_id}/pay"): {"confirm_period": "2026-01"},
+                ("PATCH", "/api/v1/platform-admin/businesses/{business_id}/identity"): {
+                    "display_name_ar": "مصفوفة", "display_name_en": "Matrix",
+                    "brand_mark": "monogram", "theme_preset": "modern-hybrid",
+                    "show_platform_name": True, "expected_version": 0,
+                    "reason": "Route authorization matrix test",
+                },
                 ("PATCH", "/api/v1/platform-admin/businesses/{business_id}/status"): {
                     "is_active": False, "reason": "matrix probe",
                 },
@@ -1219,6 +1260,12 @@ def test_owner_positive_matrix():
             )
             assert business_a.status_code == 201, business_a.text
             a_id = business_a.json()["id"]
+            # This positive route matrix verifies that an authorized owner can
+            # reach enabled surfaces. Its synthetic fixture is grandfathered;
+            # default-closed behavior is covered by dedicated entitlement tests.
+            with app.state.session_factory() as session:
+                session.get(Business, UUID(a_id)).legacy_core_access = True
+                session.commit()
             base = f"/api/v1/businesses/{a_id}"
             # 3A-960 D2: the durable engine switch is ON for business A —
             # the month-end row must reach the engine (a 409 here would
@@ -1232,6 +1279,24 @@ def test_owner_positive_matrix():
             # reach the real surface, not the switch's designed 422.
             switch = client.put(
                 f"{base}/settings/hr.enabled",
+                json={"setting_value": "true"},
+            )
+            assert switch.status_code == 200, switch.text
+            # Invoice routes in this matrix verify role/tenant authorization,
+            # so enable the feature explicitly rather than relying on its
+            # deliberately closed default.
+            switch = client.put(
+                f"{base}/settings/invoices.enabled",
+                json={"setting_value": "true"},
+            )
+            assert switch.status_code == 200, switch.text
+            switch = client.put(
+                f"{base}/settings/inventory.enabled",
+                json={"setting_value": "true"},
+            )
+            assert switch.status_code == 200, switch.text
+            switch = client.put(
+                f"{base}/settings/accounting.enabled",
                 json={"setting_value": "true"},
             )
             assert switch.status_code == 200, switch.text
@@ -1694,6 +1759,12 @@ def test_owner_positive_matrix():
                 # period as its typed confirmation (the seeded record
                 # is period 2026-01 — see the seeding above).
                 ("POST", "/api/v1/businesses/{business_id}/payroll/{payroll_id}/pay"): {"confirm_period": "2026-01"},
+                ("PATCH", "/api/v1/platform-admin/businesses/{business_id}/identity"): {
+                    "display_name_ar": "مصفوفة", "display_name_en": "Matrix",
+                    "brand_mark": "monogram", "theme_preset": "modern-hybrid",
+                    "show_platform_name": True, "expected_version": 0,
+                    "reason": "Positive owner route matrix test",
+                },
                 ("PATCH", "/api/v1/platform-admin/businesses/{business_id}/status"): {
                     "is_active": False, "reason": "matrix probe",
                 },

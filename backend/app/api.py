@@ -24,6 +24,7 @@ from app.ledger_period_locks import (
     unlock_period,
 )
 from app.models import Product, StockMovementIdempotency
+from app.feature_switches import require_feature
 from app.security import (
     AuthenticatedPrincipal,
     AuthorizationError,
@@ -344,6 +345,7 @@ def post_stock_movement(business_id: UUID, body: StockMovementInput,
     def op():
         nonlocal request_hash
         _require_owner(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="inventory")
         product = session.scalars(select(Product).where(
             Product.id == body.product_id, Product.business_id == business_id,
             Product.is_active.is_(True), Product.is_stock_tracked.is_(True),
@@ -437,6 +439,7 @@ def post_payment(business_id: UUID, body: PaymentCreate,
                  principal: AuthenticatedPrincipal = Depends(get_principal)):
     def op():
         _require_owner(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="accounting")
         return record_payment(
             session, principal=principal, business_id=business_id,
             amount=body.amount, currency_code=body.currency_code,
@@ -458,6 +461,7 @@ def post_payment_allocation(business_id: UUID, payment_id: UUID, body: PaymentAl
     a replay with the same amount returns the existing row."""
     def op():
         _require_owner(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="accounting")
         return allocate_payment(
             session, principal=principal, business_id=business_id,
             payment_id=payment_id, invoice_id=body.invoice_id, amount=body.amount,
@@ -485,6 +489,7 @@ def lock_ledger_period(business_id: UUID, body: PeriodLockCreate,
     posting — and any reversal — dated inside the period."""
     def op():
         _require_owner(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="accounting")
         return lock_period(
             session, business_id=business_id,
             period=parse_period(body.period),
@@ -510,6 +515,7 @@ def unlock_ledger_period(business_id: UUID, period: str,
     that is not locked is a designed 422."""
     def op():
         _require_owner(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="accounting")
         return unlock_period(
             session, business_id=business_id,
             period=parse_period(period),

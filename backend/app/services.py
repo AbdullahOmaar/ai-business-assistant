@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.confirmation_guard import require_text
+from app.feature_switches import require_feature
 from app.email_validation import normalize_supplier_email
 from app.domain_rules import (
     calculate_invoice_totals,
@@ -106,6 +107,7 @@ def create_supplier(
     address: str | None = None,
 ) -> Supplier:
     _membership(session, principal, business_id)
+    require_feature(session, business_id=business_id, feature_key="inventory")
     clean_name = name.strip()
     if not clean_name:
         raise WorkflowError("Supplier name is required")
@@ -133,6 +135,9 @@ def create_product(
     conversion_factor: Decimal | None = None,
 ) -> Product:
     _membership(session, principal, business_id)
+    require_feature(session, business_id=business_id, feature_key="catalog")
+    if is_stock_tracked or opening_quantity > ZERO:
+        require_feature(session, business_id=business_id, feature_key="inventory")
     if not name.strip() or unit_price < ZERO:
         raise WorkflowError("Product name is required and price cannot be negative")
     if opening_quantity < ZERO:
@@ -179,6 +184,7 @@ def record_stock_movement(
     reference_id: UUID | None = None,
 ) -> StockMovement:
     _membership(session, principal, business_id, owner_only=True)
+    require_feature(session, business_id=business_id, feature_key="inventory")
     # 3A-255 C5: 'transfer' joins the set — a transfer posts two
     # movements (out -q, in +q) through record_stock_transfer, never
     # through the manual endpoint (its input pattern excludes it, so
@@ -242,6 +248,7 @@ def record_stock_transfer(
     stock adjustment.
     """
     _membership(session, principal, business_id, owner_only=True)
+    require_feature(session, business_id=business_id, feature_key="inventory")
     if quantity <= ZERO:
         raise WorkflowError("Transfer quantity must be positive")
     clean_from = (from_name or "").strip()
@@ -315,12 +322,15 @@ def _prepare_invoice_lines(
         quantity = Decimal(str(item["quantity"]))
         product_id = UUID(str(item["product_id"])) if item.get("product_id") else None
         if product_id:
+            require_feature(session, business_id=business_id, feature_key="catalog")
             product = session.scalars(select(Product).where(
                 Product.id == product_id, Product.business_id == business_id,
                 Product.is_active.is_(True),
             )).one_or_none()
             if product is None:
                 raise WorkflowError("Invoice product not found in this business")
+            if product.is_stock_tracked:
+                require_feature(session, business_id=business_id, feature_key="inventory")
             requested_unit = str(item.get("unit") or "").strip() or None
             if requested_unit is None or requested_unit == product.unit:
                 sold_unit = None
@@ -406,6 +416,7 @@ def create_invoice(
     transport_from: str | None = None, transport_to: str | None = None,
 ) -> Invoice:
     _membership(session, principal, business_id)
+    require_feature(session, business_id=business_id, feature_key="invoices")
     if not invoice_number.strip():
         raise WorkflowError("Invoice number is required")
     currency = currency_code.strip().upper()
@@ -467,6 +478,7 @@ def duplicate_invoice(
     is ``<source>-COPY`` (suffixed on collision), unique per business.
     """
     _membership(session, principal, business_id)
+    require_feature(session, business_id=business_id, feature_key="invoices")
     source = session.scalars(select(Invoice).where(
         Invoice.id == invoice_id, Invoice.business_id == business_id,
     )).one_or_none()
@@ -529,6 +541,7 @@ def replace_draft_invoice(
 ) -> Invoice:
     """Replace all lines/totals on a draft invoice in the caller's transaction."""
     _membership(session, principal, business_id)
+    require_feature(session, business_id=business_id, feature_key="invoices")
     invoice = session.scalars(select(Invoice).where(
         Invoice.id == invoice_id, Invoice.business_id == business_id,
     ).with_for_update()).one_or_none()
@@ -598,6 +611,7 @@ def void_invoice(
 ) -> Invoice:
     """Void a draft or unpaid issued invoice; restore tracked stock atomically."""
     _membership(session, principal, business_id, owner_only=True)
+    require_feature(session, business_id=business_id, feature_key="invoices")
     # Wave A GUARD-002: a void needs a meaningful reason — a NULL,
     # empty or whitespace-only reason used to slip through and void
     # silently. The guard runs after the owner check, so a non-owner
@@ -692,6 +706,7 @@ def issue_invoice(
     request transaction can be rolled back without a partial invoice issue.
     """
     _membership(session, principal, business_id, owner_only=True)
+    require_feature(session, business_id=business_id, feature_key="invoices")
     invoice = session.scalars(select(Invoice).where(
         Invoice.id == invoice_id, Invoice.business_id == business_id,
     ).with_for_update()).one_or_none()
@@ -737,6 +752,9 @@ def issue_invoice(
             required_by_product[product.id] = (
                 required_by_product.get(product.id, ZERO) + _line_base_quantity(line)
             )
+
+    if required_by_product:
+        require_feature(session, business_id=business_id, feature_key="inventory")
 
     for product_id, required in required_by_product.items():
         product = products[product_id]
@@ -832,6 +850,7 @@ def record_payment(
     reference: str | None = None,
 ) -> Payment:
     _membership(session, principal, business_id, owner_only=True)
+    require_feature(session, business_id=business_id, feature_key="invoices")
     if amount <= ZERO or not idempotency_key.strip():
         raise WorkflowError("Payment amount and idempotency key are required")
     currency = currency_code.strip().upper()
@@ -984,6 +1003,7 @@ def allocate_payment(
     allocation back.
     """
     _membership(session, principal, business_id, owner_only=True)
+    require_feature(session, business_id=business_id, feature_key="invoices")
     amount = Decimal(str(amount))
     if amount <= ZERO or amount != money(amount):
         raise WorkflowError("Allocation amount must be a positive amount in whole cents")

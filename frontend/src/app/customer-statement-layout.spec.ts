@@ -44,7 +44,7 @@ test('statement card groups its filters and pager, and every action has an icon'
   assert.ok(componentSource.includes('<aba-icon name="clear" />'), 'clear action must have an icon');
   assert.ok(componentSource.includes('<aba-icon name="chevron-left" class="statement-pager__chevron" />'), 'previous page must have an icon');
   assert.ok(componentSource.includes('<aba-icon name="chevron-right" class="statement-pager__chevron" />'), 'next page must have an icon');
-  assert.ok(componentSource.includes("customerStatement=null; statementVisible=false; statementError=''"),
+  assert.ok(componentSource.includes("customerStatement=null; statementVisible=false; statementUnavailable=false; statementError=''"),
     'close action must keep its existing handler');
   assert.doesNotMatch(componentSource, /<div class="inline-form"><span class="muted">\{\{ statementOffset/,
     'the pager must no longer be a spread-out inline-form row');

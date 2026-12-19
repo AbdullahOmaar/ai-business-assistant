@@ -4,6 +4,17 @@ import { isDefinitiveNoWriteHttpStatus } from './api-request-error';
 
 export interface ReleaseInfo { version: string; commit: string; environment: string; }
 
+export interface TenantIdentityProfile {
+  business_id: string;
+  display_name_ar: string | null;
+  display_name_en: string | null;
+  brand_mark: 'monogram' | 'spark' | 'store' | 'briefcase';
+  theme_preset: 'modern-hybrid' | 'ocean' | 'forest' | 'warm';
+  show_platform_name: boolean;
+  version: number;
+  updated_at: string | null;
+}
+
 export interface Business {
   id: string;
   name: string;
@@ -353,9 +364,8 @@ export interface BusinessSettingItem { id: string; setting_key: string; setting_
 // D7 — one resolved feature state per registered flag, from
 // GET /api/v1/businesses/{business_id}/features (tier default +
 // per-business override + per-flag kill switch, resolved server-side).
-// The six flags are named explicitly: the contract tests pin exactly
-// this set, and a new flag must add its key here (and in the
-// contract tests) rather than slipping through an index signature.
+// Feature keys are explicit so the client contract stays aligned with
+// the server's canonical registry; unknown keys must not silently pass.
 export interface BusinessFeatureState { enabled: boolean; killed: boolean; }
 export interface BusinessFeatures {
   business_id: string;
@@ -367,6 +377,10 @@ export interface BusinessFeatures {
     durable_engine: BusinessFeatureState;
     transport: BusinessFeatureState;
     mcp: BusinessFeatureState;
+    invoices: BusinessFeatureState;
+    inventory: BusinessFeatureState;
+    catalog: BusinessFeatureState;
+    accounting: BusinessFeatureState;
   };
 }
 // The resumed-card state chip needs only the proposal's identity, action
@@ -803,6 +817,23 @@ export class ApiService {
     );
   }
 
+  businessIdentity(businessId: string): Promise<TenantIdentityProfile> {
+    return this.request<TenantIdentityProfile>(`/api/v1/businesses/${encodeURIComponent(businessId)}/identity`);
+  }
+
+  platformBusinessIdentity(businessId: string): Promise<TenantIdentityProfile> {
+    return this.request<TenantIdentityProfile>(`/api/v1/platform-admin/businesses/${encodeURIComponent(businessId)}/identity`);
+  }
+
+  platformUpdateBusinessIdentity(businessId: string, body: {
+    display_name_ar: string | null; display_name_en: string | null;
+    brand_mark: TenantIdentityProfile['brand_mark']; theme_preset: TenantIdentityProfile['theme_preset'];
+    show_platform_name: boolean; expected_version: number; reason: string;
+  }): Promise<TenantIdentityProfile> {
+    return this.request<TenantIdentityProfile>(
+      `/api/v1/platform-admin/businesses/${encodeURIComponent(businessId)}/identity`, 'PATCH', body
+    );
+  }
   platformBusinessStatus(businessId: string, body: { is_active: boolean; reason: string }): Promise<{
     business: PlatformBusiness; changed: boolean; message: string;
   }> {

@@ -2,7 +2,7 @@
 
 Tests-first per rounds 118/125/126. Case ids AB-T-SCP-001…005.
 
-  AB-T-SCP-001  plan resolution precedence (exception > env > plan > default)
+  AB-T-SCP-001  plan resolution precedence (Platform Admin override > env > assigned plan > legacy exception > defaults)
   AB-T-SCP-002  session activation is audited and member-only
   AB-T-SCP-003  rate-limit refusal writes exactly one audit row; allowed calls none
   AB-T-SCP-004  MCP rate guard resolves per plan (same resolver as REST)
@@ -110,12 +110,10 @@ def _audit_count(factory, business_id, action):
 
 
 def test_plan_resolution_precedence(harness, monkeypatch):
-    """AB-T-SCP-001: exception > env > plan table > default; a bad
-    exception value and an unknown plan fall through, never raise.
-    The plan table holds the CURRENT flat defaults in every row
-    (standard and premium alike) until the owner sets plan numbers
-    — so plan resolution changes nothing observable today, which is
-    the point: the mechanism must resolve without changing behaviour."""
+    """AB-T-SCP-001: Platform Admin override > env brake > assigned
+    plan > legacy owner exception > plan table > default. A malformed
+    legacy exception falls through safely; an operator env brake must
+    not be weakened by a workspace-owner setting."""
     _, factory, ids = harness
     a_id = ids["a"]
     # conftest raises the suite-wide ceilings to 100000 (so the suite's
@@ -150,29 +148,34 @@ def test_plan_resolution_precedence(harness, monkeypatch):
         assert company_plan(session, business_id=ids["b"]) == "standard"
         assert resolve_rate_limit(session, business_id=ids["b"],
                                   scope="ASSISTANT_CHAT", default_limit=999) == 60
-    # Env override beats the plan table.
+    # Operator env override beats the plan table and legacy owner exception.
     monkeypatch.setenv("RATE_LIMIT_ASSISTANT_CHAT_PER_MINUTE", "9")
     with factory() as session:
         assert resolve_rate_limit(session, business_id=a_id,
                                   scope="ASSISTANT_CHAT", default_limit=999) == 9
-    # Per-business exception beats env.
     _set(factory, a_id, "rate_limit.ASSISTANT_CHAT.per_minute", "7")
     with factory() as session:
         assert resolve_rate_limit(session, business_id=a_id,
+                                  scope="ASSISTANT_CHAT", default_limit=999) == 9
+    # Without the operator brake, the valid legacy owner exception applies.
+    monkeypatch.delenv("RATE_LIMIT_ASSISTANT_CHAT_PER_MINUTE", raising=False)
+    with factory() as session:
+        assert resolve_rate_limit(session, business_id=a_id,
                                   scope="ASSISTANT_CHAT", default_limit=999) == 7
-    # A malformed exception value falls through to env, never raises.
+
     def _exception_row(session):
         return session.scalars(select(BusinessSetting).where(
             BusinessSetting.business_id == a_id,
             BusinessSetting.setting_key == "rate_limit.ASSISTANT_CHAT.per_minute",
         )).one()
 
+    # A malformed exception falls through to the plan table, never raises.
     with factory() as session:
         _exception_row(session).setting_value = "not-a-number"
         session.commit()
         assert resolve_rate_limit(session, business_id=a_id,
-                                  scope="ASSISTANT_CHAT", default_limit=999) == 9
-    # An exception of 0 disables the surface.
+                                  scope="ASSISTANT_CHAT", default_limit=999) == 60
+    # A valid exception of 0 disables the surface when no operator brake exists.
     with factory() as session:
         _exception_row(session).setting_value = "0"
         session.commit()
@@ -224,10 +227,13 @@ def test_session_activation_is_audited_and_member_only(harness):
     assert _audit_count(factory, a_id, "business.switched") == 2
 
 
-def test_rate_limit_refusal_is_audited(harness):
+def test_rate_limit_refusal_is_audited(harness, monkeypatch):
     """AB-T-SCP-003: the third chat call in a minute is 429 with
     Retry-After and exactly one ``rate_limit.exceeded`` row; the two
     allowed calls wrote none."""
+    # conftest raises global limits for the suite; this test must exercise
+    # the tenant-scoped exception without an operator override masking it.
+    monkeypatch.delenv("RATE_LIMIT_ASSISTANT_CHAT_PER_MINUTE", raising=False)
     client, factory, ids = harness
     a_id = ids["a"]
     _set(factory, a_id, "rate_limit.ASSISTANT_CHAT.per_minute", "2")

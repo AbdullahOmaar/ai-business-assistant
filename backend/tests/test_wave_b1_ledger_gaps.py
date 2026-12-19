@@ -102,6 +102,10 @@ def _workspace(session: Session, name: str, *, enabled: bool) -> Business:
         business_id=business.id, user_subject=STAFF.subject,
         role=MembershipRole.STAFF,
     ))
+    session.add(BusinessSetting(
+        business_id=business.id, setting_key="invoices.enabled",
+        setting_value="true",
+    ))
     if enabled:
         session.add(BusinessSetting(
             business_id=business.id, setting_key=LEDGER_ENABLED_KEY,

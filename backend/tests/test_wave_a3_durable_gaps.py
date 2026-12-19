@@ -51,6 +51,7 @@ from sqlalchemy.pool import StaticPool
 from app.main import app
 from app.models import (
     Base,
+    Business,
     BusinessMembership,
     DurableRun,
     MembershipRole,
@@ -141,6 +142,26 @@ def env():
 
         as_user(OWNER_A)
         a_id = post("/api/v1/businesses", {"name": "Wave A3", "currency_code": "EGP"})["id"]
+        # This historical workflow fixture models a grandfathered tenant.
+        with factory() as session:
+            business = session.get(Business, UUID(a_id))
+            business.legacy_core_access = True
+            session.commit()
+        invoices_on = client.put(
+            f"/api/v1/businesses/{a_id}/settings/invoices.enabled",
+            json={"setting_value": "true"},
+        )
+        assert invoices_on.status_code == 200, invoices_on.text
+        inventory_on = client.put(
+            f"/api/v1/businesses/{a_id}/settings/inventory.enabled",
+            json={"setting_value": "true"},
+        )
+        assert inventory_on.status_code == 200, inventory_on.text
+        accounting_on = client.put(
+            f"/api/v1/businesses/{a_id}/settings/accounting.enabled",
+            json={"setting_value": "true"},
+        )
+        assert accounting_on.status_code == 200, accounting_on.text
 
         # --- Business A: the month's books (DRN-017) -------------------
         customer_id = post(f"/api/v1/businesses/{a_id}/customers", {"name": "Customer A"})["id"]

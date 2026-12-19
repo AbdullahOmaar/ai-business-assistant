@@ -37,6 +37,11 @@ class Business(Base):
     phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
     address: Mapped[str | None] = mapped_column(String(500), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # True only for workspaces that existed before PLAT-03 entitlement rollout
+    # and had no current plan assignment at migration time. New workspaces fail closed.
+    legacy_core_access: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
     # Soft-deletion marker (B3, 3A-721): set together with is_active=False
     # by DELETE /businesses/{id}; the retention window for the purge is
     # measured from this timestamp. NULL while the business is live.

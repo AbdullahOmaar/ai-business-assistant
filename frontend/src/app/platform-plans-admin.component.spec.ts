@@ -50,3 +50,16 @@ test('commercial pricing remains unset and no payment or checkout action is expo
   assert.match(en.app.platformPlans.copy.noPayments, /No payment, billing or public price publication/);
   assert.doesNotMatch(component, /checkout|paymentIntent|chargeCard/i);
 });
+
+test('invoice, inventory and accounting entitlements are editable in plan and tenant override controls', () => {
+  for (const key of ['invoices', 'inventory', 'accounting', 'catalog']) {
+    assert.ok(component.includes(key), `missing ${key} plan feature control`);
+    assert.ok(component.includes(`app.platformPlans.feature.${key}`), `missing ${key} localized label`);
+  }
+  const ar = JSON.parse(readFileSync(new URL('../../public/i18n/ar.json', import.meta.url), 'utf8'));
+  const en = JSON.parse(readFileSync(new URL('../../public/i18n/en.json', import.meta.url), 'utf8'));
+  for (const key of ['invoices', 'inventory', 'accounting', 'catalog']) {
+    assert.ok(ar.app.platformPlans.feature[key]);
+    assert.ok(en.app.platformPlans.feature[key]);
+  }
+});

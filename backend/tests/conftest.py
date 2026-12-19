@@ -1,21 +1,168 @@
 """Suite-wide fixtures.
 
-3A-650 part C: the API rate limiter (app/rate_limit.py) reads its limits
-from the environment on every request, with production defaults sized for
-real traffic. The test suite drives thousands of synthetic requests from
-one address in under a minute, which would trip those defaults without
-testing anything real — so the suite raises the ceilings here. The
-limiter's own tests (test_rate_limiting.py) override these values with
-monkeypatch to pin the actual limiting behaviour.
+The API rate limiter uses production-sized defaults; the test suite raises
+its synthetic request ceilings. Legacy integration tests also model
+workspaces that existed before platform plan entitlements were introduced.
+Their feature grants are seeded explicitly in the test database, while
+new-tenant entitlement tests opt out and assert fail-closed defaults.
 """
+from __future__ import annotations
 
 import os
+from contextvars import ContextVar
+from uuid import uuid4
 
 import pytest
+from sqlalchemy import event, select
+from sqlalchemy.orm import Session as OrmSession
+
+from app.models import Business, BusinessSetting
+
+_LEGACY_CORE_FEATURES = ("invoices", "inventory", "accounting")
+_LEGACY_TEST_FILES = {
+    "test_api.py",
+    "test_assistant_execution.py",
+    "test_assistant_inventory_coverage.py",
+    "test_bulk_operations.py",
+    "test_csv_export_formula_injection_api.py",
+    "test_customer_csv_import_api.py",
+    "test_customer_orders_acceptance.py",
+    "test_driver_trips_table.py",
+    "test_financial_report_tenant_privacy.py",
+    "test_inventory_acceptance.py",
+    "test_inventory_count.py",
+    "test_inventory_transfers.py",
+    "test_invoice_duplicate.py",
+    "test_invoice_lifecycle_edges.py",
+    "test_invoice_reference_states.py",
+    "test_invoice_second_unit.py",
+    "test_invoice_transport_block.py",
+    "test_operations.py",
+    "test_payables_aging.py",
+    "test_postgres_financial_concurrency.py",
+    "test_product_second_unit.py",
+    "test_products_reorder_point_repair.py",
+    "test_purchase_order_approval_api.py",
+    "test_purchase_order_duplicate.py",
+    "test_route_role_tenant_matrix.py",
+    "test_sales_return_regressions.py",
+    "test_stock_movement_retry_reproduction.py",
+    "test_t39_purchase_order_workflow_api.py",
+    "test_transport_acceptance_cycle.py",
+    "test_business_tenant_boundaries.py",
+    "test_business_timezone_reporting.py",
+    "test_cashbox.py",
+    "test_core_features_api.py",
+    "test_credit_note_issuance.py",
+    "test_customer_orders.py",
+    "test_customer_statement_query.py",
+    "test_extended_route_snapshot_matrix.py",
+    "test_foreign_business_workflows.py",
+    "test_foreign_invoice_references.py",
+    "test_foreign_resource_id_side_effects.py",
+    "test_ledger_cutover.py",
+    "test_ledger_hooks.py",
+    "test_recurring_schedule_customer_active.py",
+    "test_recurring_schedule_customer_state.py",
+    "test_report_indexes.py",
+    "test_services.py",
+    "test_stock_movement_idempotency_api.py",
+    "test_t39_inventory_movements_api.py",
+    "test_t39_purchase_receiving_api.py",
+    "test_wave_a1_audit_events_guards.py",
+    "test_wave_b1_ledger_gaps.py",
+    "test_wave_b2_period_locks.py",
+}
+_seed_legacy_defaults: ContextVar[bool] = ContextVar(
+    "aiba_seed_legacy_core_feature_defaults", default=False
+)
 
 
 @pytest.fixture(scope="session", autouse=True)
 def _raise_rate_limit_ceilings_for_suite():
-    for scope in ("BUSINESS_CREATE", "INVITATION_ACCEPT", "ASSISTANT_CHAT", "ASSISTANT_EXECUTION", "CSV_IMPORT"):
+    for scope in (
+        "BUSINESS_CREATE",
+        "INVITATION_ACCEPT",
+        "ASSISTANT_CHAT",
+        "ASSISTANT_EXECUTION",
+        "CSV_IMPORT",
+    ):
         os.environ.setdefault(f"RATE_LIMIT_{scope}_PER_MINUTE", "100000")
     yield
+
+
+@pytest.fixture(autouse=True)
+def _model_legacy_workspaces_explicitly(request):
+    """Seed pre-entitlement grants only in tests of existing core workflows."""
+    enabled = (
+        request.node.path.name in _LEGACY_TEST_FILES
+        and request.node.get_closest_marker("new_tenant") is None
+    )
+    token = _seed_legacy_defaults.set(enabled)
+    try:
+        yield
+    finally:
+        _seed_legacy_defaults.reset(token)
+
+
+@event.listens_for(OrmSession, "before_flush")
+def _seed_legacy_core_feature_grants(session, flush_context, instances):
+    if not _seed_legacy_defaults.get():
+        return
+
+    # A new explicit setting in the same transaction wins over the
+    # compatibility fixture. This also allows tests to opt one module out.
+    pending_settings = {
+        (row.business_id, row.setting_key): row
+        for row in session.new
+        if isinstance(row, BusinessSetting)
+    }
+
+    for business in tuple(session.new):
+        if not isinstance(business, Business):
+            continue
+        if business.id is None:
+            business.id = uuid4()
+        business.legacy_core_access = True
+        for feature in _LEGACY_CORE_FEATURES:
+            key = f"{feature}.enabled"
+            if (business.id, key) in pending_settings:
+                continue
+            with session.no_autoflush:
+                existing = session.scalar(
+                    select(BusinessSetting).where(
+                        BusinessSetting.business_id == business.id,
+                        BusinessSetting.setting_key == key,
+                    )
+                )
+            if existing is None:
+                seeded = BusinessSetting(
+                    business_id=business.id,
+                    setting_key=key,
+                    setting_value="true",
+                )
+                seeded._aiba_legacy_test_seed = True
+                session.add(seeded)
+
+    # If an older test fixture adds its explicit value after the first
+    # flush, update our compatibility row instead of violating the unique
+    # (business_id, setting_key) constraint.
+    for setting in tuple(session.new):
+        if not isinstance(setting, BusinessSetting):
+            continue
+        if setting.setting_key not in {
+            f"{feature}.enabled" for feature in _LEGACY_CORE_FEATURES
+        }:
+            continue
+        with session.no_autoflush:
+            existing = session.scalar(
+                select(BusinessSetting).where(
+                    BusinessSetting.business_id == setting.business_id,
+                    BusinessSetting.setting_key == setting.setting_key,
+                )
+            )
+        if existing is not None:
+            # Explicit test configuration wins over the compatibility default,
+            # even when the seeded row was committed by another test session.
+            existing.setting_value = setting.setting_value
+            session.expunge(setting)

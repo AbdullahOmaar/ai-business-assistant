@@ -23,7 +23,9 @@ from app.main import app
 from app.models import (
     AuditEvent,
     Base,
+    Business,
     BusinessMembership,
+    BusinessSetting,
     MembershipRole,
     StockMovement,
 )
@@ -52,6 +54,16 @@ def inventory_acceptance_environment(monkeypatch):
         created = client.post("/api/v1/businesses", json={"name": "Inventory acceptance test", "currency_code": "EGP"})
         assert created.status_code == 201
         business_id = created.json()["id"]
+        enabled = client.put(
+            f"/api/v1/businesses/{business_id}/settings/invoices.enabled",
+            json={"setting_value": "true"},
+        )
+        assert enabled.status_code == 200, enabled.text
+        inventory_enabled = client.put(
+            f"/api/v1/businesses/{business_id}/settings/inventory.enabled",
+            json={"setting_value": "true"},
+        )
+        assert inventory_enabled.status_code == 200, inventory_enabled.text
         with app.state.session_factory() as session:
             session.add(BusinessMembership(
                 business_id=UUID(business_id),
@@ -193,3 +205,111 @@ def test_positive_variance_posts_and_feeds_the_next_sale(inventory_acceptance_en
     assert _stock(env, product["id"]) == Decimal(0)
     low = env["client"].get(f"{_base(env)}/low-stock").json()
     assert low == []  # no reorder point set: the signal stays silent
+
+
+
+def test_catalog_can_run_without_inventory_and_cannot_be_self_granted_across_tenants(
+    inventory_acceptance_environment,
+):
+    env = inventory_acceptance_environment
+    client = env["client"]
+    business_id = env["business_id"]
+    base = _base(env)
+
+    # Reclassify the fixture workspace as a new tenant after its setup
+    # settings have been written; new tenants cannot self-grant catalog
+    # through either legacy setting.
+    with app.state.session_factory() as session:
+        session.get(Business, UUID(business_id)).legacy_core_access = False
+        session.commit()
+    denied = client.post(f"{base}/products", json={
+        "name": "Catalog-only product", "unit_price": "12.00",
+    })
+    assert denied.status_code == 422
+    assert denied.json()["detail"] == "Product catalog is disabled for this business."
+
+    # Simulate an explicit catalogue grant on one grandfathered test
+    # tenant while inventory remains explicitly OFF.
+    with app.state.session_factory() as session:
+        business = session.get(Business, UUID(business_id))
+        business.legacy_core_access = True
+        session.add(BusinessSetting(
+            business_id=UUID(business_id),
+            setting_key="catalog.enabled",
+            setting_value="true",
+        ))
+        inventory_setting = session.query(BusinessSetting).filter_by(
+            business_id=UUID(business_id), setting_key="inventory.enabled"
+        ).one()
+        inventory_setting.setting_value = "false"
+        session.commit()
+
+    created = client.post(f"{base}/products", json={
+        "name": "Catalog-only product", "unit_price": "12.00",
+    })
+    assert created.status_code == 201, created.text
+    product_id = created.json()["id"]
+    assert created.json()["is_stock_tracked"] is False
+
+    listed = client.get(f"/api/v1/products?business_id={business_id}")
+    assert listed.status_code == 200, listed.text
+    assert listed.json()[0]["name"] == "Catalog-only product"
+    assert listed.json()[0]["is_stock_tracked"] is False
+    assert listed.json()[0]["reorder_point"] is None
+    assert listed.json()[0]["stock_quantity"] is None
+
+    renamed = client.patch(f"/api/v1/products/{product_id}?business_id={business_id}", json={"description": "Catalog remains enabled"})
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["description"] == "Catalog remains enabled"
+
+    customer_id = _make_customer(env)
+    invoice = client.post(f"{base}/invoices", json={
+        "invoice_number": "CATALOG-ONLY-1",
+        "currency_code": "EGP",
+        "customer_id": customer_id,
+        "lines": [{"product_id": product_id, "quantity": "2"}],
+    })
+    assert invoice.status_code == 201, invoice.text
+
+    inventory_write = client.patch(f"/api/v1/products/{product_id}?business_id={business_id}", json={"reorder_point": "5"})
+    assert inventory_write.status_code == 422
+    assert inventory_write.json()["detail"] == "Inventory is disabled for this business."
+
+    stock_create = client.post(f"{base}/products", json={
+        "name": "Stock-tracked product", "unit_price": "15.00",
+        "is_stock_tracked": True, "opening_quantity": "3",
+    })
+    assert stock_create.status_code == 422
+    assert stock_create.json()["detail"] == "Inventory is disabled for this business."
+
+    export = client.get(f"/api/v1/exports/products.csv?business_id={business_id}")
+    assert export.status_code == 200, export.text
+    assert "is_stock_tracked" not in export.text.splitlines()[0]
+
+    import_preview = client.post(
+        f"/api/v1/imports/products.csv/preview?business_id={business_id}",
+        content="name,unit_price,is_stock_tracked\\nImported catalog item,4.00,false\\n",
+        headers={"Content-Type": "text/csv"},
+    )
+    assert import_preview.status_code == 200, import_preview.text
+    tracked_preview = client.post(
+        f"/api/v1/imports/products.csv/preview?business_id={business_id}",
+        content="name,unit_price,is_stock_tracked\\nTracked item,4.00,true\\n",
+        headers={"Content-Type": "text/csv"},
+    )
+    assert tracked_preview.status_code == 422
+    assert tracked_preview.json()["detail"] == "Inventory is disabled for this business."
+
+    other = client.post("/api/v1/businesses", json={
+        "name": "Other isolated tenant", "currency_code": "EGP",
+    })
+    assert other.status_code == 201, other.text
+    with app.state.session_factory() as session:
+        session.get(Business, UUID(other.json()["id"])).legacy_core_access = False
+        session.commit()
+    other_response = client.post(
+        f"/api/v1/businesses/{other.json()['id']}/products",
+        json={"name": "Must stay closed", "unit_price": "1.00"},
+    )
+    assert other_response.status_code == 422
+    assert other_response.json()["detail"] == "Product catalog is disabled for this business."

@@ -119,6 +119,14 @@ def _seed(factory, business_id: UUID):
         return supplier.id, orders
 
 
+def _enable_accounting(client, business_id):
+    enabled = client.put(
+        f"/api/v1/businesses/{business_id}/settings/accounting.enabled",
+        json={"setting_value": "true"},
+    )
+    assert enabled.status_code == 200, enabled.text
+
+
 def test_payables_aging_sums_per_supplier_and_excludes_drafts_and_cancelled():
     factory, _subject, previous_factory, previous_resolver = _environment()
     try:
@@ -128,6 +136,7 @@ def test_payables_aging_sums_per_supplier_and_excludes_drafts_and_cancelled():
         )
         assert business.status_code == 201, business.text
         business_id = UUID(business.json()["id"])
+        _enable_accounting(client, business_id)
         supplier_id, _orders = _seed(factory, business_id)
 
         response = client.get(f"/api/v1/businesses/{business_id}/reports/payables-aging")
@@ -162,6 +171,7 @@ def test_payables_aging_is_tenant_scoped():
         )
         assert first.status_code == 201, first.text
         first_id = UUID(first.json()["id"])
+        _enable_accounting(client, first_id)
         _seed(factory, first_id)
 
         second = client.post(
@@ -169,6 +179,7 @@ def test_payables_aging_is_tenant_scoped():
         )
         assert second.status_code == 201, second.text
         second_id = UUID(second.json()["id"])
+        _enable_accounting(client, second_id)
         # The caller owns both businesses here; the second has no orders,
         # so its report must be empty — the first business's orders must
         # not leak across.

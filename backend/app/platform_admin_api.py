@@ -13,7 +13,7 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import Session
 
@@ -27,6 +27,7 @@ from app.models import (
     Payment,
     PlatformAdminAuditEvent,
     PlatformRoleGrant,
+    TenantIdentityProfile,
 )
 from app.security import AuthenticatedPrincipal
 
@@ -211,6 +212,30 @@ def _business_payload(business: Business, member_count: int | None = None) -> di
     if member_count is not None:
         payload["member_count"] = int(member_count)
     return payload
+
+
+class TenantIdentityInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    display_name_ar: str | None = Field(default=None, max_length=120)
+    display_name_en: str | None = Field(default=None, max_length=120)
+    brand_mark: Literal["monogram", "spark", "store", "briefcase"]
+    theme_preset: Literal["modern-hybrid", "ocean", "forest", "warm"]
+    show_platform_name: bool
+    expected_version: int = Field(ge=0)
+    reason: str = Field(min_length=3, max_length=500)
+
+
+def _tenant_identity_payload(profile: TenantIdentityProfile | None, business: Business) -> dict:
+    return {
+        "business_id": str(business.id),
+        "display_name_ar": profile.display_name_ar if profile else None,
+        "display_name_en": profile.display_name_en if profile else None,
+        "brand_mark": profile.brand_mark if profile else "monogram",
+        "theme_preset": profile.theme_preset if profile else "modern-hybrid",
+        "show_platform_name": bool(profile.show_platform_name) if profile else True,
+        "version": int(profile.version) if profile else 0,
+        "updated_at": _iso(profile.updated_at) if profile else None,
+    }
 
 
 class BusinessStatusInput(BaseModel):
@@ -462,6 +487,90 @@ def platform_business_details(
             "Memberships are read-only here. Change roles through the existing owner-managed workspace membership workflow.",
         ],
     }
+
+
+@router.get("/businesses/{business_id}/identity")
+def get_platform_tenant_identity(
+    business_id: UUID,
+    request: Request,
+    session: Session = Depends(get_session),
+    principal: AuthenticatedPrincipal = Depends(get_principal),
+) -> dict:
+    _require_platform_permission(principal, request, session, "view_workspaces")
+    business = session.get(Business, business_id)
+    if business is None:
+        raise HTTPException(status_code=404, detail="Business not found.")
+    profile = session.get(TenantIdentityProfile, business_id)
+    return _tenant_identity_payload(profile, business)
+
+
+@router.patch("/businesses/{business_id}/identity")
+def update_platform_tenant_identity(
+    business_id: UUID,
+    body: TenantIdentityInput,
+    request: Request,
+    session: Session = Depends(get_session),
+    principal: AuthenticatedPrincipal = Depends(get_principal),
+) -> dict:
+    _require_platform_super_admin(principal, request)
+    reason = body.reason.strip()
+    if len(reason) < 3:
+        raise HTTPException(status_code=422, detail="A meaningful reason is required.")
+    display_name_ar = body.display_name_ar.strip() if body.display_name_ar else None
+    display_name_en = body.display_name_en.strip() if body.display_name_en else None
+    if display_name_ar == "":
+        display_name_ar = None
+    if display_name_en == "":
+        display_name_en = None
+    for display_name in (display_name_ar, display_name_en):
+        if display_name and (
+            "<" in display_name or ">" in display_name
+            or any(ord(char) < 32 or ord(char) == 127 for char in display_name)
+        ):
+            raise HTTPException(status_code=422, detail="Display names must be plain text.")
+    try:
+        business = session.scalar(select(Business).where(
+            Business.id == business_id,
+        ).with_for_update())
+        if business is None:
+            raise HTTPException(status_code=404, detail="Business not found.")
+        profile = session.scalar(select(TenantIdentityProfile).where(
+            TenantIdentityProfile.business_id == business_id,
+        ).with_for_update())
+        current_version = int(profile.version) if profile else 0
+        if body.expected_version != current_version:
+            raise HTTPException(status_code=409, detail="Tenant identity changed. Reload before saving.")
+        if profile is None:
+            profile = TenantIdentityProfile(business_id=business_id)
+            session.add(profile)
+        profile.display_name_ar = display_name_ar
+        profile.display_name_en = display_name_en
+        profile.brand_mark = body.brand_mark
+        profile.theme_preset = body.theme_preset
+        profile.show_platform_name = body.show_platform_name
+        profile.version = current_version + 1
+        profile.updated_by_subject = principal.subject
+        session.add(AuditEvent(
+            business_id=business_id,
+            actor_subject=principal.subject,
+            action="platform.tenant_identity.updated",
+            target_type="tenant_identity_profile",
+            target_id=str(business_id),
+            change_summary=f"Tenant identity updated: {reason}",
+        ))
+        session.commit()
+        session.refresh(profile)
+        _log_security_event(
+            "platform_admin.tenant_identity_updated", request, principal.subject,
+            "success", target_type="tenant_identity_profile", target_id=str(business_id),
+        )
+        return _tenant_identity_payload(profile, business)
+    except HTTPException:
+        session.rollback()
+        raise
+    except Exception:
+        session.rollback()
+        raise
 
 
 @router.patch("/businesses/{business_id}/status")

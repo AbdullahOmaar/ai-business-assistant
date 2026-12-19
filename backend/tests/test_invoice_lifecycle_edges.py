@@ -7,7 +7,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
-from app.models import Base, Business, BusinessMembership, MembershipRole
+from app.models import Base, Business, BusinessMembership, BusinessSetting, MembershipRole
 from app.security import AuthenticatedPrincipal
 from app.services import (
     WorkflowError,
@@ -34,6 +34,10 @@ def test_issued_invoice_cannot_be_edited_as_a_draft():
                 business_id=business.id,
                 user_subject="lifecycle-owner",
                 role=MembershipRole.OWNER,
+            ))
+            session.add(BusinessSetting(
+                business_id=business.id, setting_key="invoices.enabled",
+                setting_value="true",
             ))
             session.commit()
             principal = AuthenticatedPrincipal(subject="lifecycle-owner")

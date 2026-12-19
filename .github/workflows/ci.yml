@@ -85,9 +85,11 @@ jobs:
 
           event = os.environ["EVENT_NAME"]
           head = os.environ["HEAD_SHA"]
+          # Run the disposable authenticated API contract smoke for every
+          # same-repository PR. It uses only ephemeral PostgreSQL and test
+          # principals; fork PRs remain excluded from this write-capable job.
           api_required = (
               event == "pull_request"
-              and os.environ.get("PR_HEAD_REF") == "master/nov-2026-phase-1-runtime-qa"
               and os.environ.get("PR_HEAD_REPO") == os.environ.get("REPOSITORY")
           ) or (
               event == "workflow_dispatch"

@@ -12,6 +12,9 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from uuid import UUID
+
+from sqlalchemy import create_engine, text
 
 from fastapi import HTTPException, Request
 from fastapi.testclient import TestClient
@@ -111,6 +114,66 @@ def main() -> None:
             other_business_id = create_workspace(
                 f"AIBA candidate smoke other {run_suffix}", headers_other
             )
+
+            # Both newly created workspaces must default closed, and an
+            # owner must not self-grant a paid core module through the legacy
+            # BusinessSetting endpoint.
+            for workspace_id, headers in (
+                (owner_business_id, headers_owner),
+                (other_business_id, headers_other),
+            ):
+                features = client.get(
+                    f"/api/v1/businesses/{workspace_id}/features", headers=headers
+                )
+                if features.status_code != 200:
+                    fail(f"Feature snapshot failed with HTTP {features.status_code}.")
+                for feature in ("invoices", "inventory", "accounting"):
+                    if features.json()["features"][feature]["enabled"] is not False:
+                        fail(f"New workspace unexpectedly starts with {feature} enabled.")
+
+            blocked_self_grant = client.put(
+                f"/api/v1/businesses/{owner_business_id}/settings/invoices.enabled",
+                headers=headers_owner,
+                json={"setting_value": "true"},
+            )
+            if blocked_self_grant.status_code != 403:
+                fail(
+                    "New workspace owner self-grant was not rejected with HTTP 403: "
+                    f"received HTTP {blocked_self_grant.status_code}."
+                )
+
+            # The rest of this smoke exercises the grandfathered owner path.
+            # Mark only the synthetic owner workspace as legacy in this
+            # disposable PostgreSQL database; this is a test fixture, never
+            # a production mutation or an owner-facing API.
+            database_url = os.environ.get("DATABASE_URL", "").strip()
+            if not database_url:
+                fail("DATABASE_URL is required to prepare the disposable legacy smoke tenant.")
+            engine = create_engine(database_url)
+            try:
+                with engine.begin() as connection:
+                    result = connection.execute(
+                        text(
+                            "UPDATE businesses SET legacy_core_access = TRUE "
+                            "WHERE id = :business_id"
+                        ),
+                        {"business_id": UUID(owner_business_id)},
+                    )
+                    if result.rowcount != 1:
+                        fail("Could not mark the synthetic owner workspace as legacy.")
+            finally:
+                engine.dispose()
+
+            invoice_enable = client.put(
+                f"/api/v1/businesses/{owner_business_id}/settings/invoices.enabled",
+                headers=headers_owner,
+                json={"setting_value": "true"},
+            )
+            if invoice_enable.status_code != 200:
+                fail(
+                    "Grandfathered synthetic owner could not enable invoices: "
+                    f"HTTP {invoice_enable.status_code}."
+                )
 
             owner_workspaces = client.get("/api/v1/businesses", headers=headers_owner)
             other_workspaces = client.get("/api/v1/businesses", headers=headers_other)

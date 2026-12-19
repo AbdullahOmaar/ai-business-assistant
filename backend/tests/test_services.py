@@ -11,6 +11,7 @@ from app.models import (
     Base,
     Business,
     BusinessMembership,
+    BusinessSetting,
     Invoice,
     InvoiceLine,
     MembershipRole,
@@ -47,6 +48,17 @@ def workspace():
         session.add(BusinessMembership(
             business_id=business.id, user_subject="user-123",
             role=MembershipRole.OWNER,
+        ))
+        # These tests exercise invoice business logic, not entitlement
+        # defaults; enable the feature explicitly in their workspace.
+        session.add(BusinessSetting(
+            business_id=business.id,
+            setting_key="invoices.enabled",
+            setting_value="true",
+        ))
+        session.add(BusinessSetting(
+            business_id=business.id, setting_key="inventory.enabled",
+            setting_value="true",
         ))
         session.commit()
         yield engine, business.id, AuthenticatedPrincipal(subject="user-123")

@@ -21,7 +21,7 @@ from sqlalchemy.pool import StaticPool
 
 from app import assistant_api
 from app.main import app
-from app.models import Base, BusinessMembership, Expense, MembershipRole
+from app.models import Base, BusinessMembership, BusinessSetting, Expense, MembershipRole
 from app.operations import financial_summary
 from app.security import AuthenticatedPrincipal
 
@@ -107,6 +107,11 @@ def report_privacy_environment(monkeypatch, report_privacy_engine):
         second_id = second.json()["id"]
 
         with app.state.session_factory() as session:
+            session.add_all([
+                BusinessSetting(business_id=UUID(first_id), setting_key="accounting.enabled", setting_value="true"),
+                BusinessSetting(business_id=UUID(second_id), setting_key="accounting.enabled", setting_value="true"),
+            ])
+            session.flush()
             session.add_all([
                 BusinessMembership(
                     business_id=UUID(first_id),

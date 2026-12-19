@@ -12,12 +12,16 @@ from app.main import app
 from app.models import (
     Base,
     Business,
+    BusinessMembership,
     BusinessSetting,
+    MembershipRole,
     PlatformPlanAssignment,
     PlatformPlanAuditEvent,
 )
 from app.plan_limits import resolve_rate_limit
 from app.security import AuthenticatedPrincipal
+
+pytestmark = pytest.mark.new_tenant
 
 ADMIN_SUBJECT = "firebase:test-project:platform-admin-uid"
 OWNER_SUBJECT = "firebase:test-project:workspace-owner-uid"
@@ -149,6 +153,72 @@ def test_assigned_plan_entitlements_are_server_enforced_and_tenant_scoped(plan_a
     assert detail.json()["limits"]["ASSISTANT_CHAT"] == 77
 
 
+def test_legacy_owner_setting_cannot_enable_a_plan_excluded_feature(plan_admin_environment):
+    env = plan_admin_environment
+    client = env["client"]
+    plan = _create_published_plan(client)
+    assigned = client.post(f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan", json={
+        "plan_id": plan["id"], "status": "active", "reason": "Assign Alpha to restricted Growth",
+    })
+    assert assigned.status_code == 200, assigned.text
+
+    with env["factory"]() as session:
+        alpha_id = UUID(env["alpha_id"])
+        beta_id = UUID(env["beta_id"])
+        # Model Beta as a pre-rollout unassigned workspace, as migration 0040 does.
+        session.get(Business, beta_id).legacy_core_access = True
+        # The published plan does not grant invoices. A legacy owner setting
+        # must not turn this paid module on for an assigned tenant.
+        session.add(BusinessSetting(
+            business_id=alpha_id, setting_key="invoices.enabled", setting_value="true",
+        ))
+        # Unassigned legacy tenants retain the historical owner override.
+        session.add(BusinessSetting(
+            business_id=beta_id, setting_key="invoices.enabled", setting_value="true",
+        ))
+        session.commit()
+        assert is_feature_enabled(session, business_id=alpha_id, feature_key="invoices") is False
+        assert is_feature_enabled(session, business_id=beta_id, feature_key="invoices") is True
+
+
+def test_assigned_legacy_tenant_cannot_write_core_module_settings(plan_admin_environment):
+    env = plan_admin_environment
+    client = env["client"]
+    plan = _create_published_plan(client)
+    assigned = client.post(f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan", json={
+        "plan_id": plan["id"], "status": "active", "reason": "Assign legacy tenant to a plan",
+    })
+    assert assigned.status_code == 200, assigned.text
+
+    alpha_id = UUID(env["alpha_id"])
+    with env["factory"]() as session:
+        business = session.get(Business, alpha_id)
+        business.legacy_core_access = True  # simulate a grandfathered tenant now governed by a plan
+        session.add(BusinessMembership(
+            business_id=alpha_id,
+            user_subject=OWNER_SUBJECT,
+            role=MembershipRole.OWNER,
+        ))
+        session.commit()
+        assert is_feature_enabled(
+            session, business_id=alpha_id, feature_key="invoices"
+        ) is False
+
+    env["subject"]["value"] = OWNER_SUBJECT
+    updated = client.put(
+        f"/api/v1/businesses/{alpha_id}/settings/invoices.enabled",
+        json={"setting_value": "true"},
+    )
+    assert updated.status_code == 403, updated.text
+    assert updated.json()["detail"] == (
+        "Core module entitlements are managed by Platform Admin."
+    )
+    deleted = client.delete(
+        f"/api/v1/businesses/{alpha_id}/settings/invoices.enabled"
+    )
+    assert deleted.status_code == 403, deleted.text
+
+
 def test_explicit_tenant_override_precedes_plan_and_legacy_setting(plan_admin_environment, monkeypatch):
     env = plan_admin_environment
     client = env["client"]
@@ -215,6 +285,41 @@ def test_tenant_limit_override_and_plan_limit_precedence(plan_admin_environment,
         assert resolve_rate_limit(session, business_id=UUID(env["alpha_id"]), scope="ASSISTANT_CHAT", default_limit=60) == 77
 
 
+def test_legacy_owner_rate_limit_cannot_bypass_assigned_plan_or_pause(plan_admin_environment, monkeypatch):
+    monkeypatch.delenv("RATE_LIMIT_ASSISTANT_CHAT_PER_MINUTE", raising=False)
+    env = plan_admin_environment
+    client = env["client"]
+    plan = _create_published_plan(client)
+    assigned = client.post(f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan", json={
+        "plan_id": plan["id"], "status": "active", "reason": "Assign Alpha to governed limits",
+    })
+    assert assigned.status_code == 200, assigned.text
+
+    with env["factory"]() as session:
+        alpha_id = UUID(env["alpha_id"])
+        session.add(BusinessSetting(
+            business_id=alpha_id,
+            setting_key="rate_limit.ASSISTANT_CHAT.per_minute",
+            setting_value="0",
+        ))
+        session.commit()
+        # The assigned plan's limit (77) beats the legacy owner override (0).
+        assert resolve_rate_limit(session, business_id=alpha_id, scope="ASSISTANT_CHAT", default_limit=60) == 77
+        # The operator's environment override remains an explicit runtime brake.
+        monkeypatch.setenv("RATE_LIMIT_ASSISTANT_CHAT_PER_MINUTE", "9")
+        assert resolve_rate_limit(session, business_id=alpha_id, scope="ASSISTANT_CHAT", default_limit=60) == 9
+        monkeypatch.delenv("RATE_LIMIT_ASSISTANT_CHAT_PER_MINUTE", raising=False)
+
+    paused = client.post(f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan", json={
+        "plan_id": plan["id"], "status": "paused", "reason": "Pause Alpha plan for lifecycle test",
+    })
+    assert paused.status_code == 200, paused.text
+    with env["factory"]() as session:
+        # A current but paused assignment uses the safe caller default;
+        # it cannot fall through to the legacy owner override or old tier.
+        assert resolve_rate_limit(session, business_id=UUID(env["alpha_id"]), scope="ASSISTANT_CHAT", default_limit=60) == 60
+
+
 def test_paused_assignment_fails_closed_without_legacy_fallback(plan_admin_environment):
     env = plan_admin_environment
     client = env["client"]
@@ -272,3 +377,77 @@ def test_audit_reason_is_required_for_mutations(plan_admin_environment):
         "features": {}, "limits": {}, "reason": "   ",
     })
     assert response.status_code == 422
+
+
+def test_draft_price_is_editable_but_published_version_is_immutable(plan_admin_environment):
+    client = plan_admin_environment["client"]
+    created = client.post("/api/v1/platform-admin/plans", json={
+        "plan_key": "priced-growth",
+        "name_ar": "نمو مدفوع",
+        "name_en": "Priced Growth",
+        "features": {"invoices": True, "inventory": True, "accounting": False},
+        "limits": {},
+        "reason": "Create a draft for price lifecycle coverage",
+    })
+    assert created.status_code == 200, created.text
+    plan = created.json()
+    assert plan["price_amount"] is None
+    assert plan["currency_code"] is None
+
+    priced = client.patch(f"/api/v1/platform-admin/plans/{plan['id']}", json={
+        "price_amount": "49.99",
+        "currency_code": "EGP",
+        "reason": "Set an owner-controlled draft catalogue price",
+    })
+    assert priced.status_code == 200, priced.text
+    assert priced.json()["price_amount"] == "49.99"
+    assert priced.json()["currency_code"] == "EGP"
+
+    published = client.post(f"/api/v1/platform-admin/plans/{plan['id']}/publish", json={
+        "reason": "Publish the versioned price catalogue entry",
+    })
+    assert published.status_code == 200, published.text
+    changed = client.patch(f"/api/v1/platform-admin/plans/{plan['id']}", json={
+        "price_amount": "59.99",
+        "currency_code": "EGP",
+        "reason": "Attempt to mutate a published price",
+    })
+    assert changed.status_code == 409
+
+
+def test_invoice_inventory_and_accounting_plan_entitlements_are_tenant_scoped(plan_admin_environment):
+    env = plan_admin_environment
+    client = env["client"]
+    created = client.post("/api/v1/platform-admin/plans", json={
+        "plan_key": "operations-plus",
+        "name_ar": "تشغيل متقدم",
+        "name_en": "Operations Plus",
+        "features": {"invoices": True, "inventory": True, "accounting": True},
+        "limits": {},
+        "reason": "Cover newly manageable module entitlements",
+    })
+    assert created.status_code == 200, created.text
+    plan = created.json()
+    published = client.post(
+        f"/api/v1/platform-admin/plans/{plan['id']}/publish",
+        json={"reason": "Publish module entitlement test plan"},
+    )
+    assert published.status_code == 200, published.text
+    assigned = client.post(f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan", json={
+        "plan_id": plan["id"], "status": "active", "reason": "Assign operations plus to Alpha",
+    })
+    assert assigned.status_code == 200, assigned.text
+
+    with env["factory"]() as session:
+        alpha_id = UUID(env["alpha_id"])
+        beta_id = UUID(env["beta_id"])
+        for feature in ("invoices", "inventory", "accounting"):
+            assert is_feature_enabled(session, business_id=alpha_id, feature_key=feature) is True
+            assert is_feature_enabled(session, business_id=beta_id, feature_key=feature) is False
+
+    entitlements = client.get(
+        f"/api/v1/platform-admin/businesses/{env['alpha_id']}/entitlements"
+    )
+    assert entitlements.status_code == 200, entitlements.text
+    for feature in ("invoices", "inventory", "accounting"):
+        assert entitlements.json()["features"][feature]["enabled"] is True

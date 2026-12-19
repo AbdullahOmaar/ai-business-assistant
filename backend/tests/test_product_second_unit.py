@@ -17,7 +17,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.main import app
-from app.models import Base, BusinessMembership, MembershipRole
+from app.models import Base, BusinessMembership, BusinessSetting, MembershipRole
 from app.security import AuthenticatedPrincipal
 
 OWNER = "product-second-unit-test-owner"
@@ -44,9 +44,15 @@ def second_unit_environment(monkeypatch):
         assert created.status_code == 201
         business_id = created.json()["id"]
         with app.state.session_factory() as session:
-            session.add(BusinessMembership(
-                business_id=UUID(business_id), user_subject=STAFF, role=MembershipRole.STAFF
-            ))
+            session.add_all([
+                BusinessMembership(
+                    business_id=UUID(business_id), user_subject=STAFF, role=MembershipRole.STAFF
+                ),
+                BusinessSetting(
+                    business_id=UUID(business_id), setting_key="inventory.enabled",
+                    setting_value="true",
+                ),
+            ])
             session.commit()
         yield {"client": client, "business_id": business_id, "subject": current_subject, "engine": engine}
     finally:

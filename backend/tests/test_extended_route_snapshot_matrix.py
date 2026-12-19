@@ -222,7 +222,13 @@ def test_notification_reads_are_member_scoped_and_tenant_isolated_without_side_e
             json={"name": name, "currency_code": "EGP"},
         )
         assert response.status_code == 201, response.text
-        return response.json()["id"]
+        business_id = response.json()["id"]
+        enabled = client.put(
+            f"/api/v1/businesses/{business_id}/settings/accounting.enabled",
+            json={"setting_value": "true"},
+        )
+        assert enabled.status_code == 200, enabled.text
+        return business_id
 
     def create_notification(business_id: str, title: str, key: str) -> str:
         response = client.post(
@@ -357,7 +363,13 @@ def test_staff_can_create_ordinary_expense_only_in_its_own_business():
             json={"name": name, "currency_code": "EGP"},
         )
         assert response.status_code == 201, response.text
-        return response.json()["id"]
+        business_id = response.json()["id"]
+        enabled = client.put(
+            f"/api/v1/businesses/{business_id}/settings/accounting.enabled",
+            json={"setting_value": "true"},
+        )
+        assert enabled.status_code == 200, enabled.text
+        return business_id
 
     def all_business_rows():
         """Snapshot every persisted row belonging to either tenant, including AuditEvent."""

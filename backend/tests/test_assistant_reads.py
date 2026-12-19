@@ -50,6 +50,7 @@ from app.models import (
     Base,
     Business,
     BusinessMembership,
+    BusinessSetting,
     CashboxEntry,
     CreditNote,
     Customer,
@@ -120,6 +121,9 @@ def _make_business(client, name: str) -> UUID:
     with app.state.session_factory() as session:
         business = session.get(Business, business_id)
         business.timezone = "Africa/Cairo"
+        session.add(BusinessSetting(
+            business_id=business_id, setting_key="inventory.enabled", setting_value="true",
+        ))
         session.commit()
     return business_id
 

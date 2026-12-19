@@ -32,7 +32,7 @@ test('expense view is reachable from mobile More and has bilingual labels', () =
 });
 
 test('workspace load and clear paths include expense records', () => {
-  assert.match(ui, /const paymentsRequest = this\.canAccessTab\('payments'\) \? this\.api\.payments\(id\) : Promise\.resolve\(\[\]\)/);
+  assert.match(ui, /const paymentsRequest = this\.canAccessTab\('payments'\) && accountingEnabled && invoicesEnabled \? this\.api\.payments\(id\) : Promise\.resolve\(\[\]\)/);
   // 3A-351: the shell bootstrap no longer fetches expenses; the expenses
   // workspace loads them itself on init and on business change, and clears
   // them when the workspace changes.

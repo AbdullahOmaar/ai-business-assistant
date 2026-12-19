@@ -19,12 +19,14 @@ from sqlalchemy.orm import Session
 
 from app.confirmation_guard import require_match, require_text
 from app.dependencies import get_principal, get_session
+from app.feature_switches import require_feature
 from app.feature_switches import company_size_tier, feature_states
 from app.models import (
     AuditEvent,
     Business,
     BusinessInvitation,
     BusinessMembership,
+    TenantIdentityProfile,
     Expense,
     Invoice,
     MembershipRole,
@@ -96,6 +98,19 @@ class BusinessInvitationCreate(BaseModel):
 class BusinessInvitationAccept(BaseModel):
     model_config = ConfigDict(extra="forbid")
     token: str = Field(min_length=32, max_length=128)
+
+
+def _serialize_tenant_identity_profile(profile: TenantIdentityProfile | None, business: Business) -> dict:
+    return {
+        "business_id": str(business.id),
+        "display_name_ar": profile.display_name_ar if profile else None,
+        "display_name_en": profile.display_name_en if profile else None,
+        "brand_mark": profile.brand_mark if profile else "monogram",
+        "theme_preset": profile.theme_preset if profile else "modern-hybrid",
+        "show_platform_name": bool(profile.show_platform_name) if profile else True,
+        "version": int(profile.version) if profile else 0,
+        "updated_at": profile.updated_at.isoformat() if profile and profile.updated_at else None,
+    }
 
 
 def _serialize_business(item: Business) -> dict:
@@ -707,6 +722,23 @@ def get_business(business_id: UUID, session: Session = Depends(get_session),
     return _serialize_business(item)
 
 
+@router.get("/businesses/{business_id}/identity")
+def get_business_identity(business_id: UUID, session: Session = Depends(get_session),
+                          principal: AuthenticatedPrincipal = Depends(get_principal)):
+    """Return only the identity profile for a workspace the caller belongs to."""
+    try:
+        _authorize(session, principal, business_id)
+    except AuthorizationError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    business = session.scalars(select(Business).where(
+        Business.id == business_id, Business.is_active.is_(True),
+    )).one_or_none()
+    if business is None:
+        raise HTTPException(status_code=404, detail="Business not found")
+    profile = session.get(TenantIdentityProfile, business_id)
+    return _serialize_tenant_identity_profile(profile, business)
+
+
 @router.post("/businesses/{business_id}/session/active")
 def activate_business_session(business_id: UUID, session: Session = Depends(get_session),
                               principal: AuthenticatedPrincipal = Depends(get_principal)):
@@ -990,6 +1022,8 @@ def dashboard(business_id: UUID, start_date: date | None = None, end_date: date 
     """Return source-record metrics by currency; never label invoice totals as cash."""
     try:
         membership = _authorize(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="accounting")
+        require_feature(session, business_id=business_id, feature_key="invoices")
     except AuthorizationError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     timezone_name = _business_timezone(session, business_id)
@@ -1069,6 +1103,8 @@ def profit_loss(
     """Summarize invoiced revenue and recorded expenses without overstating net profit."""
     try:
         membership = _authorize(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="accounting")
+        require_feature(session, business_id=business_id, feature_key="invoices")
     except AuthorizationError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 

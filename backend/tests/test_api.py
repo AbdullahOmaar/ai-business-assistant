@@ -111,6 +111,21 @@ def _sales_return_fixture(discount=Decimal("0.00")):
             user_subject="test-subject",
             role=MembershipRole.OWNER,
         ))
+        session.add(BusinessSetting(
+            business_id=business.id,
+            setting_key="inventory.enabled",
+            setting_value="true",
+        ))
+        session.add(BusinessSetting(
+            business_id=business.id,
+            setting_key="invoices.enabled",
+            setting_value="true",
+        ))
+        session.add(BusinessSetting(
+            business_id=business.id,
+            setting_key="accounting.enabled",
+            setting_value="true",
+        ))
         session.commit()
         return engine, business.id, invoice.id, line.id
 
@@ -1006,7 +1021,12 @@ def test_owner_can_change_product_price_and_create_schedules_and_notifications()
             assert session.get(Product, product_id).unit_price == Decimal("8.50")
             assert session.scalar(select(func.count()).select_from(RecurringInvoiceSchedule)) == 1
             assert session.scalar(select(func.count()).select_from(PricingRule)) == 1
-            assert session.scalar(select(func.count()).select_from(BusinessSetting)) == 1
+            assert session.scalar(
+                select(func.count()).select_from(BusinessSetting).where(
+                    BusinessSetting.business_id == business_id,
+                    BusinessSetting.setting_key == "locale",
+                )
+            ) == 1
             assert session.scalar(select(func.count()).select_from(Notification)) == 1
     finally:
         _restore_test_identity(previous_factory, previous_resolver)
