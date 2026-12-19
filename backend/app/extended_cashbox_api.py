@@ -42,6 +42,11 @@ from app.services import create_expense
 def post_expense(business_id: UUID, body: ExpenseInput,
                  session: Session = Depends(get_session),
                  principal: AuthenticatedPrincipal = Depends(get_principal)):
+    try:
+        _authorized(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="accounting")
+    except AuthorizationError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     item = _commit(session, lambda: create_expense(
         session, principal=principal, business_id=business_id, **body.model_dump()))
     return _dict(item, ("id", "business_id", "category", "description", "amount",
