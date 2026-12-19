@@ -354,6 +354,13 @@ def test_inventory_feature_gate_blocks_reads_and_writes_without_side_effects(inv
         assert response.status_code == 422, response.text
         assert response.json()["detail"] == "Inventory is disabled for this business."
 
+    reads = [
+        client.get(f"{base}/products"),
+        client.get(f"{base}/products/{product['id']}"),
+    ]
+    for response in reads:
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == "Inventory is disabled for this business."
     writes = [
         client.post(f"{base}/count-sessions", json={}),
         client.post(f"{base}/count-sessions/{count_id}/count", json={
