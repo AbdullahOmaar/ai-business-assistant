@@ -141,6 +141,11 @@ def env():
 
         as_user(OWNER_A)
         a_id = post("/api/v1/businesses", {"name": "Wave A3", "currency_code": "EGP"})["id"]
+        invoices_on = client.put(
+            f"/api/v1/businesses/{a_id}/settings/invoices.enabled",
+            json={"setting_value": "true"},
+        )
+        assert invoices_on.status_code == 200, invoices_on.text
 
         # --- Business A: the month's books (DRN-017) -------------------
         customer_id = post(f"/api/v1/businesses/{a_id}/customers", {"name": "Customer A"})["id"]
