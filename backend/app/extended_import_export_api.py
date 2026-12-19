@@ -98,7 +98,7 @@ def export_csv(business_id: UUID, entity_type: str,
         if entity_type == "expenses":
             require_feature(session, business_id=business_id, feature_key="accounting")
         elif entity_type == "products":
-            require_feature(session, business_id=business_id, feature_key="inventory")
+            require_feature(session, business_id=business_id, feature_key="catalog")
         # Bulk export (C8 Part 2, 3A-686): an optional comma-separated ids
         # filter narrows the export to the caller's multi-selection.
         wanted_ids: set[UUID] | None = None
@@ -114,7 +114,7 @@ def export_csv(business_id: UUID, entity_type: str,
                 ) from None
         supported = {
             "customers": ("customers", ("id", "name", "email", "phone", "address", "created_at")),
-            "products": ("products", ("id", "sku", "name", "unit", "unit_price", "is_stock_tracked", "created_at")),
+            "products": ("products", ("id", "sku", "name", "unit", "unit_price", "created_at")),
             "expenses": ("expenses", ("id", "category", "description", "amount", "currency_code", "incurred_at", "vendor_name", "reference")),
         }
         if entity_type not in supported:
@@ -249,7 +249,7 @@ def preview_import_csv(business_id: UUID, entity_type: str,
     def op():
         _authorized(session, principal, business_id, owner_only=True)
         if entity_type == "products":
-            require_feature(session, business_id=business_id, feature_key="inventory")
+            require_feature(session, business_id=business_id, feature_key="catalog")
         _validate_csv_size(csv_text)
         if entity_type not in {"customers", "products"}:
             raise WorkflowError("CSV import supports customers and products only")
@@ -259,6 +259,11 @@ def preview_import_csv(business_id: UUID, entity_type: str,
             raise WorkflowError(str(exc)) from exc
         if not rows:
             raise WorkflowError("CSV must contain at least one data row")
+        if entity_type == "products" and any(
+            row.get("is_stock_tracked", "").strip().lower() in {"true", "1", "yes"}
+            for row in rows
+        ):
+            require_feature(session, business_id=business_id, feature_key="inventory")
         errors = _validate_import_rows(session, business_id, entity_type, rows)
         return {"entity_type": entity_type, "row_count": len(rows), "valid": not errors,
                 "errors": errors, "write_performed": False}
@@ -278,7 +283,7 @@ def import_csv(business_id: UUID, entity_type: str,
     def op():
         _authorized(session, principal, business_id, owner_only=True)
         if entity_type == "products":
-            require_feature(session, business_id=business_id, feature_key="inventory")
+            require_feature(session, business_id=business_id, feature_key="catalog")
         _validate_csv_size(csv_text)
         existing = session.scalar(select(ImportIdempotency).where(
             ImportIdempotency.business_id == business_id,
@@ -302,6 +307,11 @@ def import_csv(business_id: UUID, entity_type: str,
             raise WorkflowError(str(exc)) from exc
         if not rows:
             raise WorkflowError("CSV must contain at least one data row")
+        if entity_type == "products" and any(
+            row.get("is_stock_tracked", "").strip().lower() in {"true", "1", "yes"}
+            for row in rows
+        ):
+            require_feature(session, business_id=business_id, feature_key="inventory")
         errors = _validate_import_rows(session, business_id, entity_type, rows)
         if errors:
             raise WorkflowError("CSV validation failed: " + "; ".join(
