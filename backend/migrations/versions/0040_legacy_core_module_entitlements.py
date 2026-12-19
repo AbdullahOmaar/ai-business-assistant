@@ -51,7 +51,7 @@ def upgrade() -> None:
                 )
             )
         )
-    ).scalars()
+    ).scalars().all()
 
     rows = []
     for business_id in legacy_business_ids:
