@@ -134,6 +134,8 @@ def create_product(
     conversion_factor: Decimal | None = None,
 ) -> Product:
     _membership(session, principal, business_id)
+    if is_stock_tracked:
+        require_feature(session, business_id=business_id, feature_key="inventory")
     if not name.strip() or unit_price < ZERO:
         raise WorkflowError("Product name is required and price cannot be negative")
     if opening_quantity < ZERO:
@@ -180,6 +182,7 @@ def record_stock_movement(
     reference_id: UUID | None = None,
 ) -> StockMovement:
     _membership(session, principal, business_id, owner_only=True)
+    require_feature(session, business_id=business_id, feature_key="inventory")
     # 3A-255 C5: 'transfer' joins the set — a transfer posts two
     # movements (out -q, in +q) through record_stock_transfer, never
     # through the manual endpoint (its input pattern excludes it, so
@@ -243,6 +246,7 @@ def record_stock_transfer(
     stock adjustment.
     """
     _membership(session, principal, business_id, owner_only=True)
+    require_feature(session, business_id=business_id, feature_key="inventory")
     if quantity <= ZERO:
         raise WorkflowError("Transfer quantity must be positive")
     clean_from = (from_name or "").strip()
@@ -743,6 +747,9 @@ def issue_invoice(
             required_by_product[product.id] = (
                 required_by_product.get(product.id, ZERO) + _line_base_quantity(line)
             )
+
+    if required_by_product:
+        require_feature(session, business_id=business_id, feature_key="inventory")
 
     for product_id, required in required_by_product.items():
         product = products[product_id]
