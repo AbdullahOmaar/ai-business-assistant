@@ -9,14 +9,16 @@ so behaviour on existing businesses is byte-identical to before D6.
 
 Resolution order for one (business, scope) — first hit wins:
 
-1. Per-business exception: the BusinessSetting
-   ``rate_limit.<scope>.per_minute`` (owner-settable through the
-   generic PUT /settings/{key}, audited as ``setting.updated``).
-   A parseable integer wins; an unparsable value is ignored.
+1. Explicit Platform Admin tenant limit override.
 2. Environment override ``RATE_LIMIT_<scope>_PER_MINUTE`` — the
-   operator's brake, same convention as the pre-D6 limiter.
-3. The plan table below for the business's plan.
-4. The caller's flat default (the pre-D6 number for the surface).
+   operator's runtime brake.
+3. A current assigned plan. An active assignment uses its published
+   plan limit; a paused, expired, or not-yet-effective assignment
+   falls back to the caller's safe default and cannot be bypassed by
+   a legacy owner setting.
+4. Legacy owner-managed BusinessSetting exception only when no
+   current platform plan assignment governs the tenant.
+5. The legacy plan table, then the caller's flat default.
 
 A resolved limit of 0 or less disables that surface's limiter
 (the pre-D6 convention). Plans come from D2's cost tiers
@@ -43,6 +45,7 @@ from app.models import BusinessSetting
 from app.platform_plan_resolution import (
     active_plan_assignment,
     assigned_plan_limit,
+    current_plan_assignment,
     tenant_limit_override,
 )
 
@@ -130,6 +133,23 @@ def resolve_rate_limit(
         )
         if platform_override is not None:
             return platform_override
+        env_limit = _limit_from_env(scope)
+        if env_limit is not None:
+            return env_limit
+        assignment = current_plan_assignment(session, business_id=business_id)
+        if assignment is not None:
+            active = active_plan_assignment(session, business_id=business_id)
+            if active is None:
+                # A current but inactive/future assignment still governs
+                # this tenant; never fall through to an owner-set legacy
+                # exception that could disable or widen the safe limit.
+                return default_limit
+            planned = assigned_plan_limit(
+                session, business_id=business_id, limit_key=scope
+            )
+            # An active assigned plan with no value for a scope uses
+            # the caller's safe default, not a legacy owner exception.
+            return planned if planned is not None else default_limit
         raw_exception = _setting(
             session, business_id=business_id,
             key=rate_limit_exception_key(scope),
@@ -139,17 +159,6 @@ def resolve_rate_limit(
                 return int(raw_exception.strip())
             except ValueError:
                 pass
-        env_limit = _limit_from_env(scope)
-        if env_limit is not None:
-            return env_limit
-        assignment = active_plan_assignment(session, business_id=business_id)
-        if assignment is not None:
-            planned = assigned_plan_limit(
-                session, business_id=business_id, limit_key=scope
-            )
-            # An explicitly assigned plan with no value for a scope
-            # falls back to the caller's safe default, not a legacy tier.
-            return planned if planned is not None else default_limit
         plan = company_plan(session, business_id=business_id)
         planned = PLAN_RATE_LIMITS.get(plan, {}).get(scope)
         if planned is not None:
