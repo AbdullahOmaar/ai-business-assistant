@@ -1995,7 +1995,7 @@ test('new tenants retain the basic workspace when plan-controlled modules are of
   assert.match(inventoryApiSource, /inventory: BusinessFeatureState/);
   assert.match(inventoryApiSource, /accounting: BusinessFeatureState/);
   assert.match(source, /this\.api\.features\(id\)/);
-  assert.match(source, /accountingEnabled \? this\.api\.dashboard\(id\) : Promise\.resolve\(null\)/);
+  assert.match(source, /accountingEnabled && invoicesEnabled \? this\.api\.dashboard\(id\) : Promise\.resolve\(null\)/);
   assert.match(source, /inventoryEnabled \? this\.api\.products\(id\) : Promise\.resolve\(\[\]\)/);
   assert.match(source, /invoicesEnabled \? this\.api\.invoices\(id\) : Promise\.resolve\(\[\]\)/);
   assert.match(source, /module-coming-soon-banner/);
@@ -2003,7 +2003,13 @@ test('new tenants retain the basic workspace when plan-controlled modules are of
   assert.match(source, /Inventory/);
   assert.match(source, /Accounting/);
   assert.match(source, /isModuleTabAvailable\(tab: Tab\)/);
-  assert.match(source, /'integrity'\) return 'accounting'/);
+  assert.match(source, /tab === 'payments'\) return \['accounting', 'invoices'\]/);
+  assert.match(source, /tab === 'reports' \|\| tab === 'taxes' \|\| tab === 'integrity'\) return \['accounting', 'invoices'\]/);
+  assert.match(source, /get disabledModuleTabs/);
+  assert.match(source, /statementUnavailable/);
+  assert.match(overviewWorkspaceSource, /module-availability-label/);
+  assert.match(overviewWorkspaceSource, /isModuleAvailable/);
+  assert.match(source, /tab === 'integrity') return ['accounting', 'invoices']/);
   assert.match(source, /@if \(isModuleTabAvailable\(tab\)\)/);
   assert.match(source, /aba-state-message kind="info"/);
   assert.match(source, /invoicesEnabled = featureSnapshot\?\.features\.invoices\?\.enabled \?\? false/);
