@@ -24,6 +24,7 @@ from app.ledger_period_locks import (
     unlock_period,
 )
 from app.models import Product, StockMovementIdempotency
+from app.feature_switches import require_feature
 from app.security import (
     AuthenticatedPrincipal,
     AuthorizationError,
@@ -344,6 +345,7 @@ def post_stock_movement(business_id: UUID, body: StockMovementInput,
     def op():
         nonlocal request_hash
         _require_owner(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="inventory")
         product = session.scalars(select(Product).where(
             Product.id == body.product_id, Product.business_id == business_id,
             Product.is_active.is_(True), Product.is_stock_tracked.is_(True),
