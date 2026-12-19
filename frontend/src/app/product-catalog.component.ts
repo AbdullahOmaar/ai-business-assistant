@@ -149,15 +149,18 @@ export class ProductCatalogComponent {
   readonly filter = signal<ProductFilter>('all');
   private readonly sortField = signal<ProductSortField>('name');
   private readonly sortDirection = signal<SortDirection>('asc');
-  private readonly inventoryGateEffect = effect(() => {
-    if (!this.inventoryEnabled()) {
-      this.filter.set('all');
-      if (this.sortField() === 'stock') {
-        this.sortField.set('name');
-        this.sortDirection.set('asc');
+
+  constructor() {
+    effect(() => {
+      if (!this.inventoryEnabled()) {
+        this.filter.set('all');
+        if (this.sortField() === 'stock') {
+          this.sortField.set('name');
+          this.sortDirection.set('asc');
+        }
       }
-    }
-  });
+    });
+  }
 
   readonly visibleProducts = computed(() =>
     filterAndSortProducts(this.products(), this.filter(), this.sortField(), this.sortDirection(), this.locale(), this.currencyCode())
