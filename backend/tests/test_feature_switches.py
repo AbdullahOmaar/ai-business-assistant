@@ -156,6 +156,37 @@ def test_inventory_is_default_closed_and_tenant_override_is_isolated(session):
     assert other_tenant.value.detail == "Inventory is disabled for this business."
 
 
+def test_catalog_is_default_closed_independent_from_inventory_and_tenant_isolated(session):
+    from fastapi import HTTPException
+
+    new_tenant = _business(session)
+    other_tenant = _business(session)
+    _set(session, new_tenant, "catalog.enabled", "true")
+    _set(session, new_tenant, "inventory.enabled", "true")
+
+    # Neither legacy self-grant can unlock a new tenant's catalogue.
+    assert is_feature_enabled(session, business_id=new_tenant, feature_key="catalog") is False
+    with pytest.raises(HTTPException) as disabled:
+        require_feature(session, business_id=new_tenant, feature_key="catalog")
+    assert disabled.value.status_code == 422
+    assert disabled.value.detail == "Product catalog is disabled for this business."
+
+    # A migration-grandfathered workspace keeps its historical product
+    # catalogue grant through inventory.enabled until Platform Admin
+    # explicitly manages the new catalog key.
+    legacy_tenant = _business(session)
+    session.get(Business, legacy_tenant).legacy_core_access = True
+    session.commit()
+    _set(session, legacy_tenant, "inventory.enabled", "true")
+    assert is_feature_enabled(session, business_id=legacy_tenant, feature_key="catalog") is True
+    require_feature(session, business_id=legacy_tenant, feature_key="catalog")
+
+    with pytest.raises(HTTPException) as isolated:
+        require_feature(session, business_id=other_tenant, feature_key="catalog")
+    assert isolated.value.status_code == 422
+    assert isolated.value.detail == "Product catalog is disabled for this business."
+
+
 def test_accounting_is_default_closed_and_tenant_override_is_isolated(session):
     from fastapi import HTTPException
 
