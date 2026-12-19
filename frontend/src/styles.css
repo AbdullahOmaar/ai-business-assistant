@@ -118,6 +118,37 @@
   text-rendering: optimizeLegibility;
 }
 
+
+/* Tenant themes are selected from a fixed allowlist; tenant data never supplies CSS. */
+:root[data-tenant-theme="ocean"] {
+  --aba-color-primary: #0369a1;
+  --aba-color-primary-strong: #075985;
+  --aba-color-primary-soft: #f0f9ff;
+  --aba-color-primary-border: #bae6fd;
+  --aba-color-nav-accent: #7dd3fc;
+}
+:root[data-tenant-theme="forest"] {
+  --aba-color-primary: #15803d;
+  --aba-color-primary-strong: #166534;
+  --aba-color-primary-soft: #f0fdf4;
+  --aba-color-primary-border: #bbf7d0;
+  --aba-color-nav-accent: #86efac;
+}
+:root[data-tenant-theme="violet"] {
+  --aba-color-primary: #7c3aed;
+  --aba-color-primary-strong: #6d28d9;
+  --aba-color-primary-soft: #f5f3ff;
+  --aba-color-primary-border: #ddd6fe;
+  --aba-color-nav-accent: #c4b5fd;
+}
+:root[data-tenant-theme="sand"] {
+  --aba-color-primary: #a16207;
+  --aba-color-primary-strong: #854d0e;
+  --aba-color-primary-soft: #fffbeb;
+  --aba-color-primary-border: #fde68a;
+  --aba-color-nav-accent: #fcd34d;
+}
+
 * { box-sizing: border-box; }
 body {
   margin: 0;
