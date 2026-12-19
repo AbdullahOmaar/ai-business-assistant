@@ -22,10 +22,23 @@ _FEATURE_KEYS = ("invoices.enabled", "inventory.enabled", "accounting.enabled")
 
 
 def upgrade() -> None:
+    # Snapshot legacy eligibility at rollout time. Existing unassigned
+    # workspaces keep their released modules; every later workspace gets
+    # the database default False and cannot self-grant via BusinessSetting.
+    op.add_column(
+        "businesses",
+        sa.Column(
+            "legacy_core_access",
+            sa.Boolean(),
+            nullable=False,
+            server_default=sa.false(),
+        ),
+    )
     bind = op.get_bind()
     businesses = sa.table(
         "businesses",
         sa.column("id", sa.Uuid(as_uuid=True)),
+        sa.column("legacy_core_access", sa.Boolean()),
     )
     assignments = sa.table(
         "platform_plan_assignments",
@@ -53,6 +66,13 @@ def upgrade() -> None:
         )
     ).scalars().all()
 
+    if legacy_business_ids:
+        bind.execute(
+            sa.update(businesses)
+            .where(businesses.c.id.in_(legacy_business_ids))
+            .values(legacy_core_access=True)
+        )
+
     rows = []
     for business_id in legacy_business_ids:
         existing_keys = set(
@@ -76,7 +96,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # These rows are now part of each workspace's explicit configuration.
-    # Keep them on downgrade rather than risk deleting a value an owner or
-    # platform admin changed after the migration.
+    # Keep the compatibility marker and settings on downgrade rather than
+    # risk revoking a legacy workspace's released access after rollout.
     pass
