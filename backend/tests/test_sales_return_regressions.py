@@ -49,6 +49,10 @@ def return_workspace():
             business_id=business.id, setting_key="invoices.enabled",
             setting_value="true",
         ))
+        session.add(BusinessSetting(
+            business_id=business.id, setting_key="inventory.enabled",
+            setting_value="true",
+        ))
         session.commit()
         yield engine, business.id, AuthenticatedPrincipal(subject="return-user")
     engine.dispose()
