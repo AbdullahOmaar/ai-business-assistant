@@ -52,6 +52,7 @@ type ProductWorkspaceContext = { businessId: string; userId: string; role: 'owne
           [loading]="detailLoading()"
           [error]="detailError()"
           [currencyCode]="currencyCode()"
+          [inventoryEnabled]="inventoryEnabled()"
           (retry)="retryProfile()"
           (edit)="editProduct()" />
       }
@@ -78,6 +79,7 @@ export class ProductWorkspaceComponent {
   readonly role = input.required<'owner' | 'staff'>();
   readonly locale = input<'ar' | 'en'>('ar');
   readonly currencyCode = input('');
+  readonly inventoryEnabled = input(false);
   /** Incremented by the host shell to request a list refresh (e.g. after a CSV import). */
   readonly refreshRequest = input(0);
 
