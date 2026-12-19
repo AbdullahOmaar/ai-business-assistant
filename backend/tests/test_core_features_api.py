@@ -786,6 +786,10 @@ def test_accounting_routes_are_default_closed_and_tenant_isolated(configured_cli
         client.get(f"{enabled_base}/reports/receivables-aging"),
         client.get(f"{enabled_base}/reports/payables-aging"),
         client.get(f"{enabled_base}/reports/tax-summary"),
+        client.get(f"{enabled_base}/reports/summary"),
+        client.get(f"{enabled_base}/assistant/insights"),
+        client.get(f"{enabled_base}/reports/data-integrity"),
+        client.get(f"{enabled_base}/exports/expenses.csv"),
     ]
     for response in disabled_reads:
         assert response.status_code == 422, response.text
@@ -824,6 +828,10 @@ def test_accounting_routes_are_default_closed_and_tenant_isolated(configured_cli
     assert client.get(f"{enabled_base}/reports/receivables-aging").status_code == 200
     assert client.get(f"{enabled_base}/reports/payables-aging").status_code == 200
     assert client.get(f"{enabled_base}/reports/tax-summary").status_code == 200
+    assert client.get(f"{enabled_base}/reports/summary").status_code == 200
+    assert client.get(f"{enabled_base}/assistant/insights").status_code == 200
+    assert client.get(f"{enabled_base}/reports/data-integrity").status_code == 200
+    assert client.get(f"{enabled_base}/exports/expenses.csv").status_code == 200
     assert client.post(f"{enabled_base}/payments", json=payment_payload).status_code == 201
     assert client.post(f"{enabled_base}/expenses", json=expense_payload).status_code == 201
     assert client.post(f"{enabled_base}/cashbox/entries", json=cashbox_payload).status_code == 201
