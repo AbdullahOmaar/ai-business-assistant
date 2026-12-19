@@ -58,6 +58,33 @@ def _enable_inventory(client, business_id):
     assert response.status_code == 200, response.text
 
 
+@pytest.mark.new_tenant
+def test_new_tenant_cannot_self_enable_core_entitlements(configured_client):
+    created = configured_client.post("/api/v1/businesses", json={
+        "name": "New tenant stays closed", "currency_code": "EGP"
+    })
+    assert created.status_code == 201, created.text
+    business_id = created.json()["id"]
+
+    before = configured_client.get(f"/api/v1/businesses/{business_id}/features")
+    assert before.status_code == 200, before.text
+    for feature in ("invoices", "inventory", "accounting"):
+        assert before.json()["features"][feature]["enabled"] is False
+        changed = configured_client.put(
+            f"/api/v1/businesses/{business_id}/settings/{feature}.enabled",
+            json={"setting_value": "true"},
+        )
+        assert changed.status_code == 403, changed.text
+        assert changed.json()["detail"] == (
+            "Core module entitlements are managed by Platform Admin."
+        )
+
+    after = configured_client.get(f"/api/v1/businesses/{business_id}/features")
+    assert after.status_code == 200, after.text
+    for feature in ("invoices", "inventory", "accounting"):
+        assert after.json()["features"][feature]["enabled"] is False
+
+
 def test_create_workspace_assigns_creator_as_owner(configured_client):
     response = configured_client.post("/api/v1/businesses", json={
         "name": "  Test Shop  ", "currency_code": "egp"
