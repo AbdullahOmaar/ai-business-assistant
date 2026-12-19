@@ -38,7 +38,7 @@ import { ExperienceCenterComponent } from './experience-center.component';
 import { isDemoAccessDisabledError } from './experience-center-utils';
 import { NotificationsWorkspaceComponent } from './notifications-workspace.component';
 import { transportEnabledFromSettings, transportUnitNameFromSettings } from './transport-settings';
-import { canAccessWorkspaceTab, isMobileMoreTab as isMobileMoreTabValue, type WorkspaceModuleTab } from './module-access';
+import { canAccessWorkspaceTab, hasWorkspaceModuleEntitlement, isMobileMoreTab as isMobileMoreTabValue, type WorkspaceModuleTab } from './module-access';
 import { resolveWorkspacePath, workspacePathFor, workspaceUrlFor } from './core/navigation/workspace-route';
 import { filterWorkspaceModules, selectHomeQuickAccessModules, WORKSPACE_MODULE_CATALOG, WORKSPACE_MODULE_GROUPS, type WorkspaceModuleCard, type WorkspaceModuleGroup } from './workspace-module-catalog';
 import { AbaConfirmDialogComponent } from './shared/ui/aba-confirm-dialog.component';
@@ -3336,20 +3336,8 @@ export class AppComponent implements OnInit, OnDestroy {
     }
   }
 
-  private featuresForTab(tab: Tab): readonly (keyof BusinessFeatures['features'])[] {
-    if (tab === 'invoices' || tab === 'recurring') return ['invoices'];
-    if (tab === 'products' || tab === 'suppliers' || tab === 'purchases') return ['inventory'];
-    if (tab === 'payments') return ['accounting', 'invoices'];
-    if (tab === 'expenses') return ['accounting'];
-    if (tab === 'reports' || tab === 'taxes' || tab === 'integrity') return ['accounting', 'invoices'];
-    return [];
-  }
-
   isModuleTabAvailable(tab: Tab): boolean {
-    const requiredFeatures = this.featuresForTab(tab);
-    if (!requiredFeatures.length) return true;
-    if (!this.businessFeatures) return false;
-    return requiredFeatures.every(feature => this.businessFeatures?.features[feature]?.enabled ?? false);
+    return hasWorkspaceModuleEntitlement(tab, this.businessFeatures);
   }
 
   get disabledModuleTabs(): readonly WorkspaceModuleTab[] {
