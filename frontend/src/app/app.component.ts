@@ -530,6 +530,7 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
                       <small id="product-price-error" class="field-error" aria-live="polite">{{ productPriceModel.errors?.['required'] ? t('ui.m_9pqcpe') : t('ui.m_1hiyjor') }}</small>
                     }
                   </label>
+                  @if (businessFeatures?.features.inventory.enabled === true) {
                   <label class="check"><input name="stockTracked" type="checkbox" [(ngModel)]="stockTracked"> {{ t('ui.m_13pn7xu') }}</label>
                   @if (stockTracked) {
                     @if (business?.role === 'owner') {
@@ -537,6 +538,7 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
                     } @else {
                       <small class="muted">{{ t('ui.m_1xw7d7y') }}</small>
                     }
+                  }
                   }
                   <button class="primary" type="submit" [disabled]="loading">{{ t('ui.m_eex0xa') }}</button>
                 </form>
@@ -581,6 +583,7 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
                     <aba-state-message kind="error" [description]="t('ui.m_deferr1')" />
                   </section>
                 }
+                @if (businessFeatures?.features.inventory.enabled === true) {
                 @defer (when tab === 'products' && business?.id) {
                   <aba-inventory-movement-ledger
                     [businessId]="business.id"
@@ -596,6 +599,8 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
                     <aba-state-message kind="error" [description]="t('ui.m_deferr1')" />
                   </section>
                 }
+                }
+                @if (businessFeatures?.features.inventory.enabled === true) {
                 @defer (when tab === 'products' && business?.id) {
                   <aba-inventory-count
                     [businessId]="business.id"
@@ -608,6 +613,11 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
                 } @error {
                   <section abaCard class="panel narrow">
                     <aba-state-message kind="error" [description]="t('ui.m_deferr1')" />
+                  </section>
+                }
+                } @else {
+                  <section abaCard class="panel narrow">
+                    <aba-state-message kind="info" [description]="t('ui.moduleComingSoon')" />
                   </section>
                 }
               </section>
