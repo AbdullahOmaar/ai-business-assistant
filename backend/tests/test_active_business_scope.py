@@ -228,12 +228,12 @@ def test_session_activation_is_audited_and_member_only(harness):
 
 
 def test_rate_limit_refusal_is_audited(harness, monkeypatch):
-    # conftest raises global limits for the suite; this test must exercise
-    # the tenant-scoped exception without an operator override masking it.
-    monkeypatch.delenv("RATE_LIMIT_ASSISTANT_CHAT_PER_MINUTE", raising=False)
     """AB-T-SCP-003: the third chat call in a minute is 429 with
     Retry-After and exactly one ``rate_limit.exceeded`` row; the two
     allowed calls wrote none."""
+    # conftest raises global limits for the suite; this test must exercise
+    # the tenant-scoped exception without an operator override masking it.
+    monkeypatch.delenv("RATE_LIMIT_ASSISTANT_CHAT_PER_MINUTE", raising=False)
     client, factory, ids = harness
     a_id = ids["a"]
     _set(factory, a_id, "rate_limit.ASSISTANT_CHAT.per_minute", "2")
