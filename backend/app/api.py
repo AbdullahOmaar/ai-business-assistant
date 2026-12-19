@@ -25,7 +25,6 @@ from app.ledger_period_locks import (
 )
 from app.models import Product, StockMovementIdempotency
 from app.feature_switches import require_feature
-from app.feature_switches import require_feature
 from app.security import (
     AuthenticatedPrincipal,
     AuthorizationError,
