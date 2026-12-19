@@ -77,7 +77,6 @@ def test_workspace_profile_can_be_updated_by_owner(configured_client):
         "name": "Old Name", "currency_code": "EGP"
     })
     business_id = created.json()["id"]
-    _enable_inventory(configured_client, business_id)
     updated = configured_client.patch(f"/api/v1/businesses/{business_id}", json={
         "name": "New Name", "phone": "+201000000000"
     })
