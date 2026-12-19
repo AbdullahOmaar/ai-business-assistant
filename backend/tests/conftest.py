@@ -45,8 +45,6 @@ _LEGACY_TEST_FILES = {
     "test_wave_a1_audit_events_guards.py",
     "test_wave_b1_ledger_gaps.py",
     "test_wave_b2_period_locks.py",
-    "test_durable_engine.py",
-    "test_wave_a3_durable_gaps.py",
 }
 _seed_legacy_defaults: ContextVar[bool] = ContextVar(
     "aiba_seed_legacy_core_feature_defaults", default=False
@@ -135,6 +133,8 @@ def _seed_legacy_core_feature_grants(session, flush_context, instances):
                     BusinessSetting.setting_key == setting.setting_key,
                 )
             )
-        if existing is not None and getattr(existing, "_aiba_legacy_test_seed", False):
+        if existing is not None:
+            # Explicit test configuration wins over the compatibility default,
+            # even when the seeded row was committed by another test session.
             existing.setting_value = setting.setting_value
             session.expunge(setting)
