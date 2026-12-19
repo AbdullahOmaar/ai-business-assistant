@@ -106,6 +106,10 @@ def pg_workspace(postgres_engine):
             business_id=business.id, setting_key="invoices.enabled",
             setting_value="true",
         ))
+        session.add(BusinessSetting(
+            business_id=business.id, setting_key="inventory.enabled",
+            setting_value="true",
+        ))
         session.commit()
         values = {
             "business_id": business.id,
