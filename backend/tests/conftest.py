@@ -42,6 +42,7 @@ _LEGACY_TEST_FILES = {
     "test_payables_aging.py",
     "test_postgres_financial_concurrency.py",
     "test_product_second_unit.py",
+    "test_products_reorder_point_repair.py",
     "test_purchase_order_approval_api.py",
     "test_purchase_order_duplicate.py",
     "test_route_role_tenant_matrix.py",
