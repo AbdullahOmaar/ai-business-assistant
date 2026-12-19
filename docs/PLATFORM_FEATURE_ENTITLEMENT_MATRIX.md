@@ -19,8 +19,8 @@ Base: `main` at `8ca100e394bdfcecd7991cbe249ce349340cc40a`
 | Workspace surface | Required entitlement(s) | Notes |
 |---|---|---|
 | Products / product catalogue | `catalog` | Product metadata and CRUD remain usable without stock controls. |
-| Stock tracking, movements, counts, transfers, low-stock and reorder points | `inventory` | Stock-specific fields and routes stay hidden/blocked when OFF. |
-| Suppliers and purchase orders | `inventory` | Procurement currently shares the inventory entitlement. |
+| Stock tracking, movements, counts, transfers, low-stock and reorder points | `catalog` + `inventory` | Inventory is ineffective unless catalog is also ON. |
+| Suppliers and purchase orders | `catalog` + `inventory` | Procurement currently shares the inventory entitlement and requires product catalogue access. |
 | Invoices and recurring invoices | `invoices` | Existing server gates remain authoritative. |
 | Payments | `accounting` + `invoices` | Both entitlements are required. |
 | Expenses | `accounting` | Existing server gate remains authoritative. |
@@ -31,7 +31,7 @@ Base: `main` at `8ca100e394bdfcecd7991cbe249ce349340cc40a`
 ## Catalog / inventory separation
 
 - `catalog` is a new independent, default-closed key for product metadata.
-- `inventory` separately protects stock-tracked product creation, stock flags, reorder points, stock movement, counts and transfers.
+- `inventory` separately protects stock-tracked product creation, stock flags, reorder points, stock movement, counts and transfers; its effective state is OFF unless `catalog` is also ON.
 - For grandfathered tenants only, an absent `catalog.enabled` setting temporarily inherits their historical `inventory.enabled` grant. An explicit catalog setting wins. New tenants cannot self-grant either key.
 - Product list/detail responses mask stock-only values when inventory is OFF.
 - Product-linked invoice/order lines require `catalog`; a stock-tracked product line additionally requires `inventory`. Manual invoice lines do not require the catalogue.
