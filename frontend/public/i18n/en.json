@@ -2313,6 +2313,32 @@
       "workspace": {
         "activated": "Workspace activated successfully.",
         "deactivated": "Workspace deactivated successfully."
+      },
+      "tenantIdentity": {
+        "title": "Workspace identity",
+        "description": "Tenant display name, brand mark and approved theme for this workspace.",
+        "displayNameAr": "Arabic display name",
+        "displayNameEn": "English display name",
+        "brandMark": "Brand mark",
+        "theme": "Theme",
+        "showPlatformName": "Show the AIBA platform name",
+        "reason": "Reason for this change",
+        "save": "Save identity",
+        "reset": "Reset defaults",
+        "readOnly": "You can preview this identity. Editing is restricted to the platform super admin.",
+        "updated": "Workspace identity updated.",
+        "marks": {
+          "monogram": "Name initial",
+          "spark": "Spark",
+          "store": "Store",
+          "briefcase": "Briefcase"
+        },
+        "themes": {
+          "modernHybrid": "Modern Hybrid",
+          "ocean": "Ocean",
+          "forest": "Forest",
+          "warm": "Warm"
+        }
       }
     },
     "invoicePrint": {
