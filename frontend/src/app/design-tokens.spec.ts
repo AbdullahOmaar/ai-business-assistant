@@ -516,3 +516,18 @@ test('mobile forms and record cards use readable phone-sized controls without dr
   assert.match(designSystemStyles, /aba-record-table tbody :is\(td, th\) \{[\s\S]*?padding: 12px 13px;/);
   assert.match(designSystemStyles, /aba-record-table__sort-button \{[\s\S]*?min-height: 44px;/);
 });
+
+
+test('tenant identity is applied through localized labels and fixed theme tokens only', () => {
+  assert.match(appSource, /get tenantDisplayName\(\): string/);
+  assert.match(appSource, /this\.language === 'ar'[\s\S]*?profile\?\.display_name_ar/);
+  assert.match(appSource, /profile && !profile\.show_platform_name[\s\S]*?this\.business\?\.name/);
+  assert.match(appSource, /get showPlatformNameTag\(\): boolean/);
+  assert.match(appSource, /\[attr\.data-tenant-theme\]="tenantTheme"/);
+  assert.match(appSource, /\[attr\.data-tenant-mark\]="tenantIdentity\?\.brand_mark/);
+  assert.match(styles, /\.shell\[data-tenant-theme="ocean"\][\s\S]*?--aba-color-primary:/);
+  assert.match(styles, /\.shell\[data-tenant-theme="forest"\][\s\S]*?--aba-color-primary:/);
+  assert.match(styles, /\.shell\[data-tenant-theme="warm"\][\s\S]*?--aba-color-primary:/);
+  assert.doesNotMatch(appSource, /innerHTML\s*=|style\.setProperty\(/);
+  assert.match(platformAdminSource, /platform-tenant-identity-admin/);
+});
