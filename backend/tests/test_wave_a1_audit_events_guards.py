@@ -64,6 +64,11 @@ def wave_env():
         created = client.post("/api/v1/businesses", json={"name": "Wave Co", "currency_code": "EGP"})
         assert created.status_code == 201, created.text
         business_id = created.json()["id"]
+        enabled = client.put(
+            f"/api/v1/businesses/{business_id}/settings/invoices.enabled",
+            json={"setting_value": "true"},
+        )
+        assert enabled.status_code == 200, enabled.text
         with factory() as session:
             session.add(BusinessMembership(
                 business_id=UUID(business_id), user_subject=OWNER2, role=MembershipRole.OWNER,
