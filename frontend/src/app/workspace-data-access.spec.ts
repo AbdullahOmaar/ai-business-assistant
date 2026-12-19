@@ -21,7 +21,7 @@ test('workspace bootstrap fetches payment records only for roles authorized to o
   // 3A-351: the shell no longer fetches expenses in the bootstrap; the
   // expenses workspace loads them itself (tenant-scoped, on init and on
   // business change).
-  assert.match(method, /invoicesEnabled \? this\.api\.invoices\(id\) : Promise\.resolve\(\[\]\), paymentsRequest/);
+  assert.match(method, /invoicesEnabled \? this\.api\.invoices\(id\) : Promise\.resolve\(\[\]\),\s+paymentsRequest/);
   assert.doesNotMatch(method, /this\.api\.expenses\(id\)/);
   assert.doesNotMatch(method, /this\.api\.invoices\(id\), this\.api\.payments\(id\), this\.api\.expenses\(id\)/);
   assert.match(expensesSource, /async loadExpenses\(\): Promise<void>/);
