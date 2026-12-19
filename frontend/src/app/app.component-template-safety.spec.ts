@@ -760,7 +760,7 @@ test('invoice mutations keep confirmed success separate from post-save refresh f
 });
 
 test('invoice success messages support warning state and reset with workspace context', () => {
-  assert.match(source, /invoiceMessageKind: 'success' \| 'warning' = 'success'/);
+  assert.match(source, /invoiceMessageKind: 'success' \| 'warning' \| 'info' = 'success'/);
   assert.match(source, /<aba-state-message \[kind\]="invoiceMessageKind" \[description\]="invoiceMessage" \/>/);
   assert.match(source, /this\.invoiceMessageKind = 'warning'/);
   const resetStart = source.indexOf('private clearWorkspaceData(): void');
