@@ -44,6 +44,7 @@ from app.main import app
 from app.models import (
     AuditEvent,
     Base,
+    Business,
     BusinessMembership,
     Invoice,
     MembershipRole,
@@ -165,6 +166,11 @@ def env():
         # --- Business A: the month's books --------------------------------
         as_user(OWNER_A)
         a_id = post("/api/v1/businesses", {"name": "Durable A", "currency_code": "EGP"})["id"]
+        # This long-running integration fixture represents an existing/grandfathered tenant.
+        with factory() as session:
+            business = session.get(Business, UUID(a_id))
+            business.legacy_core_access = True
+            session.commit()
         invoices_on_a = client.put(
             f"/api/v1/businesses/{a_id}/settings/invoices.enabled",
             json={"setting_value": "true"},
