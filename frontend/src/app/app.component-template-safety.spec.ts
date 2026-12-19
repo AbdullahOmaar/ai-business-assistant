@@ -676,7 +676,8 @@ test('API authorization failures use localized, user-safe permission guidance', 
   assert.match(formatter, /You do not have permission to access this workspace or perform this action\./);
   assert.match(formatter, /Your account is not authorized to access platform administration\./);
   assert.match(formatter, /Invoices\|Inventory\|Ledger\|Accounting/);
-  assert.match(formatter, /ui\.moduleComingSoon/);
+  assert.match(formatter, /This module is not enabled for this workspace yet — coming soon\./);
+  assert.match(formatter, /الميزة دي لسه مش مفعّلة لمساحة العمل دي — قريبًا\./);
 });
 
 

@@ -190,16 +190,6 @@ def approve_sales_return(business_id: UUID, return_id: UUID,
             InvoiceLine.invoice_id == invoice.id,
             InvoiceLine.business_id == business_id,
         ).order_by(InvoiceLine.id)).all()
-        returned_invoice_line_ids = {row.invoice_line_id for row in lines}
-        tracked_product_ids = {
-            row.product_id for row in discount_allocation_lines
-            if row.id in returned_invoice_line_ids and row.product_id is not None
-        }
-        if tracked_product_ids and session.scalar(select(func.count()).select_from(Product).where(
-            Product.business_id == business_id,
-            Product.id.in_(tracked_product_ids),
-            Product.is_stock_tracked.is_(True),
-        )):
         invoice_lines = {}
         for invoice_line_id, requested in sorted(
             requested_by_line.items(), key=lambda item: str(item[0])
