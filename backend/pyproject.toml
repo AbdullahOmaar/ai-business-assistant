@@ -25,6 +25,7 @@ entrypoint = "app.durable_engine:wf"
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+markers = ["new_tenant: test a newly created workspace with fail-closed module entitlements"]
 # Report-only static analysis baseline (standards 3A-298). Not a CI gate, not a security scan.
 # Run from backend/: ruff check app tests --no-cache --statistics
 # The select list below is the exact ruff 0.17.6 default rule set (docs.astral.sh/ruff/default-rules),
