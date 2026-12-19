@@ -3,6 +3,13 @@ name: Live release smoke and screenshots
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
+    paths:
+      - "frontend/**"
+      - "backend/**"
+      - "scripts/production_smoke.py"
+      - ".github/workflows/live-release-smoke.yml"
   workflow_dispatch:
     inputs:
       web_url:
@@ -15,39 +22,63 @@ permissions:
   contents: read
 
 concurrency:
-  group: live-release-smoke
+  group: live-release-smoke-${{ github.event.pull_request.head.sha || github.sha }}
   cancel-in-progress: false
 
 jobs:
   live:
     name: live-browser-acceptance
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
       AIBA_LIVE_WEB_URL: ${{ inputs.web_url || 'https://ai-business-assistant-web.pages.dev' }}
+      CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+      CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Verify exact source SHA
-        run: test "$(git rev-parse HEAD)" = "${{ github.sha }}"
+        run: test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
+      - name: Select Cloudflare branch preview URL
+        if: github.event_name == 'pull_request'
+        run: |
+          branch_slug="$(printf '%s' "$GITHUB_HEAD_REF" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9-]/-/g' | cut -c1-28)"
+          echo "AIBA_LIVE_WEB_URL=https://${branch_slug}.ai-business-assistant-web.pages.dev" >> "$GITHUB_ENV"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v6.1.0
         with:
           python-version: "3.12"
       - name: Wait for live frontend alias and run read-only production smoke
-        env:
-          EXPECTED_COMMIT: ${{ github.sha }}
         run: |
-          expected="${EXPECTED_COMMIT:0:12}"
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            frontend_sha="$(git log -1 --format=%H -- frontend)"
+          else
+            frontend_sha="$GITHUB_SHA"
+          fi
+          expected="${frontend_sha:0:12}"
+          echo "AIBA_EXPECTED_COMMIT=$frontend_sha" >> "$GITHUB_ENV"
           matched=""
+          access_headers=()
+          if [ -n "${CF_ACCESS_CLIENT_ID:-}" ] || [ -n "${CF_ACCESS_CLIENT_SECRET:-}" ]; then
+            if [ -z "${CF_ACCESS_CLIENT_ID:-}" ] || [ -z "${CF_ACCESS_CLIENT_SECRET:-}" ]; then
+              echo "::error::Both CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET must be configured together."
+              exit 1
+            fi
+            access_headers=(-H "CF-Access-Client-Id: $CF_ACCESS_CLIENT_ID" -H "CF-Access-Client-Secret: $CF_ACCESS_CLIENT_SECRET")
+          fi
           for attempt in $(seq 1 40); do
-            body="$(curl --connect-timeout 5 --max-time 10 -fsS "$AIBA_LIVE_WEB_URL/sw.js?release-check=$RANDOM" 2>/dev/null || true)"
+            body="$(curl "${access_headers[@]}" --connect-timeout 5 --max-time 10 -fsS "$AIBA_LIVE_WEB_URL/sw.js?release-check=$RANDOM" 2>/dev/null || true)"
             matched="$(printf '%s' "$body" | grep -oE "aba-shell-v[^']+-[a-f0-9]{12}" | tail -n 1 | sed 's/.*-//' || true)"
             if [ "$matched" = "$expected" ]; then break; fi
             sleep 15
           done
           test "$matched" = "$expected"
-          python scripts/production_smoke.py --skip-write --web "$AIBA_LIVE_WEB_URL"
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            echo "PR preview browser acceptance: API release smoke is deferred until the backend release reaches main."
+          else
+            python scripts/production_smoke.py --skip-write --web "$AIBA_LIVE_WEB_URL"
+          fi
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6.1.0
         with:
           node-version: "22"
@@ -59,9 +90,6 @@ jobs:
           npx playwright install --with-deps chromium
       - name: Capture authenticated live screenshots at 390px and 1440px
         working-directory: frontend
-        env:
-          GITHUB_SHA: ${{ github.sha }}
-          AIBA_LIVE_WEB_URL: ${{ env.AIBA_LIVE_WEB_URL }}
         run: node tools/live-release-smoke.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

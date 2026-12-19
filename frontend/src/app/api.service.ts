@@ -251,6 +251,20 @@ export interface PlatformRoleAuditEventPage {
   items: PlatformRoleAuditEvent[]; total: number; limit: number; offset: number;
 }
 
+export interface PlatformPlan {
+  id: string; plan_key: string; version: number; name_ar: string; name_en: string;
+  status: 'draft' | 'published' | 'retired'; price_amount: string | null; currency_code: string | null;
+  features: Record<string, boolean>; limits: Record<string, number>;
+  published_at: string | null; created_at: string | null; updated_at: string | null;
+}
+export interface PlatformPlansPage { items: PlatformPlan[]; limit: number; }
+export interface PlatformBusinessEntitlements {
+  business_id: string; business_name: string;
+  assignment: { id: string; plan_id: string; plan_key: string | null; plan_version: number | null; status: string; effective: boolean; starts_at: string; ends_at: string | null; trial_ends_at: string | null } | null;
+  features: Record<string, { enabled: boolean; killed: boolean }>;
+  limits: Record<string, number>;
+}
+
 export interface DataIntegrityInvoice { invoice_id: string; invoice_number: string; status: string; total: string; currency_code: string; created_at: string | null; }
 export interface DataIntegrityAllocation { allocation_id: string; payment_id: string; payment_reference: string | null; payment_customer_id: string | null; payment_currency: string; invoice_id: string; invoice_number: string; invoice_customer_id: string | null; invoice_currency: string; allocated_amount: string; }
 export interface OperationalHealth { status: string; checked_at: string; database_connected: boolean; migration_table_available: boolean; migration_revision: string | null; ai_configured: boolean; notification_delivery_configured: boolean; recurring_invoice_worker_configured: boolean; }
@@ -679,6 +693,62 @@ export class ApiService {
 
   platformAdminAccess(): Promise<PlatformAdminAccess> {
     return this.request<PlatformAdminAccess>('/api/v1/platform-admin/access');
+  }
+
+  platformPlans(): Promise<PlatformPlansPage> {
+    return this.request<PlatformPlansPage>('/api/v1/platform-admin/plans');
+  }
+
+  platformCreatePlan(body: {
+    plan_key: string; name_ar: string; name_en: string;
+    features: Record<string, boolean>; limits: Record<string, number>; reason: string;
+  }): Promise<PlatformPlan> {
+    return this.request<PlatformPlan>('/api/v1/platform-admin/plans', 'POST', body);
+  }
+
+  platformUpdatePlan(planId: string, body: {
+    name_ar?: string; name_en?: string; features?: Record<string, boolean>;
+    limits?: Record<string, number>; price_amount?: string | null;
+    currency_code?: string | null; reason: string;
+  }): Promise<PlatformPlan> {
+    return this.request<PlatformPlan>(
+      `/api/v1/platform-admin/plans/${encodeURIComponent(planId)}`, 'PATCH', body
+    );
+  }
+
+  platformPublishPlan(planId: string, reason: string): Promise<PlatformPlan> {
+    return this.request<PlatformPlan>(
+      `/api/v1/platform-admin/plans/${encodeURIComponent(planId)}/publish`, 'POST', { reason }
+    );
+  }
+
+  platformAssignPlan(businessId: string, body: {
+    plan_id: string; status: 'trialing' | 'active' | 'paused' | 'expired';
+    starts_at?: string; ends_at?: string; trial_ends_at?: string; reason: string;
+  }): Promise<{ assignment_id: string; business_id: string; plan_id: string; status: string; is_current: boolean }> {
+    return this.request(
+      `/api/v1/platform-admin/businesses/${encodeURIComponent(businessId)}/plan`, 'POST', body
+    );
+  }
+
+  platformBusinessEntitlements(businessId: string): Promise<PlatformBusinessEntitlements> {
+    return this.request<PlatformBusinessEntitlements>(
+      `/api/v1/platform-admin/businesses/${encodeURIComponent(businessId)}/entitlements`
+    );
+  }
+
+  platformSetFeatureOverride(businessId: string, featureKey: string, enabled: boolean | null, reason: string): Promise<{ changed: boolean; active: boolean; feature_key: string }> {
+    return this.request(
+      `/api/v1/platform-admin/businesses/${encodeURIComponent(businessId)}/feature-overrides/${encodeURIComponent(featureKey)}`,
+      'PUT', { enabled, reason }
+    );
+  }
+
+  platformSetLimitOverride(businessId: string, limitKey: string, value: number | null, reason: string): Promise<{ changed: boolean; active: boolean; limit_key: string }> {
+    return this.request(
+      `/api/v1/platform-admin/businesses/${encodeURIComponent(businessId)}/limit-overrides/${encodeURIComponent(limitKey)}`,
+      'PUT', { value, reason }
+    );
   }
 
   platformAdminUsers(filters: { q?: string; page_token?: string; limit?: number } = {}): Promise<PlatformAdminUsersPage> {

@@ -40,6 +40,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import BusinessSetting
+from app.platform_plan_resolution import (
+    active_plan_assignment,
+    assigned_plan_limit,
+    tenant_limit_override,
+)
 
 # Configuration key (a BusinessSetting row, per business).
 COMPANY_PLAN_KEY = "company.plan"
@@ -120,6 +125,11 @@ def resolve_rate_limit(
     "disabled" — the caller checks that, like the pre-D6 limiter.
     """
     if session is not None and business_id is not None:
+        platform_override = tenant_limit_override(
+            session, business_id=business_id, limit_key=scope
+        )
+        if platform_override is not None:
+            return platform_override
         raw_exception = _setting(
             session, business_id=business_id,
             key=rate_limit_exception_key(scope),
@@ -132,6 +142,14 @@ def resolve_rate_limit(
         env_limit = _limit_from_env(scope)
         if env_limit is not None:
             return env_limit
+        assignment = active_plan_assignment(session, business_id=business_id)
+        if assignment is not None:
+            planned = assigned_plan_limit(
+                session, business_id=business_id, limit_key=scope
+            )
+            # An explicitly assigned plan with no value for a scope
+            # falls back to the caller's safe default, not a legacy tier.
+            return planned if planned is not None else default_limit
         plan = company_plan(session, business_id=business_id)
         planned = PLAN_RATE_LIMITS.get(plan, {}).get(scope)
         if planned is not None:

@@ -50,6 +50,15 @@ from app.models.identity import (
 )
 from app.models.ledger import JournalEntry, JournalLine, LedgerAccount, LedgerPeriodLock
 from app.models.odoo import OdooLink, OdooWriteProposal
+from app.models.platform_plans import (
+    PlatformPlan,
+    PlatformPlanAssignment,
+    PlatformPlanAuditEvent,
+    PlatformPlanFeature,
+    PlatformPlanLimit,
+    PlatformTenantFeatureOverride,
+    PlatformTenantLimitOverride,
+)
 from app.models.people import (
     AttendanceLink,
     AttendanceRecord,
@@ -127,6 +136,13 @@ __all__ = [
     "PayrollPayment",
     "PayrollRecord",
     "PlatformAdminAuditEvent",
+    "PlatformPlan",
+    "PlatformPlanAssignment",
+    "PlatformPlanAuditEvent",
+    "PlatformPlanFeature",
+    "PlatformPlanLimit",
+    "PlatformTenantFeatureOverride",
+    "PlatformTenantLimitOverride",
     "PlatformRoleGrant",
     "PricingRule",
     "Product",

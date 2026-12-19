@@ -60,6 +60,10 @@ from app.models import (
     JournalLine,
     LedgerAccount,
     LedgerPeriodLock,
+    PlatformPlan,
+    PlatformPlanAssignment,
+    PlatformPlanFeature,
+    PlatformTenantFeatureOverride,
 )
 
 _TMP = tempfile.mkdtemp(prefix="aiba-ledger-posting-test-")
@@ -86,6 +90,13 @@ Base.metadata.create_all(
         # lock table on every posting, so it is part of this
         # fixture's table set.
         LedgerPeriodLock.__table__,
+        # The feature resolver now reads the tenant override and current
+        # plan assignment tables even when no plan is assigned. Keep the
+        # focused SQLite fixture aligned with those read dependencies.
+        PlatformPlan.__table__,
+        PlatformPlanFeature.__table__,
+        PlatformPlanAssignment.__table__,
+        PlatformTenantFeatureOverride.__table__,
     ],
 )
 _Session = sessionmaker(bind=_ENGINE)
