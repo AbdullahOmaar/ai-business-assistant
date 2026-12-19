@@ -30,7 +30,7 @@ class PlatformTenantIdentityProfile(Base):
         Uuid(as_uuid=True),
         ForeignKey("businesses.id", name="fk_platform_tenant_identity_business", ondelete="CASCADE"),
         nullable=False,
-        index=True,
+        
     )
     display_name_ar: Mapped[str | None] = mapped_column(String(120), nullable=True)
     display_name_en: Mapped[str | None] = mapped_column(String(120), nullable=True)
