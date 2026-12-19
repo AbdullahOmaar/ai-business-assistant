@@ -46,18 +46,20 @@ try {
   // If enabled, exercise the read-only demo sign-in and capture the workspace.
   let authenticated = false;
   let authNote = 'Demo login was not attempted.';
-  const demoButton = page.locator('.demo-login-button:visible').first();
-  if (await demoButton.count()) {
+  const demoButton = page.locator('.demo-login-button').first();
+  const demoButtonCount = await page.locator('.demo-login-button').count();
+  const demoButtonVisible = demoButtonCount > 0 && await demoButton.isVisible();
+  if (demoButtonVisible) {
     await demoButton.click();
     try {
       await page.locator('.sidebar-nav-scroll').waitFor({ state: 'attached', timeout: 20_000 });
       authenticated = true;
       authNote = 'Public synthetic demo login reached the workspace.';
     } catch {
-      authNote = 'Public demo login is unavailable or disabled; signed-out screen remains the verified public entry.';
+      authNote = 'Demo login control was rendered and clicked, but no authenticated workspace appeared; check the demo-session API and synthetic business.';
     }
   } else {
-    authNote = 'No public demo login control is rendered; signed-out entry remains the verified public experience.';
+    authNote = `Demo login control unavailable: count=${demoButtonCount}, visible=${demoButtonVisible}; signed-out entry remains the verified public experience.`;
   }
 
   await page.waitForTimeout(2_000);
