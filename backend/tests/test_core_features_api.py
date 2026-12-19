@@ -34,6 +34,14 @@ def configured_client():
         engine.dispose()
 
 
+def _enable_invoices(client, business_id):
+    response = client.put(
+        f"/api/v1/businesses/{business_id}/settings/invoices.enabled",
+        json={"setting_value": "true"},
+    )
+    assert response.status_code == 200, response.text
+
+
 def test_create_workspace_assigns_creator_as_owner(configured_client):
     response = configured_client.post("/api/v1/businesses", json={
         "name": "  Test Shop  ", "currency_code": "egp"
@@ -221,6 +229,7 @@ def test_invoice_api_supports_draft_edit_issue_and_void(configured_client):
         "name": "Invoice Lifecycle", "currency_code": "EGP"
     })
     business_id = created.json()["id"]
+    _enable_invoices(configured_client, business_id)
     customer = configured_client.post(f"/api/v1/businesses/{business_id}/customers", json={"name": "Customer test_invoice_api_supports_draft_edit_issue_and_void"})
     assert customer.status_code == 201
     customer_id = customer.json()["id"]
@@ -277,6 +286,7 @@ def test_payment_recording_is_idempotent_and_allocates_to_issued_invoice(configu
         "name": "Payment Workflow", "currency_code": "EGP"
     })
     business_id = created.json()["id"]
+    _enable_invoices(configured_client, business_id)
     customer = configured_client.post(f"/api/v1/businesses/{business_id}/customers", json={"name": "Customer test_payment_recording_is_idempotent_and_allocates_to_issued_invoice"})
     assert customer.status_code == 201
     customer_id = customer.json()["id"]
@@ -327,6 +337,7 @@ def test_payment_recording_rejects_allocation_above_invoice_balance(configured_c
         "name": "Payment Validation", "currency_code": "EGP"
     })
     business_id = created.json()["id"]
+    _enable_invoices(configured_client, business_id)
     customer = configured_client.post(f"/api/v1/businesses/{business_id}/customers", json={"name": "Customer test_payment_recording_rejects_allocation_above_invoice_balance"})
     assert customer.status_code == 201
     customer_id = customer.json()["id"]
@@ -355,6 +366,7 @@ def test_invoice_can_be_created_issued_and_linked_to_customer(configured_client)
         "name": "Invoice Shop", "currency_code": "EGP"
     }).json()
     business_id = business["id"]
+    _enable_invoices(configured_client, business_id)
     customer = configured_client.post(f"/api/v1/businesses/{business_id}/customers", json={
         "name": "Invoice Customer", "email": "customer@example.test"
     })
@@ -397,6 +409,7 @@ def test_invoice_issue_rejects_missing_customer(configured_client):
         "name": "Missing Customer Invoice", "currency_code": "EGP"
     })
     business_id = created.json()["id"]
+    _enable_invoices(configured_client, business_id)
     product = configured_client.post(f"/api/v1/businesses/{business_id}/products", json={
         "name": "Consulting", "unit_price": "100.00", "is_stock_tracked": False
     })
@@ -417,6 +430,7 @@ def test_payment_allocation_rejects_different_customer(configured_client):
         "name": "Payment Customer Integrity", "currency_code": "EGP"
     })
     business_id = created.json()["id"]
+    _enable_invoices(configured_client, business_id)
     first = configured_client.post(f"/api/v1/businesses/{business_id}/customers", json={"name": "Invoice Customer"})
     second = configured_client.post(f"/api/v1/businesses/{business_id}/customers", json={"name": "Other Customer"})
     product = configured_client.post(f"/api/v1/businesses/{business_id}/products", json={
@@ -539,3 +553,143 @@ def test_customer_search_matches_name_email_and_phone(configured_client):
         )
         assert response.status_code == 200
         assert [item["id"] for item in response.json()] == [customer.json()["id"]]
+
+
+def test_invoice_feature_gate_covers_http_lifecycle_and_tenant_isolation(configured_client):
+    from app.models import AuditEvent, Invoice, Payment, PaymentAllocation
+
+    client = configured_client
+    business_a = client.post("/api/v1/businesses", json={
+        "name": "Invoices Enabled Tenant", "currency_code": "EGP",
+    }).json()
+    business_b = client.post("/api/v1/businesses", json={
+        "name": "Invoices Disabled Tenant", "currency_code": "EGP",
+    }).json()
+    a_id, b_id = business_a["id"], business_b["id"]
+    _enable_invoices(client, a_id)
+    _enable_invoices(client, b_id)
+
+    customer_b = client.post(f"/api/v1/businesses/{b_id}/customers", json={
+        "name": "Feature Gate Customer",
+    }).json()
+    product_b = client.post(f"/api/v1/businesses/{b_id}/products", json={
+        "name": "Feature Gate Service", "unit_price": "25.00",
+        "is_stock_tracked": False,
+    }).json()
+
+    def create_b_invoice(number):
+        response = client.post(f"/api/v1/businesses/{b_id}/invoices", json={
+            "invoice_number": number, "currency_code": "EGP",
+            "customer_id": customer_b["id"],
+            "lines": [{"product_id": product_b["id"], "quantity": "1"}],
+        })
+        assert response.status_code == 201, response.text
+        return response.json()["id"]
+
+    duplicate_id = create_b_invoice("INV-GATE-DUPLICATE")
+    edit_id = create_b_invoice("INV-GATE-EDIT")
+    issue_id = create_b_invoice("INV-GATE-ISSUE")
+    void_id = create_b_invoice("INV-GATE-VOID")
+    allocation_id = create_b_invoice("INV-GATE-ALLOCATION")
+    issued = client.post(
+        f"/api/v1/businesses/{b_id}/invoices/{allocation_id}/issue", json={},
+    )
+    assert issued.status_code == 200, issued.text
+    payment = client.post(f"/api/v1/businesses/{b_id}/payments", json={
+        "amount": "10.00", "currency_code": "EGP",
+        "idempotency_key": "invoice-feature-gate-receipt",
+        "customer_id": customer_b["id"], "method": "cash", "allocations": [],
+    })
+    assert payment.status_code == 201, payment.text
+    payment_id = payment.json()["id"]
+
+    customer_a = client.post(f"/api/v1/businesses/{a_id}/customers", json={
+        "name": "Enabled Tenant Customer",
+    }).json()
+    product_a = client.post(f"/api/v1/businesses/{a_id}/products", json={
+        "name": "Enabled Tenant Service", "unit_price": "12.00",
+        "is_stock_tracked": False,
+    }).json()
+    enabled_invoice = client.post(f"/api/v1/businesses/{a_id}/invoices", json={
+        "invoice_number": "INV-GATE-ENABLED", "currency_code": "EGP",
+        "customer_id": customer_a["id"],
+        "lines": [{"product_id": product_a["id"], "quantity": "1"}],
+    })
+    assert enabled_invoice.status_code == 201, enabled_invoice.text
+    enabled_invoice_id = enabled_invoice.json()["id"]
+
+    closed = client.put(
+        f"/api/v1/businesses/{b_id}/settings/invoices.enabled",
+        json={"setting_value": "false"},
+    )
+    assert closed.status_code == 200, closed.text
+
+    # The same feature key remains enabled for tenant A only.
+    assert client.get(f"/api/v1/businesses/{a_id}/invoices").status_code == 200
+    assert client.get(
+        f"/api/v1/businesses/{a_id}/invoices/{enabled_invoice_id}"
+    ).status_code == 200
+
+    before = {}
+    with client.app.state.session_factory() as session:
+        before = {
+            "invoices": session.query(Invoice).filter_by(business_id=b_id).count(),
+            "payments": session.query(Payment).filter_by(business_id=b_id).count(),
+            "allocations": session.query(PaymentAllocation).filter_by(business_id=b_id).count(),
+            "audit": session.query(AuditEvent).filter_by(business_id=b_id).count(),
+            "statuses": {
+                row.id: row.status
+                for row in session.query(Invoice).filter_by(business_id=b_id).all()
+            },
+        }
+
+    disabled_reads = [
+        client.get(f"/api/v1/businesses/{b_id}/invoices"),
+        client.get(f"/api/v1/businesses/{b_id}/invoices/{duplicate_id}"),
+    ]
+    for response in disabled_reads:
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == "Invoices is disabled for this business."
+
+    invoice_payload = {
+        "invoice_number": "INV-GATE-CLOSED-CREATE", "currency_code": "EGP",
+        "customer_id": customer_b["id"],
+        "lines": [{"product_id": product_b["id"], "quantity": "1"}],
+    }
+    disabled_writes = [
+        client.post(f"/api/v1/businesses/{b_id}/invoices", json=invoice_payload),
+        client.post(f"/api/v1/businesses/{b_id}/invoices/issue", json=invoice_payload),
+        client.post(f"/api/v1/businesses/{b_id}/invoices/{duplicate_id}/duplicate"),
+        client.patch(f"/api/v1/businesses/{b_id}/invoices/{edit_id}", json={
+            **invoice_payload, "invoice_number": "INV-GATE-CLOSED-EDIT",
+        }),
+        client.post(f"/api/v1/businesses/{b_id}/invoices/{issue_id}/issue", json={}),
+        client.post(f"/api/v1/businesses/{b_id}/invoices/{void_id}/void", json={
+            "reason": "Feature is disabled",
+        }),
+        client.post(f"/api/v1/businesses/{b_id}/payments", json={
+            "amount": "5.00", "currency_code": "EGP",
+            "idempotency_key": "invoice-feature-gate-disabled-payment",
+            "customer_id": customer_b["id"], "method": "cash", "allocations": [],
+        }),
+        client.post(
+            f"/api/v1/businesses/{b_id}/payments/{payment_id}/allocations",
+            json={"invoice_id": allocation_id, "amount": "5.00"},
+        ),
+    ]
+    for response in disabled_writes:
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == "Invoices is disabled for this business."
+
+    with client.app.state.session_factory() as session:
+        after = {
+            "invoices": session.query(Invoice).filter_by(business_id=b_id).count(),
+            "payments": session.query(Payment).filter_by(business_id=b_id).count(),
+            "allocations": session.query(PaymentAllocation).filter_by(business_id=b_id).count(),
+            "audit": session.query(AuditEvent).filter_by(business_id=b_id).count(),
+            "statuses": {
+                row.id: row.status
+                for row in session.query(Invoice).filter_by(business_id=b_id).all()
+            },
+        }
+    assert after == before
