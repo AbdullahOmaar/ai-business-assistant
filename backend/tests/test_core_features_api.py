@@ -34,6 +34,14 @@ def configured_client():
         engine.dispose()
 
 
+def _enable_accounting(client, business_id):
+    response = client.put(
+        f"/api/v1/businesses/{business_id}/settings/accounting.enabled",
+        json={"setting_value": "true"},
+    )
+    assert response.status_code == 200, response.text
+
+
 def _enable_invoices(client, business_id):
     response = client.put(
         f"/api/v1/businesses/{business_id}/settings/invoices.enabled",
@@ -392,6 +400,7 @@ def test_profit_loss_supports_all_time_and_requires_custom_dates(configured_clie
         "name": "Report Shop", "currency_code": "EGP"
     }).json()
     business_id = business["id"]
+    _enable_accounting(configured_client, business_id)
     all_time = configured_client.get(
         f"/api/v1/businesses/{business_id}/profit-loss", params={"period": "all"}
     )
