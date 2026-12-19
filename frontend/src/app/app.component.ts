@@ -2,7 +2,7 @@ import { CommonModule } from '@angular/common';
 import { LocalizationService } from './localization.service';
 import { Component, ElementRef, HostListener, OnDestroy, OnInit, ViewChild, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ApiService, ApiRequestError, AuditEvent, Business, Customer, CustomerStatement, Dashboard, DataIntegrityReport, Expense, Invoice, InvoiceDetail, Payment, Product, NotificationRecord, OperationalHealth, PurchaseOrder, RecurringInvoiceSchedule, Supplier, WorkspaceMembership } from './api.service';
+import { ApiService, ApiRequestError, AuditEvent, Business, PlatformTenantIdentity, Customer, CustomerStatement, Dashboard, DataIntegrityReport, Expense, Invoice, InvoiceDetail, Payment, Product, NotificationRecord, OperationalHealth, PurchaseOrder, RecurringInvoiceSchedule, Supplier, WorkspaceMembership } from './api.service';
 import { AuthService, type AuthUserSnapshot } from './auth.service';
 import { createServiceWorkerUpdateHandler } from './service-worker-update';
 import { WorkspaceLoadGuard, isCurrentTenantRequest, type TenantRequestContext, runTenantScopedRequest } from './workspace-load-guard';
@@ -255,7 +255,7 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
             </section>
           } @else {
             <section class="workspace-bar" [attr.aria-label]="t('ui.m_qhibn3')">
-              <div class="workspace-current"><span class="eyebrow">{{ t('ui.m_k9m7mg') }}</span><strong id="workspace-current-name" aria-live="polite">{{ business.name }}</strong></div>
+              <div class="workspace-current"><span class="eyebrow">{{ t('ui.m_k9m7mg') }}</span><strong id="workspace-current-name" aria-live="polite">{{ workspaceDisplayName }}</strong></div>
               @if (businesses.length > 1) {
               <select [attr.aria-label]="t('ui.m_10nmufl')" aria-describedby="workspace-current-name" [ngModel]="selectedBusinessId" (ngModelChange)="switchBusiness($event)">
                 @for (item of businesses; track item.id) { <option [value]="item.id">{{ item.name }}</option> }
@@ -270,7 +270,9 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
               <aba-mobile-app-header
                 [language]="language"
                 [appVersion]="appVersion"
-                [workspaceName]="business.name"
+                [workspaceName]="workspaceDisplayName"
+                [brandMark]="tenantBrandMarkGlyph"
+                [showPlatformName]="tenantShowPlatformName"
                 [businesses]="businesses"
                 [selectedBusinessId]="selectedBusinessId"
                 [pageTitle]="pageTitle"
@@ -1131,6 +1133,21 @@ export class AppComponent implements OnInit, OnDestroy {
   customerRefreshRequest = 0;
   productRefreshRequest = 0;
   get workspaceUserId(): string { return this.currentAuthUid ?? ''; }
+  get workspaceDisplayName(): string {
+    const localized = this.language === 'ar'
+      ? this.tenantIdentity?.display_name_ar
+      : this.tenantIdentity?.display_name_en;
+    return localized?.trim() || this.business?.name || '';
+  }
+  get tenantBrandMarkGlyph(): string {
+    const glyphs: Record<PlatformTenantIdentity['brand_mark'], string> = {
+      initials: 'A', briefcase: '▣', store: '⌂', factory: '▥', sparkles: '✦', leaf: '❋',
+    };
+    return this.tenantIdentity ? glyphs[this.tenantIdentity.brand_mark] : 'A';
+  }
+  get tenantShowPlatformName(): boolean {
+    return this.tenantIdentity?.show_platform_name !== false;
+  }
   readonly appVersion = APP_BUILD_INFO.version;
   readonly uiCommitLabel = APP_BUILD_INFO.commit;
   get buildTimeLabel(): string {
@@ -1221,6 +1238,8 @@ export class AppComponent implements OnInit, OnDestroy {
   private auditActorsBusinessId = '';
   businesses: Business[] = [];
   business: Business | null = null;
+  tenantIdentity: PlatformTenantIdentity | null = null;
+  private tenantIdentityRequestVersion = 0;
   selectedBusinessId = '';
   dashboard: Dashboard | null = null;
   customers: Customer[] = [];
@@ -1414,6 +1433,7 @@ export class AppComponent implements OnInit, OnDestroy {
     void this.localization.setLanguage(nextLanguage).then(language => {
       this.language = language;
       this.syncDocumentLanguage();
+      this.syncTenantDocumentTitle();
     });
   }
 
@@ -1883,6 +1903,9 @@ export class AppComponent implements OnInit, OnDestroy {
     this.businessListRequestVersion++;
     this.businesses = [];
     this.business = null;
+    this.tenantIdentity = null;
+    this.tenantIdentityRequestVersion++;
+    this.applyTenantTheme('classic');
     this.selectedBusinessId = '';
     this.clearWorkspaceData();
     this.error = '';
@@ -1924,9 +1947,44 @@ export class AppComponent implements OnInit, OnDestroy {
     this.tab = 'overview';
     this.businesses = [];
     this.business = null;
+    this.tenantIdentity = null;
+    this.tenantIdentityRequestVersion++;
+    this.applyTenantTheme('classic');
     this.selectedBusinessId = '';
     this.clearWorkspaceData();
     this.loading = false;
+  }
+
+  private async loadTenantIdentity(businessId: string): Promise<void> {
+    const requestVersion = ++this.tenantIdentityRequestVersion;
+    this.tenantIdentity = null;
+    this.applyTenantTheme('classic');
+    try {
+      const identity = await this.api.tenantIdentity(businessId);
+      if (requestVersion !== this.tenantIdentityRequestVersion || this.selectedBusinessId !== businessId) return;
+      this.tenantIdentity = identity;
+      this.applyTenantTheme(identity.theme_preset);
+    } catch {
+      if (requestVersion !== this.tenantIdentityRequestVersion || this.selectedBusinessId !== businessId) return;
+      this.tenantIdentity = null;
+      this.applyTenantTheme('classic');
+    }
+  }
+
+  private applyTenantTheme(preset: PlatformTenantIdentity['theme_preset']): void {
+    if (typeof document === 'undefined') return;
+    const allowed: PlatformTenantIdentity['theme_preset'][] = ['classic', 'ocean', 'forest', 'violet', 'sand'];
+    document.documentElement.setAttribute('data-tenant-theme', allowed.includes(preset) ? preset : 'classic');
+    this.syncTenantDocumentTitle();
+  }
+
+  private syncTenantDocumentTitle(): void {
+    if (typeof document === 'undefined') return;
+    const workspaceName = this.workspaceDisplayName;
+    const platformName = this.t('common.app_title');
+    document.title = this.tenantShowPlatformName
+      ? (workspaceName ? `${platformName} · ${workspaceName}` : platformName)
+      : (workspaceName || platformName);
   }
 
   private async loadApiVersion(): Promise<void> {
@@ -2097,6 +2155,9 @@ export class AppComponent implements OnInit, OnDestroy {
       this.businesses = businesses;
       if (!this.businesses.length) {
         this.business = null;
+        this.tenantIdentity = null;
+        this.tenantIdentityRequestVersion++;
+        this.applyTenantTheme('classic');
         this.selectedBusinessId = '';
         this.clearWorkspaceData();
         this.applyInitialWorkspaceRoute();
@@ -2110,6 +2171,8 @@ export class AppComponent implements OnInit, OnDestroy {
       const workspaceAccessChanged = this.business?.id !== chosen.id || this.business?.role !== chosen.role;
       this.selectedBusinessId = chosen.id;
       this.business = chosen;
+      await this.loadTenantIdentity(chosen.id);
+      if (requestVersion !== this.businessListRequestVersion || requestUid !== this.currentAuthUid) return;
       // Reuse the same access policy for direct URLs and interactive navigation.
       if (!this.canAccessTab(this.tab)) this.setTab('overview');
       // Clear stale tenant data before applying a pending deep link. On first auth
@@ -2298,6 +2361,7 @@ export class AppComponent implements OnInit, OnDestroy {
       this.businesses = [created];
       this.business = created;
       this.selectedBusinessId = created.id;
+      await this.loadTenantIdentity(created.id);
       this.clearWorkspaceData();
       this.syncWorkspaceUrl('overview', true);
       this.businessName = '';
@@ -2320,6 +2384,7 @@ export class AppComponent implements OnInit, OnDestroy {
     this.statementError = '';
     this.selectedBusinessId = id;
     this.business = this.businesses.find(item => item.id === id) || null;
+    await this.loadTenantIdentity(id);
     // D6: the switch is an audited server-side event — best effort,
     // never blocking: a failed audit call must not strand the user
     // in the previous workspace.
