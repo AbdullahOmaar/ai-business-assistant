@@ -39,3 +39,36 @@ test('mobile More active state covers every secondary tab and excludes primary t
     assert.equal(isMobileMoreTab(tab), false, tab);
   }
 });
+
+
+test('newly plan-governed modules fail closed until the server entitlement snapshot grants them', async () => {
+  const { hasWorkspaceModuleEntitlement } = await import('./module-access.ts');
+  const governed = ['invoices', 'recurring', 'products', 'suppliers', 'purchases', 'payments', 'expenses', 'reports', 'taxes', 'integrity'] as const;
+  for (const tab of governed) {
+    assert.equal(hasWorkspaceModuleEntitlement(tab, null), false, tab);
+    assert.equal(hasWorkspaceModuleEntitlement(tab, { features: {} }), false, tab);
+  }
+  const allOff = { features: {
+    invoices: { enabled: false }, inventory: { enabled: false }, accounting: { enabled: false },
+  } };
+  for (const tab of governed) assert.equal(hasWorkspaceModuleEntitlement(tab, allOff), false, tab);
+});
+
+test('module entitlements require every source module for aggregate workspaces', async () => {
+  const { hasWorkspaceModuleEntitlement } = await import('./module-access.ts');
+  const invoiceOnly = { features: { invoices: { enabled: true }, inventory: { enabled: false }, accounting: { enabled: false } } };
+  const accountingAndInvoices = { features: { invoices: { enabled: true }, inventory: { enabled: false }, accounting: { enabled: true } } };
+  assert.equal(hasWorkspaceModuleEntitlement('invoices', invoiceOnly), true);
+  assert.equal(hasWorkspaceModuleEntitlement('payments', invoiceOnly), false);
+  assert.equal(hasWorkspaceModuleEntitlement('reports', accountingAndInvoices), true);
+  assert.equal(hasWorkspaceModuleEntitlement('products', accountingAndInvoices), false);
+  assert.equal(hasWorkspaceModuleEntitlement('expenses', accountingAndInvoices), true);
+});
+
+test('core workspace entry points remain available when paid-module entitlements are unresolved or OFF', async () => {
+  const { hasWorkspaceModuleEntitlement } = await import('./module-access.ts');
+  for (const tab of ['overview', 'customers', 'assistant', 'employees', 'notifications', 'team', 'platform-admin'] as const) {
+    assert.equal(hasWorkspaceModuleEntitlement(tab, null), true, tab);
+    assert.equal(hasWorkspaceModuleEntitlement(tab, { features: {} }), true, tab);
+  }
+});
