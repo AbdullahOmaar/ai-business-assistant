@@ -68,6 +68,7 @@ def receivables_aging(
     try:
         _authorized(session, principal, business_id)
         require_feature(session, business_id=business_id, feature_key="accounting")
+        require_feature(session, business_id=business_id, feature_key="invoices")
         report_date = as_of or datetime.now(UTC).date()
         invoices = session.scalars(
             select(Invoice).where(
@@ -233,6 +234,7 @@ def payables_aging(
     try:
         _authorized(session, principal, business_id)
         require_feature(session, business_id=business_id, feature_key="accounting")
+        require_feature(session, business_id=business_id, feature_key="inventory")
         report_date = as_of or datetime.now(UTC).date()
         orders = session.scalars(
             select(PurchaseOrder).where(
@@ -328,6 +330,8 @@ def assistant_insights(business_id: UUID,
     try:
         membership = _authorized(session, principal, business_id)
         require_feature(session, business_id=business_id, feature_key="accounting")
+        require_feature(session, business_id=business_id, feature_key="invoices")
+        require_feature(session, business_id=business_id, feature_key="inventory")
         invoice_rows = session.execute(select(
             Invoice.currency_code, func.count(Invoice.id), func.coalesce(func.sum(Invoice.total), 0)
         ).where(Invoice.business_id == business_id, Invoice.status == "issued")
@@ -386,6 +390,7 @@ def customer_statement(
     try:
         _authorized(session, principal, business_id)
         require_feature(session, business_id=business_id, feature_key="accounting")
+        require_feature(session, business_id=business_id, feature_key="invoices")
         if from_date is not None and to_date is not None and from_date > to_date:
             raise HTTPException(status_code=422, detail="from_date must be on or before to_date")
         customer = session.scalars(select(Customer).where(
@@ -708,6 +713,7 @@ def report_data_integrity(
             allowed_roles={MembershipRole.OWNER},
         )
         require_feature(session, business_id=business_id, feature_key="accounting")
+        require_feature(session, business_id=business_id, feature_key="invoices")
         unlinked = select(Invoice).where(
             Invoice.business_id == business_id,
             Invoice.status == "issued",
