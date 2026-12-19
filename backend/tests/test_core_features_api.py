@@ -713,15 +713,6 @@ def test_invoice_feature_gate_covers_http_lifecycle_and_tenant_isolation(configu
         "customer_id": customer_b["id"],
         "lines": [{"product_id": product_b["id"], "quantity": "1"}],
     }
-    accounting_customer = client.post(
-        f"{enabled_base}/customers", json={"name": "Accounting Gate Customer"}
-    )
-    assert accounting_customer.status_code == 201, accounting_customer.text
-    payment_payload = {
-        "amount": "1.00", "currency_code": "EGP",
-        "idempotency_key": "accounting-disabled-payment",
-        "customer_id": accounting_customer.json()["id"],
-    }
     disabled_writes = [
         client.post(f"{enabled_base}/payments", json=payment_payload),
         client.post(f"{enabled_base}/payments/{uuid4()}/allocations", json={
