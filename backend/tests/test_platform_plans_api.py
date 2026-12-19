@@ -272,3 +272,41 @@ def test_audit_reason_is_required_for_mutations(plan_admin_environment):
         "features": {}, "limits": {}, "reason": "   ",
     })
     assert response.status_code == 422
+
+
+def test_invoice_inventory_and_accounting_plan_entitlements_are_tenant_scoped(plan_admin_environment):
+    env = plan_admin_environment
+    client = env["client"]
+    created = client.post("/api/v1/platform-admin/plans", json={
+        "plan_key": "operations-plus",
+        "name_ar": "تشغيل متقدم",
+        "name_en": "Operations Plus",
+        "features": {"invoices": True, "inventory": True, "accounting": True},
+        "limits": {},
+        "reason": "Cover newly manageable module entitlements",
+    })
+    assert created.status_code == 200, created.text
+    plan = created.json()
+    published = client.post(
+        f"/api/v1/platform-admin/plans/{plan['id']}/publish",
+        json={"reason": "Publish module entitlement test plan"},
+    )
+    assert published.status_code == 200, published.text
+    assigned = client.post(f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan", json={
+        "plan_id": plan["id"], "status": "active", "reason": "Assign operations plus to Alpha",
+    })
+    assert assigned.status_code == 200, assigned.text
+
+    with env["factory"]() as session:
+        alpha_id = UUID(env["alpha_id"])
+        beta_id = UUID(env["beta_id"])
+        for feature in ("invoices", "inventory", "accounting"):
+            assert is_feature_enabled(session, business_id=alpha_id, feature_key=feature) is True
+            assert is_feature_enabled(session, business_id=beta_id, feature_key=feature) is False
+
+    entitlements = client.get(
+        f"/api/v1/platform-admin/businesses/{env['alpha_id']}/entitlements"
+    )
+    assert entitlements.status_code == 200, entitlements.text
+    for feature in ("invoices", "inventory", "accounting"):
+        assert entitlements.json()["features"][feature]["enabled"] is True
