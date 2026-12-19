@@ -23,7 +23,6 @@ from app import byok_keys
 from app.core_features_api import _day_bounds
 from app.dependencies import get_principal, get_session
 from app.feature_switches import require_feature
-from app.feature_switches import require_feature
 from app.domain_rules import money
 from app.extended_common import (
     ZERO,
