@@ -337,6 +337,42 @@ def test_audit_reason_is_required_for_mutations(plan_admin_environment):
     assert response.status_code == 422
 
 
+def test_draft_price_is_editable_but_published_version_is_immutable(plan_admin_environment):
+    client = plan_admin_environment["client"]
+    created = client.post("/api/v1/platform-admin/plans", json={
+        "plan_key": "priced-growth",
+        "name_ar": "نمو مدفوع",
+        "name_en": "Priced Growth",
+        "features": {"invoices": True, "inventory": True, "accounting": False},
+        "limits": {},
+        "reason": "Create a draft for price lifecycle coverage",
+    })
+    assert created.status_code == 200, created.text
+    plan = created.json()
+    assert plan["price_amount"] is None
+    assert plan["currency_code"] is None
+
+    priced = client.patch(f"/api/v1/platform-admin/plans/{plan['id']}", json={
+        "price_amount": "49.99",
+        "currency_code": "EGP",
+        "reason": "Set an owner-controlled draft catalogue price",
+    })
+    assert priced.status_code == 200, priced.text
+    assert priced.json()["price_amount"] == "49.99"
+    assert priced.json()["currency_code"] == "EGP"
+
+    published = client.post(f"/api/v1/platform-admin/plans/{plan['id']}/publish", json={
+        "reason": "Publish the versioned price catalogue entry",
+    })
+    assert published.status_code == 200, published.text
+    changed = client.patch(f"/api/v1/platform-admin/plans/{plan['id']}", json={
+        "price_amount": "59.99",
+        "currency_code": "EGP",
+        "reason": "Attempt to mutate a published price",
+    })
+    assert changed.status_code == 409
+
+
 def test_invoice_inventory_and_accounting_plan_entitlements_are_tenant_scoped(plan_admin_environment):
     env = plan_admin_environment
     client = env["client"]
