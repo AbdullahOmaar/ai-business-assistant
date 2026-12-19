@@ -78,6 +78,10 @@ def test_new_tenant_cannot_self_enable_core_entitlements(configured_client):
         assert changed.json()["detail"] == (
             "Core module entitlements are managed by Platform Admin."
         )
+        deleted = configured_client.delete(
+            f"/api/v1/businesses/{business_id}/settings/{feature}.enabled"
+        )
+        assert deleted.status_code == 403, deleted.text
 
     after = configured_client.get(f"/api/v1/businesses/{business_id}/features")
     assert after.status_code == 200, after.text
