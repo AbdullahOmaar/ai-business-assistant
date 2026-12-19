@@ -77,6 +77,7 @@ def test_workspace_profile_can_be_updated_by_owner(configured_client):
         "name": "Old Name", "currency_code": "EGP"
     })
     business_id = created.json()["id"]
+    _enable_inventory(configured_client, business_id)
     updated = configured_client.patch(f"/api/v1/businesses/{business_id}", json={
         "name": "New Name", "phone": "+201000000000"
     })
@@ -150,6 +151,7 @@ def test_product_update_and_soft_deactivation(configured_client):
         "name": "Catalog Shop", "currency_code": "EGP"
     })
     business_id = created.json()["id"]
+    _enable_inventory(configured_client, business_id)
     product = configured_client.post(f"/api/v1/businesses/{business_id}/products", json={
         "name": "Tea", "unit_price": "25.00", "is_stock_tracked": False
     })
@@ -245,6 +247,7 @@ def test_invoice_api_supports_draft_edit_issue_and_void(configured_client):
         "name": "Invoice Lifecycle", "currency_code": "EGP"
     })
     business_id = created.json()["id"]
+    _enable_inventory(configured_client, business_id)
     _enable_invoices(configured_client, business_id)
     customer = configured_client.post(f"/api/v1/businesses/{business_id}/customers", json={"name": "Customer test_invoice_api_supports_draft_edit_issue_and_void"})
     assert customer.status_code == 201
@@ -302,6 +305,7 @@ def test_payment_recording_is_idempotent_and_allocates_to_issued_invoice(configu
         "name": "Payment Workflow", "currency_code": "EGP"
     })
     business_id = created.json()["id"]
+    _enable_inventory(configured_client, business_id)
     _enable_accounting(configured_client, business_id)
     _enable_invoices(configured_client, business_id)
     customer = configured_client.post(f"/api/v1/businesses/{business_id}/customers", json={"name": "Customer test_payment_recording_is_idempotent_and_allocates_to_issued_invoice"})
@@ -354,6 +358,7 @@ def test_payment_recording_rejects_allocation_above_invoice_balance(configured_c
         "name": "Payment Validation", "currency_code": "EGP"
     })
     business_id = created.json()["id"]
+    _enable_inventory(configured_client, business_id)
     _enable_accounting(configured_client, business_id)
     _enable_invoices(configured_client, business_id)
     customer = configured_client.post(f"/api/v1/businesses/{business_id}/customers", json={"name": "Customer test_payment_recording_rejects_allocation_above_invoice_balance"})
@@ -384,6 +389,7 @@ def test_invoice_can_be_created_issued_and_linked_to_customer(configured_client)
         "name": "Invoice Shop", "currency_code": "EGP"
     }).json()
     business_id = business["id"]
+    _enable_inventory(configured_client, business_id)
     _enable_invoices(configured_client, business_id)
     customer = configured_client.post(f"/api/v1/businesses/{business_id}/customers", json={
         "name": "Invoice Customer", "email": "customer@example.test"
@@ -428,6 +434,7 @@ def test_invoice_issue_rejects_missing_customer(configured_client):
         "name": "Missing Customer Invoice", "currency_code": "EGP"
     })
     business_id = created.json()["id"]
+    _enable_inventory(configured_client, business_id)
     _enable_invoices(configured_client, business_id)
     product = configured_client.post(f"/api/v1/businesses/{business_id}/products", json={
         "name": "Consulting", "unit_price": "100.00", "is_stock_tracked": False
@@ -449,6 +456,7 @@ def test_payment_allocation_rejects_different_customer(configured_client):
         "name": "Payment Customer Integrity", "currency_code": "EGP"
     })
     business_id = created.json()["id"]
+    _enable_inventory(configured_client, business_id)
     _enable_accounting(configured_client, business_id)
     _enable_invoices(configured_client, business_id)
     first = configured_client.post(f"/api/v1/businesses/{business_id}/customers", json={"name": "Invoice Customer"})
@@ -480,6 +488,7 @@ def test_product_csv_preview_is_read_only_and_reports_duplicate_skus(configured_
         "name": "CSV Preview Shop", "currency_code": "EGP"
     }).json()
     business_id = business["id"]
+    _enable_inventory(configured_client, business_id)
     endpoint = f"/api/v1/businesses/{business_id}/imports/products.csv/preview"
     valid_csv = "sku,name,unit_price\nSKU-1,Arabic coffee,45.50\nSKU-2,Tea,30.00\n"
 
@@ -511,6 +520,7 @@ def test_product_csv_import_rejects_duplicate_sku_batch_before_writing(configure
         "name": "CSV Import Shop", "currency_code": "EGP"
     }).json()
     business_id = business["id"]
+    _enable_inventory(configured_client, business_id)
     endpoint = f"/api/v1/businesses/{business_id}/imports/products.csv"
     duplicate_csv = "sku,name,unit_price\nSKU-1,First,1.00\nSKU-1,Second,2.00\n"
 
