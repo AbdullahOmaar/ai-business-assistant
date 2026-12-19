@@ -19,6 +19,8 @@ from app.models import (
 from app.plan_limits import resolve_rate_limit
 from app.security import AuthenticatedPrincipal
 
+pytestmark = pytest.mark.new_tenant
+
 ADMIN_SUBJECT = "firebase:test-project:platform-admin-uid"
 OWNER_SUBJECT = "firebase:test-project:workspace-owner-uid"
 
