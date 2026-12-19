@@ -50,10 +50,10 @@ jobs:
         with:
           python-version: "3.12"
       - name: Wait for live frontend alias and run read-only production smoke
+        env:
+          EXPECTED_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          frontend_sha="$(git log -1 --format=%H -- frontend)"
-          expected="${frontend_sha:0:12}"
-          echo "AIBA_EXPECTED_COMMIT=$frontend_sha" >> "$GITHUB_ENV"
+          expected="${EXPECTED_COMMIT:0:12}"
           matched=""
           access_headers=()
           if [ -n "${CF_ACCESS_CLIENT_ID:-}" ] || [ -n "${CF_ACCESS_CLIENT_SECRET:-}" ]; then
