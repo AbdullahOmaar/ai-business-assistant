@@ -836,6 +836,7 @@ def test_accounting_routes_are_default_closed_and_tenant_isolated(configured_cli
         assert response.json()["detail"] == "Accounting is disabled for this business."
 
     _enable_accounting(client, enabled_id)
+    _enable_invoices(client, enabled_id)
     assert client.get(f"{enabled_base}/profit-loss").status_code == 200
     assert client.get(f"{enabled_base}/payments").status_code == 200
     assert client.get(f"{enabled_base}/credit-notes").status_code == 200
