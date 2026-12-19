@@ -605,6 +605,45 @@ def test_invoice_feature_gate_covers_http_lifecycle_and_tenant_isolation(configu
     assert payment.status_code == 201, payment.text
     payment_id = payment.json()["id"]
 
+    # Prove the enabled tenant can perform every guarded operation before
+    # turning its own switch off below.
+    duplicate_open = client.post(
+        f"/api/v1/businesses/{b_id}/invoices/{duplicate_id}/duplicate",
+    )
+    assert duplicate_open.status_code == 201, duplicate_open.text
+    edit_open = client.patch(
+        f"/api/v1/businesses/{b_id}/invoices/{edit_id}",
+        json={
+            "invoice_number": "INV-GATE-EDITED", "currency_code": "EGP",
+            "customer_id": customer_b["id"],
+            "lines": [{"product_id": product_b["id"], "quantity": "2"}],
+        },
+    )
+    assert edit_open.status_code == 200, edit_open.text
+    issue_open = client.post(
+        f"/api/v1/businesses/{b_id}/invoices/{issue_id}/issue", json={},
+    )
+    assert issue_open.status_code == 200, issue_open.text
+    void_open = client.post(
+        f"/api/v1/businesses/{b_id}/invoices/{void_id}/void",
+        json={"reason": "Enabled feature test"},
+    )
+    assert void_open.status_code == 200, void_open.text
+    immediate_open = client.post(
+        f"/api/v1/businesses/{b_id}/invoices/issue",
+        json={
+            "invoice_number": "INV-GATE-IMMEDIATE", "currency_code": "EGP",
+            "customer_id": customer_b["id"],
+            "lines": [{"product_id": product_b["id"], "quantity": "1"}],
+        },
+    )
+    assert immediate_open.status_code == 201, immediate_open.text
+    allocation_open = client.post(
+        f"/api/v1/businesses/{b_id}/payments/{payment_id}/allocations",
+        json={"invoice_id": allocation_id, "amount": "5.00"},
+    )
+    assert allocation_open.status_code == 201, allocation_open.text
+
     customer_a = client.post(f"/api/v1/businesses/{a_id}/customers", json={
         "name": "Enabled Tenant Customer",
     }).json()
@@ -637,12 +676,12 @@ def test_invoice_feature_gate_covers_http_lifecycle_and_tenant_isolation(configu
     with app.state.session_factory() as session:
         before = {
             "invoices": session.query(Invoice).filter_by(business_id=business_b_uuid).count(),
-            "payments": session.query(Payment).filter_by(business_id=b_id).count(),
-            "allocations": session.query(PaymentAllocation).filter_by(business_id=b_id).count(),
-            "audit": session.query(AuditEvent).filter_by(business_id=b_id).count(),
+            "payments": session.query(Payment).filter_by(business_id=business_b_uuid).count(),
+            "allocations": session.query(PaymentAllocation).filter_by(business_id=business_b_uuid).count(),
+            "audit": session.query(AuditEvent).filter_by(business_id=business_b_uuid).count(),
             "statuses": {
                 row.id: row.status
-                for row in session.query(Invoice).filter_by(business_id=b_id).all()
+                for row in session.query(Invoice).filter_by(business_id=business_b_uuid).all()
             },
         }
 
@@ -686,13 +725,13 @@ def test_invoice_feature_gate_covers_http_lifecycle_and_tenant_isolation(configu
 
     with app.state.session_factory() as session:
         after = {
-            "invoices": session.query(Invoice).filter_by(business_id=b_id).count(),
-            "payments": session.query(Payment).filter_by(business_id=b_id).count(),
-            "allocations": session.query(PaymentAllocation).filter_by(business_id=b_id).count(),
-            "audit": session.query(AuditEvent).filter_by(business_id=b_id).count(),
+            "invoices": session.query(Invoice).filter_by(business_id=business_b_uuid).count(),
+            "payments": session.query(Payment).filter_by(business_id=business_b_uuid).count(),
+            "allocations": session.query(PaymentAllocation).filter_by(business_id=business_b_uuid).count(),
+            "audit": session.query(AuditEvent).filter_by(business_id=business_b_uuid).count(),
             "statuses": {
                 row.id: row.status
-                for row in session.query(Invoice).filter_by(business_id=b_id).all()
+                for row in session.query(Invoice).filter_by(business_id=business_b_uuid).all()
             },
         }
     assert after == before
