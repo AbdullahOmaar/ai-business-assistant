@@ -135,7 +135,9 @@ def create_product(
     conversion_factor: Decimal | None = None,
 ) -> Product:
     _membership(session, principal, business_id)
-    require_feature(session, business_id=business_id, feature_key="inventory")
+    require_feature(session, business_id=business_id, feature_key="catalog")
+    if is_stock_tracked or opening_quantity > ZERO:
+        require_feature(session, business_id=business_id, feature_key="inventory")
     if not name.strip() or unit_price < ZERO:
         raise WorkflowError("Product name is required and price cannot be negative")
     if opening_quantity < ZERO:
