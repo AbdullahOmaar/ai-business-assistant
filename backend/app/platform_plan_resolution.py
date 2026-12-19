@@ -2,8 +2,23 @@
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import or_, select
+from sqlalchemy import inspect, or_, select
 from sqlalchemy.orm import Session
+
+def _platform_plan_schema_available(session: Session) -> bool:
+    """Whether this database has the additive platform-plan schema.
+
+    Older workspaces may still be running a migration head before 0038.
+    Keep their legacy feature settings usable until the additive catalogue
+    migration is applied; cache the schema probe for this request/session.
+    """
+    cache_key = "_aiba_platform_plan_schema_available"
+    if cache_key not in session.info:
+        session.info[cache_key] = inspect(session.connection()).has_table(
+            "platform_tenant_feature_overrides"
+        )
+    return bool(session.info[cache_key])
+
 
 from app.models import (
     PlatformPlan,
@@ -17,6 +32,8 @@ from app.models import (
 
 def current_plan_assignment(session: Session, *, business_id: UUID) -> PlatformPlanAssignment | None:
     """Return the current assignment record, including paused/expired states."""
+    if not _platform_plan_schema_available(session):
+        return None
     return session.scalar(
         select(PlatformPlanAssignment)
         .where(
@@ -30,6 +47,8 @@ def current_plan_assignment(session: Session, *, business_id: UUID) -> PlatformP
 
 def active_plan_assignment(session: Session, *, business_id: UUID) -> PlatformPlanAssignment | None:
     """Only a published plan with a live active/trialing assignment grants entitlements."""
+    if not _platform_plan_schema_available(session):
+        return None
     now = datetime.now(UTC)
     return session.scalar(
         select(PlatformPlanAssignment)
@@ -49,6 +68,8 @@ def active_plan_assignment(session: Session, *, business_id: UUID) -> PlatformPl
 
 
 def tenant_feature_override(session: Session, *, business_id: UUID, feature_key: str) -> bool | None:
+    if not _platform_plan_schema_available(session):
+        return None
     value = session.scalar(
         select(PlatformTenantFeatureOverride.enabled).where(
             PlatformTenantFeatureOverride.business_id == business_id,
@@ -79,6 +100,8 @@ def assigned_plan_feature(session: Session, *, business_id: UUID, feature_key: s
 
 
 def tenant_limit_override(session: Session, *, business_id: UUID, limit_key: str) -> int | None:
+    if not _platform_plan_schema_available(session):
+        return None
     row = session.scalar(
         select(PlatformTenantLimitOverride).where(
             PlatformTenantLimitOverride.business_id == business_id,
@@ -90,6 +113,8 @@ def tenant_limit_override(session: Session, *, business_id: UUID, limit_key: str
 
 
 def assigned_plan_limit(session: Session, *, business_id: UUID, limit_key: str) -> int | None:
+    if not _platform_plan_schema_available(session):
+        return None
     assignment = active_plan_assignment(session, business_id=business_id)
     if assignment is None:
         return None
