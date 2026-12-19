@@ -41,6 +41,32 @@ try {
     throw new Error(`Live UI version badge does not report expected commit ${expectedCommit}: ${versionTitle ?? 'missing title'}`);
   }
 
+  // Force a real browser preflight from the deployed frontend origin to both
+  // API surfaces. GET is deliberately read-only; the custom header triggers
+  // OPTIONS without minting a demo token or consuming the demo rate limit.
+  const apiBase = (process.env.AIBA_API_BASE || 'https://ai-business-assistant-api.vercel.app').replace(/\\/$/, '');
+  const apiCorsChecks = await page.evaluate(async (base) => {
+    const results = [];
+    for (const path of ['/version', '/api/v1/demo/session']) {
+      try {
+        const response = await fetch(new URL(path, base), {
+          method: 'GET',
+          headers: { 'X-AIBA-Cors-Probe': '1' },
+          cache: 'no-store',
+        });
+        results.push({ path, status: response.status, cors: 'PASS' });
+      } catch (error) {
+        results.push({ path, cors: 'FAIL', error: String(error) });
+      }
+    }
+    return results;
+  }, apiBase);
+  await writeFile('artifacts/live-cors-probe.json', JSON.stringify({
+    frontendOrigin: origin,
+    apiOrigin: apiBase,
+    checks: apiCorsChecks,
+  }, null, 2), 'utf8');
+
   // Public demo access is deliberately opt-in. Capture the real deployed
   // signed-out experience even when the API owner has left demo auth disabled.
   // If enabled, exercise the read-only demo sign-in and capture the workspace.
@@ -52,10 +78,27 @@ try {
   try {
     await page.locator('.sidebar-nav-scroll').waitFor({ state: 'visible', timeout: 20_000 });
   } catch {
+    const failureText = (await page.locator('body').innerText().catch(() => '')).slice(0, 2_000);
+    await page.screenshot({ path: 'artifacts/live-390-auth-failed.png', animations: 'disabled' });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.screenshot({ path: 'artifacts/live-1440-auth-failed.png', animations: 'disabled' });
+    await writeFile('artifacts/live-evidence.txt', [
+      `URL: ${origin}`,
+      `Expected deployed commit: ${expectedCommit}`,
+      'Authenticated workspace: FAIL',
+      'API CORS probe: ' + JSON.stringify(apiCorsChecks),
+      'Visible page text: ' + failureText,
+      'Browser errors: ' + (consoleErrors.join(' | ') || 'none captured'),
+    ].join('\\n'), 'utf8');
     throw new Error(
       'Synthetic demo login did not reach an authenticated workspace. ' +
+      'API CORS probe: ' + JSON.stringify(apiCorsChecks) + '. ' +
       'Browser errors: ' + (consoleErrors.join(' | ') || 'none captured')
     );
+  }
+  const corsFailures = apiCorsChecks.filter(check => check.cors !== 'PASS');
+  if (corsFailures.length) {
+    throw new Error('Browser API CORS preflight failed: ' + JSON.stringify(corsFailures));
   }
   const authenticated = true;
   const authNote = 'Synthetic demo login reached the authenticated workspace.';
