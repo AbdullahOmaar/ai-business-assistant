@@ -146,6 +146,8 @@ def test_inventory_is_default_closed_and_tenant_override_is_isolated(session):
 
 
 def test_inventory_kill_switch_beats_tenant_override(session, monkeypatch):
+    from fastapi import HTTPException
+
     business_id = _business(session)
     _set(session, business_id, "inventory.enabled", "true")
     assert is_feature_enabled(
