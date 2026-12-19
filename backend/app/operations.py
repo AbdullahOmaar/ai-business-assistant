@@ -139,8 +139,10 @@ def approve_sales_return(
     discount_allocation_values = [
         (str(row.id), row.line_total) for row in invoice_lines_for_allocation
     ]
+    returned_invoice_line_ids = {row.invoice_line_id for row in return_lines}
     tracked_product_ids = {
-        row.product_id for row in invoice_lines_for_allocation if row.product_id is not None
+        row.product_id for row in invoice_lines_for_allocation
+        if row.id in returned_invoice_line_ids and row.product_id is not None
     }
     if tracked_product_ids and session.scalar(select(func.count()).select_from(Product).where(
         Product.business_id == business_id,
