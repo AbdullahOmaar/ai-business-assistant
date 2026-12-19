@@ -11,7 +11,6 @@ from starlette.testclient import TestClient
 
 from app.cors import cors_settings, parse_allowed_origins
 
-PROJECT_ALIAS_REGEX = r"https://ai-business-assistant-web[a-z0-9-]*\.vercel\.app"
 
 
 def _client(origins: list[str]) -> TestClient:
@@ -125,7 +124,6 @@ def test_operator_exact_origins_are_merged_without_duplicates(monkeypatch) -> No
         "CORS_ALLOWED_ORIGINS",
         "https://ai-business-assistant-web.pages.dev,https://tenant.example",
     )
-    monkeypatch.delenv("CORS_ALLOWED_ORIGIN_REGEX", raising=False)
     origins = cors_settings()
 
     assert origins.count("https://ai-business-assistant-web.pages.dev") == 1
