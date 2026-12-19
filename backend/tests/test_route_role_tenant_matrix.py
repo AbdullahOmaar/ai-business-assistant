@@ -946,6 +946,12 @@ def test_full_route_role_tenant_denial_matrix():
                 ("PATCH", "/api/v1/platform-admin/businesses/{business_id}/status"): {
                     "is_active": False, "reason": "matrix probe",
                 },
+                ("PATCH", "/api/v1/platform-admin/businesses/{business_id}/identity"): {
+                    "display_name_ar": "مصفوفة", "display_name_en": "Matrix",
+                    "brand_mark": "monogram", "theme_preset": "modern-hybrid",
+                    "show_platform_name": True, "expected_version": 0,
+                    "reason": "Positive owner route matrix test",
+                },
                 ("POST", "/api/v1/platform-admin/users/{user_uid}/roles"): {
                     "role": "platform_viewer", "active": True, "reason": "matrix probe",
                 },
