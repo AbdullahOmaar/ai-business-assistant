@@ -55,18 +55,18 @@ class ChangeAwareValidationScopeTests(unittest.TestCase):
         self.git("commit", "-m", message)
         return self.git("rev-parse", "HEAD")
 
-    def run_selector(self, base: str | None = None) -> dict[str, str]:
+    def run_selector(self, base: str | None = None, *, head_repo: str = "owner/repo", event_name: str = "pull_request") -> dict[str, str]:
         head = self.git("rev-parse", "HEAD")
         output = self.root.parent / f"{self.root.name}-github-output.txt"
         env = os.environ.copy()
         env.update({
             "GITHUB_OUTPUT": str(output),
-            "EVENT_NAME": "pull_request",
+            "EVENT_NAME": event_name,
             "PR_BASE_SHA": base or self.base,
             "PUSH_BEFORE": "",
             "HEAD_SHA": head,
             "PR_HEAD_REF": "test-change-aware-scope",
-            "PR_HEAD_REPO": "owner/repo",
+            "PR_HEAD_REPO": head_repo,
             "REPOSITORY": "owner/repo",
             "REF_NAME": "refs/pull/1/merge",
         })
@@ -97,6 +97,14 @@ class ChangeAwareValidationScopeTests(unittest.TestCase):
             index += 1
         output.unlink(missing_ok=True)
         return values
+
+    def test_authenticated_api_smoke_runs_for_same_repository_pull_requests(self) -> None:
+        plan = self.run_selector()
+        self.assertEqual(plan["api_smoke"], "true")
+
+    def test_authenticated_api_smoke_skips_fork_pull_requests(self) -> None:
+        plan = self.run_selector(head_repo="contributor/fork")
+        self.assertEqual(plan["api_smoke"], "false")
 
     def test_selector_and_backend_audit_verify_exact_candidate_sha(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
