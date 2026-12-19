@@ -2473,9 +2473,10 @@ export class AppComponent implements OnInit, OnDestroy {
     try {
       // Resolve the tenant's module entitlements before requesting optional
       // module data. A fresh workspace must still load its basic shell when
-      // invoices, inventory, or accounting are not included in its plan.
+      // optional entitlements are not included in its plan.
       const featureSnapshot = await this.api.features(id).catch(() => null);
       const invoicesEnabled = featureSnapshot?.features.invoices?.enabled ?? false;
+      const catalogEnabled = featureSnapshot?.features.catalog?.enabled ?? false;
       const inventoryEnabled = featureSnapshot?.features.inventory?.enabled ?? false;
       const accountingEnabled = featureSnapshot?.features.accounting?.enabled ?? false;
       const paymentsRequest = this.canAccessTab('payments') && accountingEnabled && invoicesEnabled ? this.api.payments(id) : Promise.resolve([]);
@@ -2487,7 +2488,7 @@ export class AppComponent implements OnInit, OnDestroy {
       const [dashboard, customerPage, productPage, invoicePage, paymentPage, settings, employeePage, summaries, identityProfile] = await Promise.all([
         accountingEnabled && invoicesEnabled ? this.api.dashboard(id) : Promise.resolve(null),
         this.api.customers(id),
-        inventoryEnabled ? this.api.products(id) : Promise.resolve([]),
+        catalogEnabled ? this.api.products(id) : Promise.resolve([]),
         invoicesEnabled ? this.api.invoices(id) : Promise.resolve([]),
         paymentsRequest,
         this.api.listSettings(id).catch(() => []),
