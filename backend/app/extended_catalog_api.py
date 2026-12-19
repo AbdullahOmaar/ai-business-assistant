@@ -16,6 +16,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Session
 
 from app.dependencies import get_principal, get_session
+from app.feature_switches import require_feature
 from app.extended_common import (
     ZERO,
     CustomerPatch,
@@ -331,6 +332,7 @@ def get_invoice(business_id: UUID, invoice_id: UUID,
                 principal: AuthenticatedPrincipal = Depends(get_principal)):
     try:
         membership = _authorized(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="invoices")
         invoice = session.scalars(select(Invoice).where(
             Invoice.id == invoice_id, Invoice.business_id == business_id,
         )).one_or_none()
@@ -381,6 +383,7 @@ def list_invoices(business_id: UUID, limit: int = Query(default=50, ge=1, le=200
                   principal: AuthenticatedPrincipal = Depends(get_principal)):
     try:
         _authorized(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="invoices")
         items = session.scalars(select(Invoice).where(
             Invoice.business_id == business_id
         ).order_by(Invoice.created_at.desc()).offset(offset).limit(limit)).all()
