@@ -151,6 +151,11 @@ def env():
             json={"setting_value": "true"},
         )
         assert inventory_on.status_code == 200, inventory_on.text
+        accounting_on = client.put(
+            f"/api/v1/businesses/{a_id}/settings/accounting.enabled",
+            json={"setting_value": "true"},
+        )
+        assert accounting_on.status_code == 200, accounting_on.text
 
         # --- Business A: the month's books (DRN-017) -------------------
         customer_id = post(f"/api/v1/businesses/{a_id}/customers", {"name": "Customer A"})["id"]
