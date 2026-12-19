@@ -66,7 +66,7 @@ import { WorkspaceInvitationsComponent } from './workspace-invitations.component
         @for (item of dash.outstanding_balances; track item.currency_code) { <strong><bdi dir="ltr">{{ item.total }} {{ item.currency_code }}</bdi></strong><small class="metric-basis">{{ t('ui.m_1wagqaw') }}</small> } @if (!dash.outstanding_balances.length) { <strong>—</strong><small>{{ t('ui.m_1k06qyq') }}</small> }</aba-metric-card>
     </section>
     <section class="dashboard-actions" [attr.aria-label]="t('ui.m_1423muo')">
-      @if (canAccessTab('invoices')) {
+      @if (canAccessTab('invoices') && isModuleAvailable('invoices')) {
         <button class="dashboard-action dashboard-action--primary" type="button"
           (click)="navigate.emit('invoices'); newInvoiceDraft.emit()">
           <span class="dashboard-action__icon" aria-hidden="true">＋</span>
@@ -97,7 +97,7 @@ import { WorkspaceInvitationsComponent } from './workspace-invitations.component
           <span class="dashboard-action__arrow" aria-hidden="true">↗</span>
         </button>
       }
-      @if (canAccessTab('products')) {
+      @if (canAccessTab('products') && isModuleAvailable('products')) {
         <button class="dashboard-action" type="button" (click)="navigate.emit('products'); newProduct.emit()">
           <span class="dashboard-action__icon" aria-hidden="true">＋</span>
           <span class="dashboard-action__copy">
@@ -128,6 +128,9 @@ import { WorkspaceInvitationsComponent } from './workspace-invitations.component
         <button class="home-shortcut-link" type="button" (click)="navigate.emit(module.tab)">
           <span class="home-shortcut-link__icon" aria-hidden="true">{{ module.icon }}</span>
           <span class="home-shortcut-link__label">{{ t(module.titleKey) }}</span>
+          @if (!isModuleAvailable(module.tab)) {
+            <small class="module-availability-label">{{ t(moduleStatusUnavailable() ? 'ui.moduleStatusUnavailable' : 'ui.moduleComingSoon') }}</small>
+          }
         </button>
       }
     </nav>
@@ -150,11 +153,16 @@ import { WorkspaceInvitationsComponent } from './workspace-invitations.component
       @if (filteredHomeModuleCards.length) {
       <div class="module-directory-grid">
         @for (module of filteredHomeModuleCards; track module.tab) {
-          <aba-quick-access-card
-            [icon]="module.icon"
-            [title]="t(module.titleKey)"
-            [description]="t(module.descriptionKey)"
-            (activated)="navigate.emit(module.tab)" />
+          <div class="module-directory-card">
+            <aba-quick-access-card
+              [icon]="module.icon"
+              [title]="t(module.titleKey)"
+              [description]="t(module.descriptionKey)"
+              (activated)="navigate.emit(module.tab)" />
+            @if (!isModuleAvailable(module.tab)) {
+              <small class="module-availability-label">{{ t(moduleStatusUnavailable() ? 'ui.moduleStatusUnavailable' : 'ui.moduleComingSoon') }}</small>
+            }
+          </div>
         }
       </div>
       } @else {
@@ -197,6 +205,9 @@ import { WorkspaceInvitationsComponent } from './workspace-invitations.component
 .module-directory-search{display:block;min-width:0}
 .module-directory-empty{margin:0;padding:14px;border:1px dashed var(--aba-color-border,#e5e7eb);border-radius:10px;color:var(--aba-color-text-secondary,#64748b);font-size:12px;line-height:1.6}
 .module-directory-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:10px;margin-top:0}
+.module-directory-card{display:grid;gap:5px;min-width:0}
+.module-availability-label{display:block;padding-inline:10px;color:var(--aba-color-text-secondary,#64748b);font-size:11px;line-height:1.4;font-weight:700}
+.home-shortcut-link .module-availability-label{grid-column:2;grid-row:2;margin-top:-3px;padding:0}
 @media(max-width:760px){.home-shortcut-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.home-shortcut-link{width:100%}}
 @media(max-width:380px){.home-shortcut-link{gap:6px;padding-inline:7px}.home-shortcut-link__icon{flex-basis:24px;width:24px;height:24px}.module-directory-grid{gap:7px}}
 .shell :is(h1,h2,h3,h4,.section-title,.dashboard-period__title){font-family:var(--aiba-font-heading,"Cairo","Tajawal",Inter,"Noto Sans Arabic","Segoe UI",ui-sans-serif,system-ui,sans-serif);letter-spacing:normal}
@@ -220,6 +231,8 @@ export class OverviewWorkspaceComponent {
   readonly error = input.required<string>();
   readonly role = input<string | null | undefined>(undefined);
   readonly platformAdminAvailable = input.required<boolean>();
+  readonly disabledModuleTabs = input<readonly WorkspaceModuleTab[]>([]);
+  readonly moduleStatusUnavailable = input(false);
   readonly language = input.required<'ar' | 'en'>();
 
   @Output() readonly navigate = new EventEmitter<WorkspaceModuleTab>();
@@ -251,6 +264,10 @@ export class OverviewWorkspaceComponent {
 
   canAccessTab(tab: WorkspaceModuleTab): boolean {
     return canAccessWorkspaceTab(tab, this.role(), this.platformAdminAvailable());
+  }
+
+  isModuleAvailable(tab: WorkspaceModuleTab): boolean {
+    return !this.moduleStatusUnavailable() && !this.disabledModuleTabs().includes(tab);
   }
 
   // Public: the template calls t(...) directly (same convention as the other workspaces).
