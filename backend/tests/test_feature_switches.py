@@ -118,6 +118,11 @@ def test_invoices_default_closed_and_tenant_override_is_isolated(session):
     assert disabled.value.detail == "Invoices is disabled for this business."
 
     _set(session, enabled_business, "invoices.enabled", "true")
+    # A new tenant cannot self-grant through a raw legacy setting.
+    assert is_feature_enabled(session, business_id=enabled_business, feature_key="invoices") is False
+    session.get(Business, enabled_business).legacy_core_access = True
+    session.commit()
+    assert is_feature_enabled(session, business_id=enabled_business, feature_key="invoices") is True
     require_feature(session, business_id=enabled_business, feature_key="invoices")
     with pytest.raises(HTTPException) as other_tenant:
         require_feature(session, business_id=disabled_business, feature_key="invoices")
@@ -140,6 +145,10 @@ def test_inventory_is_default_closed_and_tenant_override_is_isolated(session):
     assert disabled.value.detail == "Inventory is disabled for this business."
 
     _set(session, enabled_business, "inventory.enabled", "true")
+    assert is_feature_enabled(session, business_id=enabled_business, feature_key="inventory") is False
+    session.get(Business, enabled_business).legacy_core_access = True
+    session.commit()
+    assert is_feature_enabled(session, business_id=enabled_business, feature_key="inventory") is True
     require_feature(session, business_id=enabled_business, feature_key="inventory")
     with pytest.raises(HTTPException) as other_tenant:
         require_feature(session, business_id=disabled_business, feature_key="inventory")
@@ -161,6 +170,10 @@ def test_accounting_is_default_closed_and_tenant_override_is_isolated(session):
     assert disabled.value.detail == "Accounting is disabled for this business."
 
     _set(session, enabled_business, "accounting.enabled", "true")
+    assert is_feature_enabled(session, business_id=enabled_business, feature_key="accounting") is False
+    session.get(Business, enabled_business).legacy_core_access = True
+    session.commit()
+    assert is_feature_enabled(session, business_id=enabled_business, feature_key="accounting") is True
     require_feature(session, business_id=enabled_business, feature_key="accounting")
     with pytest.raises(HTTPException) as other_tenant:
         require_feature(session, business_id=disabled_business, feature_key="accounting")
@@ -172,6 +185,8 @@ def test_accounting_kill_switch_beats_tenant_override(session, monkeypatch):
     from fastapi import HTTPException
 
     business_id = _business(session)
+    session.get(Business, business_id).legacy_core_access = True
+    session.commit()
     _set(session, business_id, "accounting.enabled", "true")
     monkeypatch.setenv("FEATURE_ACCOUNTING_KILL", "1")
     with pytest.raises(HTTPException) as disabled:
@@ -184,6 +199,8 @@ def test_inventory_kill_switch_beats_tenant_override(session, monkeypatch):
     from fastapi import HTTPException
 
     business_id = _business(session)
+    session.get(Business, business_id).legacy_core_access = True
+    session.commit()
     _set(session, business_id, "inventory.enabled", "true")
     assert is_feature_enabled(
         session, business_id=business_id, feature_key="inventory"
