@@ -117,11 +117,12 @@ def _legacy_core_marker_column_available(session: Session) -> bool:
 def legacy_core_access_enabled(session: Session, *, business_id: UUID) -> bool:
     """Whether this workspace was grandfathered by migration 0040.
 
-    Before migration 0040 exists, preserve the historical behavior for
-    compatibility. Once the marker column exists, new workspaces fail closed.
+    The release migration must install this marker before the new resolver
+    is deployed. If the column is absent, fail closed rather than treating
+    an unclassified tenant as grandfathered.
     """
     if not _legacy_core_marker_column_available(session):
-        return True
+        return False
     value = session.scalar(
         select(Business.legacy_core_access).where(Business.id == business_id)
     )
