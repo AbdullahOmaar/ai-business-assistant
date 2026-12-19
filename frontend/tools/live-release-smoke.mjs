@@ -72,10 +72,10 @@ try {
   // If enabled, exercise the read-only demo sign-in and capture the workspace.
   // Angular may render the auth screen after the version badge becomes visible.
   // Wait for the real demo action instead of treating an early zero-count as success.
-  const demoButton = page.locator('.demo-login-button:visible').first();
-  await demoButton.waitFor({ state: 'visible', timeout: 20_000 });
-  await demoButton.click();
   try {
+    const demoButton = page.locator('.demo-login-button:visible').first();
+    await demoButton.waitFor({ state: 'visible', timeout: 20_000 });
+    await demoButton.click();
     await page.locator('.sidebar-nav-scroll').waitFor({ state: 'visible', timeout: 20_000 });
   } catch {
     const failureText = (await page.locator('body').innerText().catch(() => '')).slice(0, 2_000);
