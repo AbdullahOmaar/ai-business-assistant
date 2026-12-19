@@ -59,6 +59,7 @@ from app.models.platform_plans import (
     PlatformTenantFeatureOverride,
     PlatformTenantLimitOverride,
 )
+from app.models.platform_identity import PlatformTenantIdentityProfile
 from app.models.people import (
     AttendanceLink,
     AttendanceRecord,
@@ -143,6 +144,7 @@ __all__ = [
     "PlatformPlanLimit",
     "PlatformTenantFeatureOverride",
     "PlatformTenantLimitOverride",
+    "PlatformTenantIdentityProfile",
     "PlatformRoleGrant",
     "PricingRule",
     "Product",
