@@ -1589,7 +1589,8 @@
     "moduleComingSoonHeading": "Additional modules",
     "moduleInvoices": "Invoices",
     "moduleInventory": "Inventory",
-    "moduleAccounting": "Accounting"
+    "moduleAccounting": "Accounting",
+    "moduleStatusUnavailable": "Module availability could not be verified. Please try again later."
   },
   "common": {
     "app_title": "AI Business Assistant",
