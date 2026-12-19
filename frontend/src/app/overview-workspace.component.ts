@@ -207,7 +207,7 @@ import { WorkspaceInvitationsComponent } from './workspace-invitations.component
 .module-directory-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:10px;margin-top:0}
 .module-directory-card{display:grid;gap:5px;min-width:0}
 .module-availability-label{display:block;padding-inline:10px;color:var(--aba-color-text-secondary,#64748b);font-size:11px;line-height:1.4;font-weight:700}
-.home-shortcut-link .module-availability-label{grid-column:2;grid-row:2;margin-top:-3px;padding:0}
+.home-shortcut-link .module-availability-label{margin-inline-start:auto;padding:0;white-space:nowrap}
 @media(max-width:760px){.home-shortcut-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.home-shortcut-link{width:100%}}
 @media(max-width:380px){.home-shortcut-link{gap:6px;padding-inline:7px}.home-shortcut-link__icon{flex-basis:24px;width:24px;height:24px}.module-directory-grid{gap:7px}}
 .shell :is(h1,h2,h3,h4,.section-title,.dashboard-period__title){font-family:var(--aiba-font-heading,"Cairo","Tajawal",Inter,"Noto Sans Arabic","Segoe UI",ui-sans-serif,system-ui,sans-serif);letter-spacing:normal}
