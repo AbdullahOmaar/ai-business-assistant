@@ -33,6 +33,7 @@ jobs:
     timeout-minutes: 25
     env:
       AIBA_LIVE_WEB_URL: ${{ inputs.web_url || 'https://ai-business-assistant-web.pages.dev' }}
+      AIBA_API_BASE: ${{ vars.AIBA_API_BASE || 'https://ai-business-assistant-api.vercel.app' }}
       CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
       CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
     steps:
