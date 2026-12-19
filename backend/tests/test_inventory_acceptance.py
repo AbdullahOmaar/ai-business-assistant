@@ -257,6 +257,15 @@ def test_catalog_can_run_without_inventory_and_cannot_be_self_granted_across_ten
     assert renamed.status_code == 200, renamed.text
     assert renamed.json()["description"] == "Catalog remains enabled"
 
+    customer_id = _make_customer(env)
+    invoice = client.post(f"{base}/invoices", json={
+        "invoice_number": "CATALOG-ONLY-1",
+        "currency_code": "EGP",
+        "customer_id": customer_id,
+        "lines": [{"product_id": product_id, "quantity": "2"}],
+    })
+    assert invoice.status_code == 201, invoice.text
+
     inventory_write = client.patch(f"{base}/products/{product_id}", json={"reorder_point": "5"})
     assert inventory_write.status_code == 422
     assert inventory_write.json()["detail"] == "Inventory is disabled for this business."
