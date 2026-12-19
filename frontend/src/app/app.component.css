@@ -426,3 +426,25 @@ footer span{color:var(--aba-color-nav-muted,#9ca3af)}
   .mobile-header-defer-placeholder span,
   .mobile-header-defer-placeholder small { color: var(--aba-color-text-secondary, #5d6878); font-size: 12px; }
 }
+
+/* Explicit entitlement state for modules not included in a tenant plan. */
+.module-coming-soon-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 12px 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 13px;
+}
+.module-coming-soon-banner strong { font-weight: 800; }
+.module-coming-soon-banner span {
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: var(--surface, #f3f4f6);
+  color: var(--muted);
+}
