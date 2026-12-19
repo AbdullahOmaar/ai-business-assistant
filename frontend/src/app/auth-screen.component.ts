@@ -142,6 +142,7 @@ import { AbaStateMessageComponent } from './shared/ui/aba-state-message.componen
 .auth-card .text-button:focus-visible{outline:3px solid var(--aba-color-primary,#0f766e);outline-offset:2px}
 .auth-card .experience-entry-button{margin-top:2px}
 .experience-entry-button{display:block;margin:2px auto 0;text-align:center}
+/* This badge exposes the build SHA used by live release acceptance. */
 .splash-release-line{display:block;margin:-8px 0 18px;color:var(--aba-color-text-primary,#0f172a);font-size:13.5px;font-weight:600;line-height:1.6;text-align:center}
 .splash-release-meta{display:grid;justify-items:center;gap:7px;width:100%;min-width:0;margin:0 0 18px;direction:inherit;text-align:center}
 .version-pill{display:inline-flex;align-items:center;justify-content:center;padding:6px 9px;border:1px solid #cbd5e1;border-radius:999px;background:var(--aba-color-surface-subtle,#f8fafc);color:var(--aba-color-text-muted,#334155);font-size:11px;font-weight:800;white-space:nowrap;font-variant-numeric:tabular-nums}
