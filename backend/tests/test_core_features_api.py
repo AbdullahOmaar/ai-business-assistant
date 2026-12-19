@@ -759,6 +759,14 @@ def test_invoice_feature_gate_covers_http_lifecycle_and_tenant_isolation(configu
         client.get(f"/api/v1/businesses/{b_id}/invoices"),
         client.get(f"/api/v1/businesses/{b_id}/invoices/{duplicate_id}"),
         client.get(f"/api/v1/businesses/{b_id}/recurring-invoices"),
+        client.get(f"/api/v1/businesses/{b_id}/payments"),
+        client.get(f"/api/v1/businesses/{b_id}/dashboard"),
+        client.get(f"/api/v1/businesses/{b_id}/profit-loss"),
+        client.get(f"/api/v1/businesses/{b_id}/reports/receivables-aging"),
+        client.get(f"/api/v1/businesses/{b_id}/assistant/insights"),
+        client.get(f"/api/v1/businesses/{b_id}/reports/tax-summary"),
+        client.get(f"/api/v1/businesses/{b_id}/reports/data-integrity"),
+        client.get(f"/api/v1/businesses/{b_id}/customers/{customer_b['id']}/statement"),
     ]
     for response in disabled_reads:
         assert response.status_code == 422, response.text
@@ -1032,6 +1040,8 @@ def test_sales_returns_and_credit_notes_are_feature_gated_and_tenant_scoped(conf
         client.post(
             f"{a_base}/sales-returns/{second_return.json()['id']}/approve", json={},
         ),
+        client.get(f"{a_base}/reports/payables-aging"),
+        client.get(f"{a_base}/assistant/insights"),
     ]
     for response in inventory_blocked:
         assert response.status_code == 422, response.text
