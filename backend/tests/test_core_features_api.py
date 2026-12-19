@@ -294,6 +294,7 @@ def test_payment_recording_is_idempotent_and_allocates_to_issued_invoice(configu
         "name": "Payment Workflow", "currency_code": "EGP"
     })
     business_id = created.json()["id"]
+    _enable_accounting(configured_client, business_id)
     _enable_invoices(configured_client, business_id)
     customer = configured_client.post(f"/api/v1/businesses/{business_id}/customers", json={"name": "Customer test_payment_recording_is_idempotent_and_allocates_to_issued_invoice"})
     assert customer.status_code == 201
@@ -345,6 +346,7 @@ def test_payment_recording_rejects_allocation_above_invoice_balance(configured_c
         "name": "Payment Validation", "currency_code": "EGP"
     })
     business_id = created.json()["id"]
+    _enable_accounting(configured_client, business_id)
     _enable_invoices(configured_client, business_id)
     customer = configured_client.post(f"/api/v1/businesses/{business_id}/customers", json={"name": "Customer test_payment_recording_rejects_allocation_above_invoice_balance"})
     assert customer.status_code == 201
@@ -439,6 +441,7 @@ def test_payment_allocation_rejects_different_customer(configured_client):
         "name": "Payment Customer Integrity", "currency_code": "EGP"
     })
     business_id = created.json()["id"]
+    _enable_accounting(configured_client, business_id)
     _enable_invoices(configured_client, business_id)
     first = configured_client.post(f"/api/v1/businesses/{business_id}/customers", json={"name": "Invoice Customer"})
     second = configured_client.post(f"/api/v1/businesses/{business_id}/customers", json={"name": "Other Customer"})
@@ -578,6 +581,7 @@ def test_invoice_feature_gate_covers_http_lifecycle_and_tenant_isolation(configu
     }).json()
     a_id, b_id = business_a["id"], business_b["id"]
     _enable_invoices(client, a_id)
+    _enable_accounting(client, a_id)
     _enable_invoices(client, b_id)
 
     customer_b = client.post(f"/api/v1/businesses/{b_id}/customers", json={
@@ -707,7 +711,15 @@ def test_invoice_feature_gate_covers_http_lifecycle_and_tenant_isolation(configu
         "customer_id": customer_b["id"],
         "lines": [{"product_id": product_b["id"], "quantity": "1"}],
     }
+    payment_payload = {
+        "amount": "1.00", "currency_code": "EGP",
+        "idempotency_key": "accounting-disabled-payment",
+    }
     disabled_writes = [
+        client.post(f"{enabled_base}/payments", json=payment_payload),
+        client.post(f"{enabled_base}/payments/{uuid4()}/allocations", json={
+            "invoice_id": str(uuid4()), "amount": "1.00",
+        }),
         client.post(f"/api/v1/businesses/{b_id}/invoices", json=invoice_payload),
         client.post(f"/api/v1/businesses/{b_id}/invoices/issue", json=invoice_payload),
         client.post(f"/api/v1/businesses/{b_id}/invoices/{duplicate_id}/duplicate"),
@@ -812,6 +824,7 @@ def test_accounting_routes_are_default_closed_and_tenant_isolated(configured_cli
     assert client.get(f"{enabled_base}/reports/receivables-aging").status_code == 200
     assert client.get(f"{enabled_base}/reports/payables-aging").status_code == 200
     assert client.get(f"{enabled_base}/reports/tax-summary").status_code == 200
+    assert client.post(f"{enabled_base}/payments", json=payment_payload).status_code == 201
     assert client.post(f"{enabled_base}/expenses", json=expense_payload).status_code == 201
     assert client.post(f"{enabled_base}/cashbox/entries", json=cashbox_payload).status_code == 201
 
