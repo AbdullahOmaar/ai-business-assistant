@@ -89,6 +89,7 @@ def test_unlisted_origin_preflight_is_refused() -> None:
     assert refused.status_code == 400
     assert "access-control-allow-origin" not in refused.headers
 
+
 def test_first_party_cloudflare_origins_are_exact_and_not_a_wildcard(monkeypatch) -> None:
     monkeypatch.delenv("CORS_ALLOWED_ORIGINS", raising=False)
     monkeypatch.delenv("CORS_ALLOWED_ORIGIN_REGEX", raising=False)
