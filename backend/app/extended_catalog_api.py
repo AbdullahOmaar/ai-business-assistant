@@ -315,6 +315,7 @@ def list_expenses(business_id: UUID, limit: int = Query(default=50, ge=1, le=200
                   principal: AuthenticatedPrincipal = Depends(get_principal)):
     try:
         membership = _authorized(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="accounting")
         expense_statement = select(Expense).where(Expense.business_id == business_id)
         expense_statement = apply_expense_visibility(
             expense_statement, business_id=business_id, role=membership.role
@@ -386,7 +387,6 @@ def list_invoices(business_id: UUID, limit: int = Query(default=50, ge=1, le=200
                   principal: AuthenticatedPrincipal = Depends(get_principal)):
     try:
         _authorized(session, principal, business_id)
-        require_feature(session, business_id=business_id, feature_key="accounting")
         require_feature(session, business_id=business_id, feature_key="invoices")
         items = session.scalars(select(Invoice).where(
             Invoice.business_id == business_id
