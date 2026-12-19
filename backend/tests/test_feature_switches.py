@@ -93,9 +93,9 @@ def test_registered_existing_features_keep_their_current_defaults(session):
     # "mcp" (OFF at every tier, gated through the resolver). D7
     # registers "transport" the same way (OFF at every tier, 3A-920).
     assert set(FEATURE_DEFAULTS) == {
-        "hr", "ledger", "byok", "durable_engine", "mcp", "transport", "invoices", "inventory", "accounting",
+        "hr", "ledger", "byok", "durable_engine", "mcp", "transport", "invoices", "inventory", "accounting", "catalog",
     }
-    for feature_key in ("ledger", "byok", "durable_engine", "mcp", "transport", "invoices", "inventory", "accounting"):
+    for feature_key in ("ledger", "byok", "durable_engine", "mcp", "transport", "invoices", "inventory", "accounting", "catalog"):
         business_id = _business(session)
         _set(session, business_id, "company.size_tier", "large")
         assert is_feature_enabled(
