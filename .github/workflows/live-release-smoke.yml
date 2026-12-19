@@ -77,7 +77,7 @@ jobs:
       - name: Capture authenticated live screenshots at 390px and 1440px
         working-directory: frontend
         env:
-          GITHUB_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          AIBA_EXPECTED_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: node tools/live-release-smoke.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
