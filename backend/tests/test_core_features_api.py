@@ -582,8 +582,10 @@ def test_invoice_feature_gate_covers_http_lifecycle_and_tenant_isolation(configu
     a_id, b_id = business_a["id"], business_b["id"]
     _enable_invoices(client, a_id)
     _enable_accounting(client, a_id)
+    _enable_inventory(client, a_id)
     _enable_invoices(client, b_id)
     _enable_accounting(client, b_id)
+    _enable_inventory(client, b_id)
 
     customer_b = client.post(f"/api/v1/businesses/{b_id}/customers", json={
         "name": "Feature Gate Customer",
@@ -604,6 +606,11 @@ def test_invoice_feature_gate_covers_http_lifecycle_and_tenant_isolation(configu
 
     duplicate_id = create_b_invoice("INV-GATE-DUPLICATE")
     assert client.get(f"/api/v1/businesses/{b_id}/recurring-invoices").status_code == 200
+    recurring_open = client.post(f"/api/v1/businesses/{b_id}/recurring-invoices", json={
+        "interval_days": 30, "timezone": "UTC",
+        "next_run_at": "2027-01-01T00:00:00Z",
+    })
+    assert recurring_open.status_code == 201, recurring_open.text
     edit_id = create_b_invoice("INV-GATE-EDIT")
     issue_id = create_b_invoice("INV-GATE-ISSUE")
     void_id = create_b_invoice("INV-GATE-VOID")
@@ -720,6 +727,10 @@ def test_invoice_feature_gate_covers_http_lifecycle_and_tenant_isolation(configu
             "invoice_id": str(uuid4()), "amount": "1.00",
         }),
         client.post(f"/api/v1/businesses/{b_id}/invoices", json=invoice_payload),
+        client.post(f"/api/v1/businesses/{b_id}/recurring-invoices", json={
+            "interval_days": 30, "timezone": "UTC",
+            "next_run_at": "2027-01-02T00:00:00Z",
+        }),
         client.post(f"/api/v1/businesses/{b_id}/invoices/issue", json=invoice_payload),
         client.post(f"/api/v1/businesses/{b_id}/invoices/{duplicate_id}/duplicate"),
         client.patch(f"/api/v1/businesses/{b_id}/invoices/{edit_id}", json={
