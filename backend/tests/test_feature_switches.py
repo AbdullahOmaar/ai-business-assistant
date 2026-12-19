@@ -156,6 +156,26 @@ def test_inventory_is_default_closed_and_tenant_override_is_isolated(session):
     assert other_tenant.value.detail == "Inventory is disabled for this business."
 
 
+def test_inventory_requires_catalog_entitlement(session):
+    from fastapi import HTTPException
+
+    business_id = _business(session)
+    session.get(Business, business_id).legacy_core_access = True
+    session.commit()
+    _set(session, business_id, "inventory.enabled", "true")
+    _set(session, business_id, "catalog.enabled", "false")
+
+    assert is_feature_enabled(session, business_id=business_id, feature_key="inventory") is False
+    with pytest.raises(HTTPException) as disabled:
+        require_feature(session, business_id=business_id, feature_key="inventory")
+    assert disabled.value.status_code == 422
+    assert disabled.value.detail == "Inventory is disabled for this business."
+
+    _set(session, business_id, "catalog.enabled", "true")
+    assert is_feature_enabled(session, business_id=business_id, feature_key="inventory") is True
+    require_feature(session, business_id=business_id, feature_key="inventory")
+
+
 def test_catalog_is_default_closed_independent_from_inventory_and_tenant_isolated(session):
     from fastapi import HTTPException
 
