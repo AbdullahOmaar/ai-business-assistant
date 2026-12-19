@@ -163,6 +163,7 @@ def list_products(business_id: UUID, limit: int = Query(default=50, ge=1, le=200
                   principal: AuthenticatedPrincipal = Depends(get_principal)):
     try:
         _authorized(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="inventory")
         items = session.scalars(select(Product).where(
             Product.business_id == business_id, Product.is_active.is_(True)
         ).order_by(Product.name).offset(offset).limit(limit)).all()
@@ -178,6 +179,7 @@ def get_product(business_id: UUID, product_id: UUID,
                 principal: AuthenticatedPrincipal = Depends(get_principal)):
     try:
         _authorized(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="inventory")
         item = session.scalars(select(Product).where(
             Product.id == product_id, Product.business_id == business_id,
             Product.is_active.is_(True),
@@ -205,8 +207,7 @@ def patch_product(business_id: UUID, product_id: UUID, body: ProductPatch,
                             "second_unit_name", "conversion_factor", "reorder_point"}
         _authorized(session, principal, business_id,
                     owner_only=bool(sensitive_fields.intersection(changes)))
-        if {"is_stock_tracked", "reorder_point"}.intersection(changes):
-            require_feature(session, business_id=business_id, feature_key="inventory")
+        require_feature(session, business_id=business_id, feature_key="inventory")
         item = session.scalars(select(Product).where(
             Product.id == product_id, Product.business_id == business_id,
             Product.is_active.is_(True),
@@ -267,14 +268,13 @@ def deactivate_product(business_id: UUID, product_id: UUID,
                        principal: AuthenticatedPrincipal = Depends(get_principal)):
     def op():
         _authorized(session, principal, business_id, owner_only=True)
+        require_feature(session, business_id=business_id, feature_key="inventory")
         item = session.scalars(select(Product).where(
             Product.id == product_id, Product.business_id == business_id,
             Product.is_active.is_(True),
         ).with_for_update()).one_or_none()
         if item is None:
             raise HTTPException(status_code=404, detail="Product not found")
-        if item.is_stock_tracked:
-            require_feature(session, business_id=business_id, feature_key="inventory")
         item.is_active = False
         session.add(AuditEvent(business_id=business_id, actor_subject=principal.subject,
             action="product.deactivated", target_type="product", target_id=str(item.id)))
