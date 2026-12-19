@@ -439,6 +439,7 @@ def post_payment(business_id: UUID, body: PaymentCreate,
                  principal: AuthenticatedPrincipal = Depends(get_principal)):
     def op():
         _require_owner(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="accounting")
         return record_payment(
             session, principal=principal, business_id=business_id,
             amount=body.amount, currency_code=body.currency_code,
@@ -460,6 +461,7 @@ def post_payment_allocation(business_id: UUID, payment_id: UUID, body: PaymentAl
     a replay with the same amount returns the existing row."""
     def op():
         _require_owner(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="accounting")
         return allocate_payment(
             session, principal=principal, business_id=business_id,
             payment_id=payment_id, invoice_id=body.invoice_id, amount=body.amount,
