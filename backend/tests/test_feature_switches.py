@@ -2,10 +2,10 @@
 2026-11-30; built with C7, 3A-257): registry + resolver tests.
 
 Covered: the size tier defaults to small and falls back to small on
-an unparsable value; HR (and the other registered features) default
-OFF at every tier; a per-business ``<feature>.enabled`` override
-beats the tier default in both directions; an unregistered feature
-key is a programming error (ValueError), never a silent answer.
+an unparsable value; registered features default OFF at every tier;
+legacy core-module settings are honored only for migration-grandfathered
+tenants, while new tenants cannot self-enable invoices/inventory/accounting;
+an unregistered feature key is a programming error (ValueError).
 """
 from __future__ import annotations
 
