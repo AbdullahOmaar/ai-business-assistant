@@ -938,7 +938,7 @@ def test_supplier_purchase_order_and_recurring_schedule_lists_are_workspace_scop
     from decimal import Decimal
     from uuid import uuid4
 
-    from app.models import Business, BusinessMembership, MembershipRole, Product
+    from app.models import Business, BusinessMembership, BusinessSetting, MembershipRole, Product
 
     engine = create_engine(
         "sqlite+pysqlite://",
@@ -961,6 +961,10 @@ def test_supplier_purchase_order_and_recurring_schedule_lists_are_workspace_scop
                 BusinessMembership(business_id=business_id, user_subject=staff_subject, role=MembershipRole.STAFF),
             ])
             session.add(Product(id=product_id, business_id=business_id, name="Stock item", unit_price=Decimal("10.00"), is_stock_tracked=True))
+            session.add_all([
+                BusinessSetting(business_id=business_id, setting_key="inventory.enabled", setting_value="true"),
+                BusinessSetting(business_id=business_id, setting_key="invoices.enabled", setting_value="true"),
+            ])
             session.commit()
         client = TestClient(app)
         supplier_response = client.post(f"/api/v1/businesses/{business_id}/suppliers", json={"name": "  Supplier One  ", "email": "supplier@example.com"})
@@ -1308,7 +1312,7 @@ def test_purchase_order_approval_is_owner_only_and_idempotent():
     from decimal import Decimal
     from uuid import uuid4
 
-    from app.models import Business, Supplier
+    from app.models import Business, BusinessSetting, Supplier
 
     engine = create_engine(
         "sqlite+pysqlite://",
@@ -1642,7 +1646,13 @@ def test_owner_cannot_cross_read_foreign_customer_statement_reports_or_purchase_
             json={"name": name, "currency_code": currency},
         )
         assert response.status_code == 201, response.text
-        return response.json()["id"]
+        business_id = response.json()["id"]
+        inventory = client.put(
+            f"/api/v1/businesses/{business_id}/settings/inventory.enabled",
+            json={"setting_value": "true"},
+        )
+        assert inventory.status_code == 200, inventory.text
+        return business_id
 
     def create_resources(business_id: str, suffix: str, currency: str, approve_po: bool):
         customer = client.post(
@@ -1917,6 +1927,9 @@ def test_supplier_create_denies_non_members_without_side_effects_and_allows_memb
                     role=MembershipRole.OWNER,
                 ),
             ])
+            session.add(BusinessSetting(
+                business_id=business_id, setting_key="inventory.enabled", setting_value="true",
+            ))
             session.commit()
 
         def business_row_snapshot():
