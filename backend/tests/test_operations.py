@@ -9,6 +9,7 @@ from app.models import (
     Base,
     Business,
     BusinessMembership,
+    BusinessSetting,
     InvoiceLine,
     MembershipRole,
     PurchaseOrder,
@@ -51,6 +52,10 @@ def operation_workspace():
         session.add(BusinessMembership(
             business_id=business.id, user_subject="ops-user",
             role=MembershipRole.OWNER,
+        ))
+        session.add(BusinessSetting(
+            business_id=business.id, setting_key="invoices.enabled",
+            setting_value="true",
         ))
         session.commit()
         yield engine, business.id, AuthenticatedPrincipal(subject="ops-user")
