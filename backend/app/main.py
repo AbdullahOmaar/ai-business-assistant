@@ -88,7 +88,7 @@ if allowed_origins or allowed_origin_regex:
         allow_origin_regex=allowed_origin_regex,
         allow_credentials=True,
         allow_methods=CORS_ALLOWED_METHODS,
-        allow_headers=["Authorization", "Content-Type", "Accept"],
+        allow_headers=["Authorization", "Content-Type", "Accept", "X-AIBA-Cors-Probe"],
         expose_headers=["X-Request-ID"],
     )
 
