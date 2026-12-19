@@ -342,6 +342,7 @@ def test_inventory_feature_gate_blocks_reads_and_writes_without_side_effects(inv
         client.get(f"{base}/transfers/{transfer_id}"),
         client.get(f"{base}/low-stock"),
         client.get(f"{base}/inventory/movements"),
+        client.get(f"{base}/purchase-orders"),
     ]
     for response in reads:
         assert response.status_code == 422, response.text
@@ -363,6 +364,15 @@ def test_inventory_feature_gate_blocks_reads_and_writes_without_side_effects(inv
             json={"product_id": product["id"], "movement_type": "adjustment",
                   "quantity_delta": "1", "reason": "disabled gate"},
         ),
+        client.post(f"{base}/purchase-orders", json={
+            "supplier_id": str(uuid4()), "order_number": "BLOCKED-PO",
+            "currency_code": "EGP",
+            "lines": [{"product_id": product["id"], "quantity": "1", "unit_cost": "2"}],
+        }),
+        client.post(f"{base}/purchase-orders/{count_id}/duplicate"),
+        client.post(f"{base}/purchase-orders/{count_id}/receive", headers={
+            "Idempotency-Key": str(uuid4()),
+        }, json={"lines": [{"line_id": str(uuid4()), "quantity": "1"}]}),
         client.post(f"{base}/products", json={
             "name": "Blocked stock product", "unit_price": "2.00",
             "is_stock_tracked": True, "opening_quantity": "0",
