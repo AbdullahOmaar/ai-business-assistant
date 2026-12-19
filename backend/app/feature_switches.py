@@ -97,7 +97,7 @@ COMPANY_SIZE_TIER_KEY = "company.size_tier"
 # These three modules were already released before plan entitlements existed.
 # Only workspaces explicitly marked by migration 0040 may continue using the
 # legacy owner-managed BusinessSetting fallback.
-LEGACY_CORE_FEATURE_KEYS = frozenset({"invoices", "inventory", "accounting"})
+LEGACY_CORE_FEATURE_KEYS = frozenset({"invoices", "inventory", "accounting", "catalog"})
 LEGACY_CORE_SETTING_KEYS = frozenset(
     f"{key}.enabled" for key in LEGACY_CORE_FEATURE_KEYS
 )
@@ -160,6 +160,7 @@ FEATURE_DEFAULTS: dict[str, dict[str, bool]] = {
     "invoices": {"small": False, "medium": False, "large": False},
     "inventory": {"small": False, "medium": False, "large": False},
     "accounting": {"small": False, "medium": False, "large": False},
+    "catalog": {"small": False, "medium": False, "large": False},
 }
 
 # Display labels for the designed refusal (``require_feature``): the
@@ -175,6 +176,7 @@ FEATURE_LABELS: dict[str, str] = {
     "invoices": "Invoices",
     "inventory": "Inventory",
     "accounting": "Accounting",
+    "catalog": "Product catalog",
 }
 
 _TRUE_VALUES = ("true", "1", "yes", "on")
@@ -268,6 +270,12 @@ def is_feature_enabled(session: Session, *, business_id: UUID, feature_key: str)
         if may_use_legacy_setting
         else None
     )
+    # Backward compatibility: before catalog became its own entitlement,
+    # grandfathered tenants used inventory.enabled to unlock product CRUD.
+    # Keep that grant for legacy tenants only; new tenants cannot self-grant
+    # catalog through either legacy setting.
+    if raw is None and feature_key == "catalog" and may_use_legacy_setting:
+        raw = _setting(session, business_id=business_id, key="inventory.enabled")
     if raw is not None:
         value = raw.strip().lower()
         if value in _TRUE_VALUES:
