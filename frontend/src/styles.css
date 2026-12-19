@@ -800,3 +800,7 @@ aba-metric-card.metric-card-action:active .aba-metric-card {
   --aiba-brand-teal:#9a3412; --aiba-brand-teal-deep:#7c2d12; --aiba-brand-teal-light:#c2410c;
   --aiba-nav-accent:#fdba74;
 }
+
+.shell[data-tenant-theme="ocean"] .brand-mark.small{background:#e0f2fe;color:#0c4a6e}
+.shell[data-tenant-theme="forest"] .brand-mark.small{background:#dcfce7;color:#14532d}
+.shell[data-tenant-theme="warm"] .brand-mark.small{background:#ffedd5;color:#7c2d12}

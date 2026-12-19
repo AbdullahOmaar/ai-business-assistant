@@ -233,7 +233,12 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
                 }
           } @else {
           <header class="topbar">
-            <div class="topbar-identity"><span class="topbar-mark" [attr.data-mark]="tenantIdentity?.brand_mark || 'monogram'" aria-hidden="true">{{ tenantMarkText }}</span><span class="topbar-app-name">{{ tenantDisplayName }}</span>@if (showPlatformNameTag) { <small class="topbar-platform-name">{{ t('common.app_title') }}</small> }</div>
+            <div class="topbar-identity">@if (tenantIdentity?.display_name_ar || tenantIdentity?.display_name_en || (tenantIdentity && tenantIdentity.brand_mark !== 'monogram')) {
+              <span class="topbar-mark" [attr.data-mark]="tenantIdentity.brand_mark" aria-hidden="true">{{ tenantMarkText }}</span>
+            } @else {
+              <span class="topbar-mark" aria-hidden="true"><svg viewBox="0 0 100 100" aria-hidden="true" focusable="false"><polygon points="68.75,4.73 76.52,23.48 95.27,31.25 87.50,50.00 95.27,68.75 76.52,76.52 68.75,95.27 50.00,87.50 31.25,95.27 23.48,76.52 4.73,68.75 12.50,50.00 4.73,31.25 23.48,23.48 31.25,4.73 50.00,12.50" fill="#FFFFFF"/><rect x="27.25" y="49.00" width="11.5" height="20" rx="3.68" fill="#093A44"/><rect x="44.25" y="35.00" width="11.5" height="34" rx="3.68" fill="#093A44"/><rect x="61.25" y="19.00" width="11.5" height="50" rx="3.68" fill="#F5A623"/><circle cx="67.00" cy="9.80" r="5.17" fill="#F5A623"/></svg></span><span class="topbar-app-name">{{ tenantDisplayName }}</span>
+            }
+            @if (showPlatformNameTag) { <small class="topbar-platform-name">{{ t('common.app_title') }}</small> }</div>
             <div class="topbar-heading"><p class="eyebrow">{{ t('ui.m_criw1m') }}</p><h1>{{ pageTitle }}</h1></div>
             <div class="user-area">@if (!isInstalled) { <button class="secondary install-button" type="button" (click)="installApp()">{{ t('ui.m_1ig5s72') }}</button> }<button class="secondary language-toggle" type="button" (click)="toggleLanguage()">{{ language === 'ar' ? t('common.languages.english') : t('common.languages.arabic') }}</button><span>{{ userEmail }}</span><button class="secondary" type="button" (click)="logout()">{{ t('ui.m_r2b303') }}</button></div>
           </header>
@@ -2093,7 +2098,15 @@ export class AppComponent implements OnInit, OnDestroy {
       case 'spark': return '✦';
       case 'store': return '▦';
       case 'briefcase': return '▣';
-      default: return Array.from(this.tenantDisplayName)[0] || 'A';
+      default: {
+        const profile = this.tenantIdentity;
+        const customName = this.language === 'ar'
+          ? (profile?.display_name_ar || profile?.display_name_en)
+          : (profile?.display_name_en || profile?.display_name_ar);
+        if (customName?.trim()) return Array.from(customName.trim())[0] || 'A';
+        if (profile && !profile.show_platform_name && this.business?.name) return Array.from(this.business.name)[0] || 'A';
+        return 'A';
+      }
     }
   }
 
