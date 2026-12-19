@@ -28,6 +28,9 @@ from app.models import (
     Base,
     BusinessMembership,
     MembershipRole,
+    Product,
+    PurchaseOrder,
+    Supplier,
     StockMovement,
     StockMovementIdempotency,
     StockCountLine,
@@ -333,6 +336,9 @@ def test_inventory_feature_gate_blocks_reads_and_writes_without_side_effects(inv
             "transfers": connection.execute(select(func.count()).select_from(StockTransfer)).scalar_one(),
             "idempotency": connection.execute(select(func.count()).select_from(StockMovementIdempotency)).scalar_one(),
             "audit": connection.execute(select(func.count()).select_from(AuditEvent)).scalar_one(),
+            "products": connection.execute(select(func.count()).select_from(Product)).scalar_one(),
+            "suppliers": connection.execute(select(func.count()).select_from(Supplier)).scalar_one(),
+            "purchase_orders": connection.execute(select(func.count()).select_from(PurchaseOrder)).scalar_one(),
         }
 
     reads = [
@@ -423,6 +429,9 @@ def test_inventory_feature_gate_blocks_reads_and_writes_without_side_effects(inv
             "transfers": connection.execute(select(func.count()).select_from(StockTransfer)).scalar_one(),
             "idempotency": connection.execute(select(func.count()).select_from(StockMovementIdempotency)).scalar_one(),
             "audit": connection.execute(select(func.count()).select_from(AuditEvent)).scalar_one(),
+            "products": connection.execute(select(func.count()).select_from(Product)).scalar_one(),
+            "suppliers": connection.execute(select(func.count()).select_from(Supplier)).scalar_one(),
+            "purchase_orders": connection.execute(select(func.count()).select_from(PurchaseOrder)).scalar_one(),
         }
     assert after == before
 
