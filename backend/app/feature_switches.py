@@ -109,6 +109,7 @@ FEATURE_DEFAULTS: dict[str, dict[str, bool]] = {
     "mcp": {"small": False, "medium": False, "large": False},
     "invoices": {"small": False, "medium": False, "large": False},
     "inventory": {"small": False, "medium": False, "large": False},
+    "accounting": {"small": False, "medium": False, "large": False},
 }
 
 # Display labels for the designed refusal (``require_feature``): the
@@ -123,6 +124,7 @@ FEATURE_LABELS: dict[str, str] = {
     "mcp": "MCP",
     "invoices": "Invoices",
     "inventory": "Inventory",
+    "accounting": "Accounting",
 }
 
 _TRUE_VALUES = ("true", "1", "yes", "on")
