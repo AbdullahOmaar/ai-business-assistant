@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.confirmation_guard import require_match, require_text
 from app.dependencies import get_principal, get_session
+from app.feature_switches import require_feature
 from app.feature_switches import company_size_tier, feature_states
 from app.models import (
     AuditEvent,
@@ -1100,6 +1101,7 @@ def profit_loss(
     """Summarize invoiced revenue and recorded expenses without overstating net profit."""
     try:
         membership = _authorize(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="accounting")
     except AuthorizationError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 
