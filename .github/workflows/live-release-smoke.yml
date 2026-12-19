@@ -33,6 +33,8 @@ jobs:
     timeout-minutes: 25
     env:
       AIBA_LIVE_WEB_URL: ${{ inputs.web_url || 'https://ai-business-assistant-web.pages.dev' }}
+      CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+      CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -53,8 +55,16 @@ jobs:
         run: |
           expected="${EXPECTED_COMMIT:0:12}"
           matched=""
+          access_headers=()
+          if [ -n "${CF_ACCESS_CLIENT_ID:-}" ] || [ -n "${CF_ACCESS_CLIENT_SECRET:-}" ]; then
+            if [ -z "${CF_ACCESS_CLIENT_ID:-}" ] || [ -z "${CF_ACCESS_CLIENT_SECRET:-}" ]; then
+              echo "::error::Both CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET must be configured together."
+              exit 1
+            fi
+            access_headers=(-H "CF-Access-Client-Id: $CF_ACCESS_CLIENT_ID" -H "CF-Access-Client-Secret: $CF_ACCESS_CLIENT_SECRET")
+          fi
           for attempt in $(seq 1 40); do
-            body="$(curl --connect-timeout 5 --max-time 10 -fsS "$AIBA_LIVE_WEB_URL/sw.js?release-check=$RANDOM" 2>/dev/null || true)"
+            body="$(curl "${access_headers[@]}" --connect-timeout 5 --max-time 10 -fsS "$AIBA_LIVE_WEB_URL/sw.js?release-check=$RANDOM" 2>/dev/null || true)"
             matched="$(printf '%s' "$body" | grep -oE "aba-shell-v[^']+-[a-f0-9]{12}" | tail -n 1 | sed 's/.*-//' || true)"
             if [ "$matched" = "$expected" ]; then break; fi
             sleep 15
