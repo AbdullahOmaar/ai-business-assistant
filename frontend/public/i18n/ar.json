@@ -1589,7 +1589,8 @@
     "moduleComingSoonHeading": "مميزات إضافية",
     "moduleInvoices": "الفواتير",
     "moduleInventory": "المخزون",
-    "moduleAccounting": "المحاسبة"
+    "moduleAccounting": "المحاسبة",
+    "moduleStatusUnavailable": "تعذر التحقق من توفر الوحدة. حاول مرة أخرى لاحقًا."
   },
   "common": {
     "app_title": "مساعد الأعمال الذكي",
