@@ -38,7 +38,7 @@ import { ExperienceCenterComponent } from './experience-center.component';
 import { isDemoAccessDisabledError } from './experience-center-utils';
 import { NotificationsWorkspaceComponent } from './notifications-workspace.component';
 import { transportEnabledFromSettings, transportUnitNameFromSettings } from './transport-settings';
-import { canAccessWorkspaceTab, isMobileMoreTab as isMobileMoreTabValue } from './module-access';
+import { canAccessWorkspaceTab, isMobileMoreTab as isMobileMoreTabValue, type WorkspaceModuleTab } from './module-access';
 import { resolveWorkspacePath, workspacePathFor, workspaceUrlFor } from './core/navigation/workspace-route';
 import { filterWorkspaceModules, selectHomeQuickAccessModules, WORKSPACE_MODULE_CATALOG, WORKSPACE_MODULE_GROUPS, type WorkspaceModuleCard, type WorkspaceModuleGroup } from './workspace-module-catalog';
 import { AbaConfirmDialogComponent } from './shared/ui/aba-confirm-dialog.component';
@@ -319,7 +319,7 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
 
             @if (tab === 'overview') {
               @defer (when tab === 'overview') {
-                <aba-overview-workspace [businessId]="business?.id || null" [dashboard]="dashboard" [loading]="loading" [error]="error" [role]="business?.role" [platformAdminAvailable]="platformAdminAvailable" [language]="language" (navigate)="setTab($event)" (newInvoiceDraft)="startNewInvoiceDraft()" (newCustomer)="customerCreateOpen = true" (newProduct)="productCreateOpen = true" (invitationsAccepted)="loadBusinesses()" />
+                <aba-overview-workspace [businessId]="business?.id || null" [dashboard]="dashboard" [loading]="loading" [error]="error" [role]="business?.role" [platformAdminAvailable]="platformAdminAvailable" [disabledModuleTabs]="disabledModuleTabs" [moduleStatusUnavailable]="featureResolutionUnavailable" [language]="language" (navigate)="setTab($event)" (newInvoiceDraft)="startNewInvoiceDraft()" (newCustomer)="customerCreateOpen = true" (newProduct)="productCreateOpen = true" (invitationsAccepted)="loadBusinesses()" />
               } @placeholder {
                 <aba-defer-placeholder [description]="t('ui.m_1xguwi5')" />
               } @error {
@@ -2475,14 +2475,14 @@ export class AppComponent implements OnInit, OnDestroy {
       const invoicesEnabled = featureSnapshot?.features.invoices?.enabled ?? false;
       const inventoryEnabled = featureSnapshot?.features.inventory?.enabled ?? false;
       const accountingEnabled = featureSnapshot?.features.accounting?.enabled ?? false;
-      const paymentsRequest = this.canAccessTab('payments') && accountingEnabled ? this.api.payments(id) : Promise.resolve([]);
+      const paymentsRequest = this.canAccessTab('payments') && accountingEnabled && invoicesEnabled ? this.api.payments(id) : Promise.resolve([]);
       // 3A-256 C6: lazy generation on workspace load — the due summary is
       // created (once per period) before the list loads, so the bell badge
       // includes it without opening the notifications tab. A failed
       // generation never breaks the workspace load.
       await this.api.generateSummary(id).catch(() => null);
       const [dashboard, customerPage, productPage, invoicePage, paymentPage, settings, employeePage, summaries, identityProfile] = await Promise.all([
-        accountingEnabled ? this.api.dashboard(id) : Promise.resolve(null),
+        accountingEnabled && invoicesEnabled ? this.api.dashboard(id) : Promise.resolve(null),
         this.api.customers(id),
         inventoryEnabled ? this.api.products(id) : Promise.resolve([]),
         invoicesEnabled ? this.api.invoices(id) : Promise.resolve([]),
@@ -2699,7 +2699,7 @@ export class AppComponent implements OnInit, OnDestroy {
       async () => {
         // 3A-351: expenses are owned by the expenses workspace now; the shell
         // only refreshes the dashboard here and signals the workspace to reload.
-        const dashboard = await this.api.dashboard(requestContext.workspaceId);
+        const dashboard = this.isModuleTabAvailable('payments') ? await this.api.dashboard(requestContext.workspaceId) : null;
         return { dashboard };
       },
       {
@@ -3151,7 +3151,7 @@ export class AppComponent implements OnInit, OnDestroy {
         const [orders, products, dashboard] = await Promise.all([
           this.api.purchaseOrders(businessId),
           this.api.products(businessId),
-          this.api.dashboard(businessId),
+          this.isModuleTabAvailable('payments') ? this.api.dashboard(businessId) : Promise.resolve(null),
         ]);
         if (this.business?.id === businessId) {
           this.purchaseOrders = orders;
@@ -3328,18 +3328,26 @@ export class AppComponent implements OnInit, OnDestroy {
     }
   }
 
-  private featureForTab(tab: Tab): keyof BusinessFeatures['features'] | null {
-    if (tab === 'invoices' || tab === 'recurring') return 'invoices';
-    if (tab === 'products' || tab === 'suppliers' || tab === 'purchases') return 'inventory';
-    if (tab === 'payments' || tab === 'expenses' || tab === 'reports' || tab === 'taxes' || tab === 'integrity') return 'accounting';
-    return null;
+  private featuresForTab(tab: Tab): readonly (keyof BusinessFeatures['features'])[] {
+    if (tab === 'invoices' || tab === 'recurring') return ['invoices'];
+    if (tab === 'products' || tab === 'suppliers' || tab === 'purchases') return ['inventory'];
+    if (tab === 'payments') return ['accounting', 'invoices'];
+    if (tab === 'expenses') return ['accounting'];
+    if (tab === 'reports' || tab === 'taxes' || tab === 'integrity') return ['accounting', 'invoices'];
+    return [];
   }
 
   isModuleTabAvailable(tab: Tab): boolean {
-    const feature = this.featureForTab(tab);
-    if (!feature) return true;
+    const requiredFeatures = this.featuresForTab(tab);
+    if (!requiredFeatures.length) return true;
     if (!this.businessFeatures) return false;
-    return this.businessFeatures.features[feature]?.enabled ?? false;
+    return requiredFeatures.every(feature => this.businessFeatures?.features[feature]?.enabled ?? false);
+  }
+
+  get disabledModuleTabs(): readonly WorkspaceModuleTab[] {
+    return WORKSPACE_MODULE_CATALOG
+      .filter(module => !this.isModuleTabAvailable(module.tab))
+      .map(module => module.tab);
   }
 
   canAccessTab(tab: Tab): boolean {
@@ -4039,7 +4047,7 @@ export class AppComponent implements OnInit, OnDestroy {
       try {
         const [invoices, dashboard] = await Promise.all([
           this.api.invoices(businessId),
-          this.api.dashboard(businessId),
+          this.isModuleTabAvailable('payments') ? this.api.dashboard(businessId) : Promise.resolve(null),
         ]);
         if (!isCurrent()) return;
         this.setInvoicePage(invoices);
@@ -4290,7 +4298,7 @@ export class AppComponent implements OnInit, OnDestroy {
       try {
         const [invoices, dashboard, products] = await Promise.all([
           this.api.invoices(businessId),
-          this.api.dashboard(businessId),
+          this.isModuleTabAvailable('payments') ? this.api.dashboard(businessId) : Promise.resolve(null),
           this.api.products(businessId),
         ]);
         if (!isCurrent()) return;
@@ -4353,7 +4361,7 @@ export class AppComponent implements OnInit, OnDestroy {
       try {
         const [invoices, dashboard, products] = await Promise.all([
           this.api.invoices(businessId),
-          this.api.dashboard(businessId),
+          this.isModuleTabAvailable('payments') ? this.api.dashboard(businessId) : Promise.resolve(null),
           this.api.products(businessId),
         ]);
         if (!isCurrent()) return;
@@ -4482,7 +4490,7 @@ export class AppComponent implements OnInit, OnDestroy {
       try {
         const [payments, dashboard, invoices] = await Promise.all([
           this.api.payments(businessId),
-          this.api.dashboard(businessId),
+          this.isModuleTabAvailable('payments') ? this.api.dashboard(businessId) : Promise.resolve(null),
           this.api.invoices(businessId),
         ]);
         if (!isCurrent()) return;
