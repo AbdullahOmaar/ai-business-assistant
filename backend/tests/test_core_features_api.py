@@ -898,3 +898,103 @@ def test_accounting_routes_are_default_closed_and_tenant_isolated(configured_cli
     assert disabled_again.status_code == 200, disabled_again.text
     assert client.get(f"{enabled_base}/cashbox/balance").status_code == 422
     assert client.post(f"{enabled_base}/expenses", json=expense_payload).status_code == 422
+
+def test_sales_returns_and_credit_notes_are_feature_gated_and_tenant_scoped(configured_client):
+    client = configured_client
+    tenant_a = client.post("/api/v1/businesses", json={
+        "name": "Returns enabled tenant", "currency_code": "EGP",
+    }).json()
+    tenant_b = client.post("/api/v1/businesses", json={
+        "name": "Returns disabled tenant", "currency_code": "EGP",
+    }).json()
+    a_id, b_id = tenant_a["id"], tenant_b["id"]
+    a_base, b_base = f"/api/v1/businesses/{a_id}", f"/api/v1/businesses/{b_id}"
+    _enable_inventory(client, a_id)
+    _enable_invoices(client, a_id)
+    _enable_accounting(client, a_id)
+
+    customer = client.post(f"{a_base}/customers", json={"name": "Return gate customer"})
+    assert customer.status_code == 201, customer.text
+    product = client.post(f"{a_base}/products", json={
+        "name": "Return gate item", "unit_price": "20.00", "is_stock_tracked": False,
+    })
+    assert product.status_code == 201, product.text
+    invoice = client.post(f"{a_base}/invoices", json={
+        "invoice_number": "INV-RETURN-GATE",
+        "currency_code": "EGP",
+        "customer_id": customer.json()["id"],
+        "lines": [{"product_id": product.json()["id"], "quantity": "2"}],
+    })
+    assert invoice.status_code == 201, invoice.text
+    issued = client.post(f"{a_base}/invoices/{invoice.json()['id']}/issue", json={})
+    assert issued.status_code == 200, issued.text
+    invoice_line_id = invoice.json()["lines"][0]["id"]
+
+    first_return = client.post(f"{a_base}/sales-returns", json={
+        "invoice_id": invoice.json()["id"],
+        "reason": "Damaged item",
+        "lines": [{"invoice_line_id": invoice_line_id, "quantity": "0.250"}],
+    })
+    assert first_return.status_code == 201, first_return.text
+    approved = client.post(
+        f"{a_base}/sales-returns/{first_return.json()['id']}/approve", json={},
+    )
+    assert approved.status_code == 200, approved.text
+    second_return = client.post(f"{a_base}/sales-returns", json={
+        "invoice_id": invoice.json()["id"],
+        "reason": "Second damaged item",
+        "lines": [{"invoice_line_id": invoice_line_id, "quantity": "0.250"}],
+    })
+    assert second_return.status_code == 201, second_return.text
+    credit_note = client.post(
+        f"{a_base}/sales-returns/{first_return.json()['id']}/credit-note", json={},
+    )
+    assert credit_note.status_code == 201, credit_note.text
+
+    # A is enabled; B remains default-closed. The exact same routes resolve
+    # independently per tenant, and refusals use the designed feature message.
+    assert client.get(f"{a_base}/sales-returns").status_code == 200
+    assert client.get(f"{a_base}/credit-notes").status_code == 200
+    for response, expected in (
+        (client.get(f"{b_base}/sales-returns"), "Inventory is disabled for this business."),
+        (client.post(f"{b_base}/sales-returns", json={
+            "invoice_id": invoice.json()["id"],
+            "lines": [{"invoice_line_id": invoice_line_id, "quantity": "0.250"}],
+        }), "Inventory is disabled for this business."),
+        (client.get(f"{b_base}/credit-notes"), "Accounting is disabled for this business."),
+    ):
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == expected
+
+    inventory_off = client.put(
+        f"{a_base}/settings/inventory.enabled", json={"setting_value": "false"},
+    )
+    assert inventory_off.status_code == 200, inventory_off.text
+    inventory_blocked = [
+        client.get(f"{a_base}/sales-returns"),
+        client.post(f"{a_base}/sales-returns", json={
+            "invoice_id": invoice.json()["id"],
+            "lines": [{"invoice_line_id": invoice_line_id, "quantity": "0.250"}],
+        }),
+        client.post(
+            f"{a_base}/sales-returns/{second_return.json()['id']}/approve", json={},
+        ),
+    ]
+    for response in inventory_blocked:
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == "Inventory is disabled for this business."
+
+    accounting_off = client.put(
+        f"{a_base}/settings/accounting.enabled", json={"setting_value": "false"},
+    )
+    assert accounting_off.status_code == 200, accounting_off.text
+    accounting_blocked = [
+        client.get(f"{a_base}/credit-notes"),
+        client.post(
+            f"{a_base}/sales-returns/{first_return.json()['id']}/credit-note", json={},
+        ),
+    ]
+    for response in accounting_blocked:
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == "Accounting is disabled for this business."
+
