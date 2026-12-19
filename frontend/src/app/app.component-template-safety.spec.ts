@@ -2005,4 +2005,11 @@ test('new tenants retain the basic workspace when plan-controlled modules are of
   assert.match(source, /isModuleTabAvailable\(tab: Tab\)/);
   assert.match(source, /@if \(isModuleTabAvailable\(tab\)\)/);
   assert.match(source, /aba-state-message kind="info"/);
+  assert.match(source, /invoicesEnabled = featureSnapshot\?\.features\.invoices\?\.enabled \?\? false/);
+  assert.match(source, /inventoryEnabled = featureSnapshot\?\.features\.inventory\?\.enabled \?\? false/);
+  assert.match(source, /accountingEnabled = featureSnapshot\?\.features\.accounting\?\.enabled \?\? false/);
+  assert.match(source, /featureResolutionUnavailable = featureSnapshot === null/);
+  assert.match(source, /if \(!this\.businessFeatures\) return false/);
+  assert.match(source, /ui\.moduleStatusUnavailable/);
+  assert.match(source, /module-coming-soon-label/);
 });
