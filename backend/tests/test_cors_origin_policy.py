@@ -37,6 +37,22 @@ def test_exact_origins_are_trimmed_and_blanks_dropped() -> None:
     assert parse_allowed_origins(raw) == ["https://a.example", "https://b.example"]
     assert parse_allowed_origins("") == []
     assert parse_allowed_origins(None) == []
+    assert parse_allowed_origins("http://localhost:4200") == ["http://localhost:4200"]
+
+
+def test_origin_parser_rejects_wildcards_paths_and_insecure_remote_origins() -> None:
+    import pytest
+
+    for raw in (
+        "*",
+        "https://*.example.com",
+        "https://example.com/path",
+        "https://example.com?next=other",
+        "http://example.com",
+        "javascript://example.com",
+    ):
+        with pytest.raises(ValueError):
+            parse_allowed_origins(raw)
 
 
 def test_unlisted_preview_and_regex_like_origins_are_not_admitted() -> None:
