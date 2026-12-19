@@ -111,6 +111,11 @@ def _sales_return_fixture(discount=Decimal("0.00")):
             user_subject="test-subject",
             role=MembershipRole.OWNER,
         ))
+        session.add(BusinessSetting(
+            business_id=business.id,
+            setting_key="inventory.enabled",
+            setting_value="true",
+        ))
         session.commit()
         return engine, business.id, invoice.id, line.id
 
