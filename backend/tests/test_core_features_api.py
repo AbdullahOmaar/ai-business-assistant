@@ -744,3 +744,91 @@ def test_invoice_feature_gate_covers_http_lifecycle_and_tenant_isolation(configu
             },
         }
     assert after == before
+
+
+
+def test_accounting_routes_are_default_closed_and_tenant_isolated(configured_client):
+    from datetime import UTC, datetime
+
+    client = configured_client
+    first = client.post("/api/v1/businesses", json={
+        "name": "Accounting Enabled Tenant", "currency_code": "EGP",
+    })
+    second = client.post("/api/v1/businesses", json={
+        "name": "Accounting Closed Tenant", "currency_code": "EGP",
+    })
+    assert first.status_code == 201, first.text
+    assert second.status_code == 201, second.text
+    enabled_id = first.json()["id"]
+    disabled_id = second.json()["id"]
+    enabled_base = f"/api/v1/businesses/{enabled_id}"
+    disabled_base = f"/api/v1/businesses/{disabled_id}"
+
+    disabled_reads = [
+        client.get(f"{enabled_base}/profit-loss"),
+        client.get(f"{enabled_base}/payments"),
+        client.get(f"{enabled_base}/expenses"),
+        client.get(f"{enabled_base}/cashbox/balance"),
+        client.get(f"{enabled_base}/cashbox/entries"),
+        client.get(f"{enabled_base}/cashbox/closings"),
+        client.get(f"{enabled_base}/reports/receivables-aging"),
+        client.get(f"{enabled_base}/reports/payables-aging"),
+        client.get(f"{enabled_base}/reports/tax-summary"),
+    ]
+    for response in disabled_reads:
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == "Accounting is disabled for this business."
+
+    expense_payload = {
+        "category": "Office",
+        "description": "Feature gate acceptance",
+        "amount": "12.50",
+        "currency_code": "EGP",
+        "incurred_at": datetime.now(UTC).isoformat(),
+    }
+    cashbox_payload = {
+        "kind": "deposit", "amount": "20.00", "currency_code": "EGP",
+        "reason": "Feature gate acceptance",
+    }
+    disabled_writes = [
+        client.post(f"{enabled_base}/expenses", json=expense_payload),
+        client.post(f"{enabled_base}/cashbox/entries", json=cashbox_payload),
+        client.post(f"{enabled_base}/cashbox/close", json={
+            "currency_code": "EGP", "counted_amount": "0.00",
+            "handed_by": "Owner", "received_by": "Owner",
+        }),
+    ]
+    for response in disabled_writes:
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == "Accounting is disabled for this business."
+
+    _enable_accounting(client, enabled_id)
+    assert client.get(f"{enabled_base}/profit-loss").status_code == 200
+    assert client.get(f"{enabled_base}/payments").status_code == 200
+    assert client.get(f"{enabled_base}/expenses").status_code == 200
+    assert client.get(f"{enabled_base}/cashbox/balance").status_code == 200
+    assert client.get(f"{enabled_base}/cashbox/entries").status_code == 200
+    assert client.get(f"{enabled_base}/cashbox/closings").status_code == 200
+    assert client.get(f"{enabled_base}/reports/receivables-aging").status_code == 200
+    assert client.get(f"{enabled_base}/reports/payables-aging").status_code == 200
+    assert client.get(f"{enabled_base}/reports/tax-summary").status_code == 200
+    assert client.post(f"{enabled_base}/expenses", json=expense_payload).status_code == 201
+    assert client.post(f"{enabled_base}/cashbox/entries", json=cashbox_payload).status_code == 201
+
+    # Tenant B remains closed while A is enabled.
+    for response in [
+        client.get(f"{disabled_base}/cashbox/balance"),
+        client.get(f"{disabled_base}/profit-loss"),
+        client.post(f"{disabled_base}/expenses", json=expense_payload),
+        client.post(f"{disabled_base}/cashbox/entries", json=cashbox_payload),
+    ]:
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == "Accounting is disabled for this business."
+
+    disabled_again = client.put(
+        f"{enabled_base}/settings/accounting.enabled",
+        json={"setting_value": "false"},
+    )
+    assert disabled_again.status_code == 200, disabled_again.text
+    assert client.get(f"{enabled_base}/cashbox/balance").status_code == 422
+    assert client.post(f"{enabled_base}/expenses", json=expense_payload).status_code == 422
