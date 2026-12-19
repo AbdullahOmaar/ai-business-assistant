@@ -4544,6 +4544,9 @@ export class AppComponent implements OnInit, OnDestroy {
       this.lastErrorMessage = translated;
       return translated;
     }
+    if (/^(?:Invoices|Inventory|Ledger) is disabled for this business\.$/.test(deniedMessage)) {
+      return this.t('ui.moduleComingSoon');
+    }
     if (/AI chat is not configured/i.test(message)) return this.t('ui.m_1kpvtc1');
     if (/timed out/i.test(message)) return this.t('ui.m_1wa8x7o');
     if (message.startsWith('API_CONNECTION_FAILED:')) return this.t('ui.m_1qj0ayu');
