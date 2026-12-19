@@ -55,6 +55,7 @@ def list_sales_returns(
     """List business-scoped returns; reads never issue a credit note or refund cash."""
     try:
         _authorized(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="inventory")
     except AuthorizationError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     statement = select(SalesReturn).where(SalesReturn.business_id == business_id)
@@ -94,6 +95,7 @@ def post_sales_return(business_id: UUID, body: ReturnInput,
                       principal: AuthenticatedPrincipal = Depends(get_principal)):
     def op():
         _authorized(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="inventory")
         invoice = session.scalars(select(Invoice).where(
             Invoice.id == body.invoice_id, Invoice.business_id == business_id,
             Invoice.status == "issued",
@@ -304,6 +306,8 @@ def issue_credit_note_for_return(
 
     def op():
         _authorized(session, principal, business_id, owner_only=True)
+        require_feature(session, business_id=business_id, feature_key="accounting")
+        require_feature(session, business_id=business_id, feature_key="invoices")
         ret = session.scalars(
             select(SalesReturn).where(
                 SalesReturn.id == return_id,
@@ -433,6 +437,8 @@ def list_credit_notes(
     """List issued Stage-1 credit-note documents; does not imply applied credit or cash refund."""
     try:
         _authorized(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="accounting")
+        require_feature(session, business_id=business_id, feature_key="invoices")
     except AuthorizationError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     statement = select(CreditNote).where(CreditNote.business_id == business_id)
