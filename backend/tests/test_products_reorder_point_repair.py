@@ -137,6 +137,11 @@ def api_env(migrated_db, monkeypatch):
         )
         assert created.status_code == 201, created.text
         business_id = created.json()["id"]
+        inventory_enabled = client.put(
+            f"/api/v1/businesses/{business_id}/settings/inventory.enabled",
+            json={"setting_value": "true"},
+        )
+        assert inventory_enabled.status_code == 200, inventory_enabled.text
         yield {"client": client, "business_id": business_id, "engine": engine,
                "database_url": migrated_db}
     finally:
