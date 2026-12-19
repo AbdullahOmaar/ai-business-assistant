@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 from unittest.mock import patch
 
 import sqlalchemy as sa
@@ -73,9 +73,12 @@ def test_migration_0040_grandfathers_only_preexisting_unassigned_tenants():
         reflected_businesses = sa.Table(
             "businesses", sa.MetaData(), autoload_with=connection
         )
-        marker_values = dict(connection.execute(
-            sa.select(reflected_businesses.c.id, reflected_businesses.c.legacy_core_access)
-        ).all())
+        marker_values = {
+            UUID(str(business_id)): enabled
+            for business_id, enabled in connection.execute(
+                sa.select(reflected_businesses.c.id, reflected_businesses.c.legacy_core_access)
+            ).all()
+        }
         assert marker_values == {
             legacy_with_explicit_off: True,
             legacy_without_settings: True,
