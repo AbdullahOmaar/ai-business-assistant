@@ -275,6 +275,11 @@ def env():
             json={"setting_value": "true"},
         )
         assert invoices_on_b.status_code == 200, invoices_on_b.text
+        inventory_on_b = client.put(
+            f"/api/v1/businesses/{b_id}/settings/inventory.enabled",
+            json={"setting_value": "true"},
+        )
+        assert inventory_on_b.status_code == 200, inventory_on_b.text
         b_customer = post(f"/api/v1/businesses/{b_id}/customers", {"name": "Customer B"})["id"]
         b_product = post(
             f"/api/v1/businesses/{b_id}/products",
