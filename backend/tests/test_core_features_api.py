@@ -753,6 +753,9 @@ def test_invoice_feature_gate_covers_http_lifecycle_and_tenant_isolation(configu
             "interval_days": 30, "timezone": "UTC",
             "next_run_at": "2027-01-02T00:00:00Z",
         }),
+        client.post(f"/api/v1/businesses/{b_id}/pricing-rules", json={
+            "name": "Blocked tax rule", "rule_type": "tax", "rate": "5.00",
+        }),
         client.post(f"/api/v1/businesses/{b_id}/invoices/issue", json=invoice_payload),
         client.post(f"/api/v1/businesses/{b_id}/invoices/{duplicate_id}/duplicate"),
         client.patch(f"/api/v1/businesses/{b_id}/invoices/{edit_id}", json={
