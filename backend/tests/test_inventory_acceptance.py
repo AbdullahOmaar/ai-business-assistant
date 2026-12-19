@@ -209,7 +209,9 @@ def test_positive_variance_posts_and_feeds_the_next_sale(inventory_acceptance_en
 
 
 @pytest.mark.new_tenant
-def test_catalog_can_run_without_inventory_and_cannot_be_self_granted_across_tenants(inventory_acceptance_environment):
+def test_catalog_can_run_without_inventory_and_cannot_be_self_granted_across_tenants(
+    inventory_acceptance_environment,
+):
     env = inventory_acceptance_environment
     client = env["client"]
     business_id = env["business_id"]
@@ -223,7 +225,7 @@ def test_catalog_can_run_without_inventory_and_cannot_be_self_granted_across_ten
     assert denied.status_code == 422
     assert denied.json()["detail"] == "Product catalog is disabled for this business."
 
-    # Simulate a Platform Admin-managed catalogue grant on one legacy test
+    # Simulate an explicit catalogue grant on one grandfathered test
     # tenant while inventory remains explicitly OFF.
     with app.state.session_factory() as session:
         business = session.get(Business, UUID(business_id))
