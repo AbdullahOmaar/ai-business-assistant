@@ -24,6 +24,7 @@ type ProductWorkspaceContext = { businessId: string; userId: string; role: 'owne
           [products]="products()"
           [locale]="locale()"
           [currencyCode]="currencyCode()"
+          [inventoryEnabled]="inventoryEnabled()"
           [loading]="loading()"
           [error]="error()"
           (retry)="retry()"
