@@ -243,6 +243,41 @@ def test_tenant_limit_override_and_plan_limit_precedence(plan_admin_environment,
         assert resolve_rate_limit(session, business_id=UUID(env["alpha_id"]), scope="ASSISTANT_CHAT", default_limit=60) == 77
 
 
+def test_legacy_owner_rate_limit_cannot_bypass_assigned_plan_or_pause(plan_admin_environment, monkeypatch):
+    monkeypatch.delenv("RATE_LIMIT_ASSISTANT_CHAT_PER_MINUTE", raising=False)
+    env = plan_admin_environment
+    client = env["client"]
+    plan = _create_published_plan(client)
+    assigned = client.post(f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan", json={
+        "plan_id": plan["id"], "status": "active", "reason": "Assign Alpha to governed limits",
+    })
+    assert assigned.status_code == 200, assigned.text
+
+    with env["factory"]() as session:
+        alpha_id = UUID(env["alpha_id"])
+        session.add(BusinessSetting(
+            business_id=alpha_id,
+            setting_key="rate_limit.ASSISTANT_CHAT.per_minute",
+            setting_value="0",
+        ))
+        session.commit()
+        # The assigned plan's limit (77) beats the legacy owner override (0).
+        assert resolve_rate_limit(session, business_id=alpha_id, scope="ASSISTANT_CHAT", default_limit=60) == 77
+        # The operator's environment override remains an explicit runtime brake.
+        monkeypatch.setenv("RATE_LIMIT_ASSISTANT_CHAT_PER_MINUTE", "9")
+        assert resolve_rate_limit(session, business_id=alpha_id, scope="ASSISTANT_CHAT", default_limit=60) == 9
+        monkeypatch.delenv("RATE_LIMIT_ASSISTANT_CHAT_PER_MINUTE", raising=False)
+
+    paused = client.post(f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan", json={
+        "plan_id": plan["id"], "status": "paused", "reason": "Pause Alpha plan for lifecycle test",
+    })
+    assert paused.status_code == 200, paused.text
+    with env["factory"]() as session:
+        # A current but paused assignment uses the safe caller default;
+        # it cannot fall through to the legacy owner override or old tier.
+        assert resolve_rate_limit(session, business_id=UUID(env["alpha_id"]), scope="ASSISTANT_CHAT", default_limit=60) == 60
+
+
 def test_paused_assignment_fails_closed_without_legacy_fallback(plan_admin_environment):
     env = plan_admin_environment
     client = env["client"]
