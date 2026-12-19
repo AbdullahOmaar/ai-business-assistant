@@ -136,6 +136,10 @@ import { AbaStateMessageComponent } from './shared/ui/aba-state-message.componen
 .demo-login-icon{font-size:19px}
 .demo-login-arrow{margin-inline-start:auto;font-size:18px}
 .demo-login-note{margin:7px 0 0!important;text-align:center;font-size:10px!important;color:var(--aba-color-text-tertiary,#64748b)!important}
+.auth-card .text-button{display:flex;align-items:center;justify-content:center;width:fit-content;max-width:100%;min-height:44px;margin:6px auto 0;padding:10px 14px;border:0;border-radius:10px;background:transparent;color:var(--aba-color-primary,#0f766e);font:inherit;font-size:13px;font-weight:700;cursor:pointer;transition:background .18s ease,color .18s ease}
+.auth-card .text-button:hover{background:var(--aba-color-primary-soft,#ecfdf5)}
+.auth-card .text-button:focus-visible{outline:3px solid var(--aba-color-primary,#0f766e);outline-offset:2px}
+.auth-card .experience-entry-button{margin-top:2px}
 .experience-entry-button{display:block;margin:2px auto 0;text-align:center}
 .splash-release-line{display:block;margin:-8px 0 18px;color:var(--aba-color-text-primary,#0f172a);font-size:13.5px;font-weight:600;line-height:1.6;text-align:center}
 .splash-release-meta{display:grid;justify-items:center;gap:7px;width:100%;min-width:0;margin:0 0 18px;direction:inherit;text-align:center}
