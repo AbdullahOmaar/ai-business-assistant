@@ -738,10 +738,15 @@ def test_invoice_feature_gate_covers_http_lifecycle_and_tenant_isolation(configu
         "customer_id": customer_b["id"],
         "lines": [{"product_id": product_b["id"], "quantity": "1"}],
     }
+    invoice_payment_payload = {
+        "amount": "5.00", "currency_code": "EGP",
+        "idempotency_key": "invoice-feature-gate-disabled-payment",
+        "customer_id": customer_b["id"], "method": "cash", "allocations": [],
+    }
     disabled_writes = [
-        client.post(f"{enabled_base}/payments", json=payment_payload),
-        client.post(f"{enabled_base}/payments/{uuid4()}/allocations", json={
-            "invoice_id": str(uuid4()), "amount": "1.00",
+        client.post(f"/api/v1/businesses/{b_id}/payments", json=invoice_payment_payload),
+        client.post(f"/api/v1/businesses/{b_id}/payments/{payment_id}/allocations", json={
+            "invoice_id": allocation_id, "amount": "5.00",
         }),
         client.post(f"/api/v1/businesses/{b_id}/invoices", json=invoice_payload),
         client.post(f"/api/v1/businesses/{b_id}/recurring-invoices", json={
@@ -802,6 +807,14 @@ def test_accounting_routes_are_default_closed_and_tenant_isolated(configured_cli
     disabled_id = second.json()["id"]
     enabled_base = f"/api/v1/businesses/{enabled_id}"
     disabled_base = f"/api/v1/businesses/{disabled_id}"
+    # These assertions cover explicit tenant-level OFF, not the legacy
+    # fallback for workspaces that have never been assigned a plan.
+    for business_id in (enabled_id, disabled_id):
+        disabled = client.put(
+            f"/api/v1/businesses/{business_id}/settings/accounting.enabled",
+            json={"setting_value": "false"},
+        )
+        assert disabled.status_code == 200, disabled.text
 
     disabled_reads = [
         client.get(f"{enabled_base}/profit-loss"),
@@ -900,6 +913,8 @@ def test_accounting_routes_are_default_closed_and_tenant_isolated(configured_cli
     assert client.post(f"{enabled_base}/expenses", json=expense_payload).status_code == 422
 
 def test_sales_returns_and_credit_notes_are_feature_gated_and_tenant_scoped(configured_client):
+    from uuid import UUID
+
     client = configured_client
     tenant_a = client.post("/api/v1/businesses", json={
         "name": "Returns enabled tenant", "currency_code": "EGP",
@@ -909,6 +924,12 @@ def test_sales_returns_and_credit_notes_are_feature_gated_and_tenant_scoped(conf
     }).json()
     a_id, b_id = tenant_a["id"], tenant_b["id"]
     a_base, b_base = f"/api/v1/businesses/{a_id}", f"/api/v1/businesses/{b_id}"
+    for feature_key in ("inventory", "accounting"):
+        disabled = client.put(
+            f"{b_base}/settings/{feature_key}.enabled",
+            json={"setting_value": "false"},
+        )
+        assert disabled.status_code == 200, disabled.text
     _enable_inventory(client, a_id)
     _enable_invoices(client, a_id)
     _enable_accounting(client, a_id)
@@ -930,7 +951,7 @@ def test_sales_returns_and_credit_notes_are_feature_gated_and_tenant_scoped(conf
     assert issued.status_code == 200, issued.text
     with app.state.session_factory() as session:
         invoice_line_id = str(session.query(InvoiceLine).filter_by(
-            invoice_id=invoice.json()["id"],
+            invoice_id=UUID(invoice.json()["id"]),
         ).one().id)
 
     first_return = client.post(f"{a_base}/sales-returns", json={
