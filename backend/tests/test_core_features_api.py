@@ -602,6 +602,7 @@ def test_invoice_feature_gate_covers_http_lifecycle_and_tenant_isolation(configu
         return response.json()["id"]
 
     duplicate_id = create_b_invoice("INV-GATE-DUPLICATE")
+    assert client.get(f"/api/v1/businesses/{b_id}/recurring-invoices").status_code == 200
     edit_id = create_b_invoice("INV-GATE-EDIT")
     issue_id = create_b_invoice("INV-GATE-ISSUE")
     void_id = create_b_invoice("INV-GATE-VOID")
@@ -701,6 +702,7 @@ def test_invoice_feature_gate_covers_http_lifecycle_and_tenant_isolation(configu
     disabled_reads = [
         client.get(f"/api/v1/businesses/{b_id}/invoices"),
         client.get(f"/api/v1/businesses/{b_id}/invoices/{duplicate_id}"),
+        client.get(f"/api/v1/businesses/{b_id}/recurring-invoices"),
     ]
     for response in disabled_reads:
         assert response.status_code == 422, response.text
@@ -784,6 +786,8 @@ def test_accounting_routes_are_default_closed_and_tenant_isolated(configured_cli
     disabled_reads = [
         client.get(f"{enabled_base}/profit-loss"),
         client.get(f"{enabled_base}/payments"),
+        client.get(f"{enabled_base}/credit-notes"),
+        client.post(f"{enabled_base}/sales-returns/{uuid4()}/credit-note", json={}),
         client.get(f"{enabled_base}/expenses"),
         client.get(f"{enabled_base}/cashbox/balance"),
         client.get(f"{enabled_base}/cashbox/entries"),
@@ -834,6 +838,7 @@ def test_accounting_routes_are_default_closed_and_tenant_isolated(configured_cli
     _enable_accounting(client, enabled_id)
     assert client.get(f"{enabled_base}/profit-loss").status_code == 200
     assert client.get(f"{enabled_base}/payments").status_code == 200
+    assert client.get(f"{enabled_base}/credit-notes").status_code == 200
     assert client.get(f"{enabled_base}/expenses").status_code == 200
     assert client.get(f"{enabled_base}/cashbox/balance").status_code == 200
     assert client.get(f"{enabled_base}/cashbox/entries").status_code == 200
