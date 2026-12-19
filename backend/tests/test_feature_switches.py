@@ -9,6 +9,10 @@ key is a programming error (ValueError), never a silent answer.
 """
 from __future__ import annotations
 
+import pytest
+
+pytestmark = pytest.mark.new_tenant
+
 import uuid
 
 import pytest
