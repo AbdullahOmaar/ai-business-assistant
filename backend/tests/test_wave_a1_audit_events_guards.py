@@ -69,6 +69,11 @@ def wave_env():
             json={"setting_value": "true"},
         )
         assert enabled.status_code == 200, enabled.text
+        inventory_enabled = client.put(
+            f"/api/v1/businesses/{business_id}/settings/inventory.enabled",
+            json={"setting_value": "true"},
+        )
+        assert inventory_enabled.status_code == 200, inventory_enabled.text
         with factory() as session:
             session.add(BusinessMembership(
                 business_id=UUID(business_id), user_subject=OWNER2, role=MembershipRole.OWNER,
