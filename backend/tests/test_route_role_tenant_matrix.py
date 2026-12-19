@@ -937,6 +937,12 @@ def test_full_route_role_tenant_denial_matrix():
                 # period as its typed confirmation (the seeded record
                 # is period 2026-01 — see the seeding above).
                 ("POST", "/api/v1/businesses/{business_id}/payroll/{payroll_id}/pay"): {"confirm_period": "2026-01"},
+                ("PATCH", "/api/v1/platform-admin/businesses/{business_id}/identity"): {
+                    "display_name_ar": "مصفوفة", "display_name_en": "Matrix",
+                    "brand_mark": "monogram", "theme_preset": "modern-hybrid",
+                    "show_platform_name": True, "expected_version": 0,
+                    "reason": "Route authorization matrix test",
+                },
                 ("PATCH", "/api/v1/platform-admin/businesses/{business_id}/status"): {
                     "is_active": False, "reason": "matrix probe",
                 },
