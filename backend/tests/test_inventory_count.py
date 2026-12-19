@@ -342,6 +342,8 @@ def test_inventory_feature_gate_blocks_reads_and_writes_without_side_effects(inv
         client.get(f"{base}/transfers/{transfer_id}"),
         client.get(f"{base}/low-stock"),
         client.get(f"{base}/inventory/movements"),
+        client.get(f"{base}/suppliers"),
+        client.get(f"{base}/sales-returns"),
         client.get(f"{base}/purchase-orders"),
         client.get(f"{base}/purchase-orders/{count_id}"),
         client.get(f"{base}/purchase-orders/{count_id}/receipts"),
@@ -368,6 +370,11 @@ def test_inventory_feature_gate_blocks_reads_and_writes_without_side_effects(inv
             json={"product_id": product["id"], "movement_type": "adjustment",
                   "quantity_delta": "1", "reason": "disabled gate"},
         ),
+        client.post(f"{base}/suppliers", json={"name": "Blocked supplier"}),
+        client.post(f"{base}/sales-returns", json={
+            "invoice_id": str(uuid4()), "reason": "Blocked return",
+            "lines": [{"invoice_line_id": str(uuid4()), "quantity": "1"}],
+        }),
         client.post(f"{base}/purchase-orders", json={
             "supplier_id": str(uuid4()), "order_number": "BLOCKED-PO",
             "currency_code": "EGP",
