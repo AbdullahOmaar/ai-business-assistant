@@ -1989,3 +1989,17 @@ test('inline customer, product and invoice workspaces load only after their tab 
   assert.match(source, /@if \(tab === 'products' && business\?\.id\) \{\s*@defer \(when tab === 'products' && business\?\.id\) \{/);
   assert.match(source, /@if \(tab === 'invoices'\) \{\s*@defer \(when tab === 'invoices' && business\) \{/);
 });
+
+test('new tenants retain the basic workspace when plan-controlled modules are off', () => {
+  assert.match(inventoryApiSource, /invoices: BusinessFeatureState/);
+  assert.match(inventoryApiSource, /inventory: BusinessFeatureState/);
+  assert.match(inventoryApiSource, /accounting: BusinessFeatureState/);
+  assert.match(source, /this\.api\.features\(id\)/);
+  assert.match(source, /accountingEnabled \? this\.api\.dashboard\(id\) : Promise\.resolve\(null\)/);
+  assert.match(source, /inventoryEnabled \? this\.api\.products\(id\) : Promise\.resolve\(\[\]\)/);
+  assert.match(source, /invoicesEnabled \? this\.api\.invoices\(id\) : Promise\.resolve\(\[\]\)/);
+  assert.match(source, /module-coming-soon-banner/);
+  assert.match(source, /ui\.moduleInvoices/);
+  assert.match(source, /ui\.moduleInventory/);
+  assert.match(source, /ui\.moduleAccounting/);
+});
