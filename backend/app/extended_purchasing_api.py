@@ -59,6 +59,7 @@ def list_suppliers(business_id: UUID, limit: int = Query(default=100, ge=1, le=2
                   principal: AuthenticatedPrincipal = Depends(get_principal)):
     try:
         _authorized(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="inventory")
         items = session.scalars(select(Supplier).where(
             Supplier.business_id == business_id, Supplier.is_active.is_(True),
         ).order_by(Supplier.name, Supplier.id).offset(offset).limit(limit)).all()
@@ -112,6 +113,7 @@ def list_recurring_schedules(business_id: UUID, limit: int = Query(default=100, 
                              principal: AuthenticatedPrincipal = Depends(get_principal)):
     try:
         _authorized(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="invoices")
         items = session.scalars(select(RecurringInvoiceSchedule).where(
             RecurringInvoiceSchedule.business_id == business_id,
         ).order_by(RecurringInvoiceSchedule.next_run_at, RecurringInvoiceSchedule.id).offset(offset).limit(limit)).all()
