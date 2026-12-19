@@ -5,7 +5,7 @@ import { LocalizationService } from './localization.service';
 import {
   ApiService, PlatformAdminAccess, PlatformAdminOverview, PlatformAuditEvent, PlatformAdminUser,
   PlatformAdminUsersPage, PlatformBusiness, PlatformBusinessDetails, PlatformMembership,
-  PlatformRole, PlatformRoleAuditEvent, PlatformSystemStatus
+  PlatformRole, PlatformRoleAuditEvent, PlatformSystemStatus, TenantIdentityProfile
 } from './api.service';
 import { hasMeaningfulPlatformAdminReason } from './platform-admin-helpers';
 import { auditActionLabel as formatAuditActionLabel, auditTargetLabel as formatAuditTargetLabel } from './audit-labels';
@@ -159,6 +159,31 @@ type AdminSection = 'overview' | 'businesses' | 'activity' | 'users' | 'permissi
             <article class="panel detail-panel">
               <div class="panel-heading"><div><p class="eyebrow">{{ t('ui.m_jvy8eb') }}</p><h3>{{ detail.business.name }}</h3><p>{{ detail.business.id }}</p></div><button type="button" class="quiet-button" (click)="closeDetails()" [attr.aria-label]="t('ui.m_a27klb')">✕</button></div>
               <div class="detail-grid"><div><small>{{ t('ui.m_jnmvwl') }}</small><strong>{{ detail.business.is_active ? t('ui.m_1vhpjk3') : t('ui.m_1qniai1') }}</strong></div><div><small>{{ t('ui.m_1jd5ck6') }}</small><strong>{{ detail.business.currency_code }}</strong></div><div><small>{{ t('ui.m_z76sxh') }}</small><strong>{{ detail.business.timezone }}</strong></div><div><small>{{ t('ui.m_1tll4bb') }}</small><strong>{{ detail.business.locale }}</strong></div><div><small>{{ t('ui.m_1gs5fxq') }}</small><strong>{{ formatDate(detail.business.created_at) }}</strong></div><div><small>{{ t('ui.m_1gx4tuu') }}</small><strong>{{ detail.business.contact_email || '—' }}</strong></div></div>
+              @if (selectedIdentity; as identity) {
+                <section class="tenant-identity-editor" aria-labelledby="tenant-identity-title">
+                  <div class="panel-heading"><div><h3 id="tenant-identity-title">{{ t('app.platformAdmin.tenantIdentity.title') }}</h3><p>{{ t('app.platformAdmin.tenantIdentity.description') }}</p></div><span class="read-only">v{{ identity.version }}</span></div>
+                  <div class="tenant-identity-preview" [attr.data-tenant-theme]="identityDraft.theme_preset">
+                    <span class="tenant-identity-preview-mark" [attr.data-mark]="identityDraft.brand_mark">{{ tenantIdentityMarkText }}</span>
+                    <div><strong>{{ tenantIdentityPreviewName }}</strong>@if (identityDraft.show_platform_name) { <small>{{ t('common.app_title') }}</small> }</div>
+                  </div>
+                  @if (canManageTenantIdentity) {
+                    <form class="tenant-identity-form" (ngSubmit)="saveTenantIdentity()">
+                      <div class="tenant-identity-fields">
+                        <label><span>{{ t('app.platformAdmin.tenantIdentity.displayNameAr') }}</span><input name="tenantDisplayNameAr" maxlength="120" [(ngModel)]="identityDraft.display_name_ar"></label>
+                        <label><span>{{ t('app.platformAdmin.tenantIdentity.displayNameEn') }}</span><input name="tenantDisplayNameEn" maxlength="120" [(ngModel)]="identityDraft.display_name_en"></label>
+                        <label><span>{{ t('app.platformAdmin.tenantIdentity.brandMark') }}</span><select name="tenantBrandMark" [(ngModel)]="identityDraft.brand_mark"><option value="monogram">{{ t('app.platformAdmin.tenantIdentity.marks.monogram') }}</option><option value="spark">{{ t('app.platformAdmin.tenantIdentity.marks.spark') }}</option><option value="store">{{ t('app.platformAdmin.tenantIdentity.marks.store') }}</option><option value="briefcase">{{ t('app.platformAdmin.tenantIdentity.marks.briefcase') }}</option></select></label>
+                        <label><span>{{ t('app.platformAdmin.tenantIdentity.theme') }}</span><select name="tenantTheme" [(ngModel)]="identityDraft.theme_preset"><option value="modern-hybrid">{{ t('app.platformAdmin.tenantIdentity.themes.modernHybrid') }}</option><option value="ocean">{{ t('app.platformAdmin.tenantIdentity.themes.ocean') }}</option><option value="forest">{{ t('app.platformAdmin.tenantIdentity.themes.forest') }}</option><option value="warm">{{ t('app.platformAdmin.tenantIdentity.themes.warm') }}</option></select></label>
+                      </div>
+                      <label class="tenant-identity-platform-toggle"><input type="checkbox" name="tenantShowPlatform" [(ngModel)]="identityDraft.show_platform_name"><span>{{ t('app.platformAdmin.tenantIdentity.showPlatformName') }}</span></label>
+                      <label class="reason-field"><span>{{ t('app.platformAdmin.tenantIdentity.reason') }}</span><textarea name="tenantIdentityReason" [(ngModel)]="identityReason" minlength="3" maxlength="500" required rows="2"></textarea></label>
+                      @if (identityError) { <p class="field-error" role="alert">{{ identityError }}</p> }
+                      <div class="tenant-identity-actions"><button type="submit" class="primary-button" [disabled]="identitySaving">{{ identitySaving ? t('ui.m_ihp010') : t('app.platformAdmin.tenantIdentity.save') }}</button><button type="button" class="outline-button" [disabled]="identitySaving" (click)="resetTenantIdentity()">{{ t('app.platformAdmin.tenantIdentity.reset') }}</button></div>
+                    </form>
+                  } @else {
+                    <p class="notice" role="note">{{ t('app.platformAdmin.tenantIdentity.readOnly') }}</p>
+                  }
+                </section>
+              }
               <div class="divider"></div>
               <div class="panel-heading"><div><h3>{{ t('ui.m_u221id') }}</h3><p>{{ t('ui.m_87wf3m') }}</p></div><span class="read-only">{{ detail.memberships.length }} {{ t('ui.m_1rmkf0y') }}</span></div>
               @if (detail.memberships.length) {
@@ -407,6 +432,21 @@ type AdminSection = 'overview' | 'businesses' | 'activity' | 'users' | 'permissi
       .table-wrap .status-pill,.table-wrap .role-pill{justify-self:start;max-width:100%;white-space:normal}
       .user-directory-table{min-width:0}
     }
+
+    .tenant-identity-editor{display:grid;gap:14px;padding:16px;border:1px solid var(--line);border-radius:14px;background:var(--panel)}
+    .tenant-identity-preview{display:flex;align-items:center;gap:12px;min-height:72px;padding:14px;border:1px solid var(--aba-color-primary-border,#99f6e4);border-radius:13px;background:var(--aba-color-primary-soft,#ecfdf5);color:var(--aba-color-text-primary,#172033)}
+    .tenant-identity-preview-mark{display:grid;place-items:center;width:42px;height:42px;border-radius:12px;background:var(--aba-color-primary,#0f766e);color:#fff;font-size:20px;font-weight:900}
+    .tenant-identity-preview>div{display:grid;gap:3px}.tenant-identity-preview small{font-size:11px;color:var(--muted)}
+    .tenant-identity-preview[data-tenant-theme="ocean"]{--aba-color-primary:#075985;--aba-color-primary-soft:#e0f2fe;--aba-color-primary-border:#7dd3fc}
+    .tenant-identity-preview[data-tenant-theme="forest"]{--aba-color-primary:#166534;--aba-color-primary-soft:#dcfce7;--aba-color-primary-border:#86efac}
+    .tenant-identity-preview[data-tenant-theme="warm"]{--aba-color-primary:#9a3412;--aba-color-primary-soft:#ffedd5;--aba-color-primary-border:#fdba74}
+    .tenant-identity-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+    .tenant-identity-fields label,.tenant-identity-form>label{display:grid;gap:6px;color:var(--muted);font-size:12px;font-weight:700}
+    .tenant-identity-fields input,.tenant-identity-fields select,.tenant-identity-form textarea{width:100%;min-width:0;min-height:42px;padding:9px 11px;border:1px solid var(--line);border-radius:9px;background:var(--aba-color-surface,#fff);color:var(--ink);font:inherit}
+    .tenant-identity-platform-toggle{display:flex!important;align-items:center;gap:9px;padding:10px 0}
+    .tenant-identity-platform-toggle input{width:18px;height:18px;min-height:18px;accent-color:var(--aba-color-primary)}
+    .tenant-identity-actions{display:flex;gap:9px;flex-wrap:wrap}
+    @media(max-width:640px){.tenant-identity-fields{grid-template-columns:minmax(0,1fr)}.tenant-identity-actions>*{flex:1 1 140px}}
   `]
 })
 export class PlatformAdminComponent implements OnInit {
@@ -438,6 +478,23 @@ export class PlatformAdminComponent implements OnInit {
   businessTotal = 0;
 
   selectedDetails: PlatformBusinessDetails | null = null;
+  selectedIdentity: TenantIdentityProfile | null = null;
+  identityDraft: {
+    display_name_ar: string;
+    display_name_en: string;
+    brand_mark: TenantIdentityProfile['brand_mark'];
+    theme_preset: TenantIdentityProfile['theme_preset'];
+    show_platform_name: boolean;
+  } = {
+    display_name_ar: '',
+    display_name_en: '',
+    brand_mark: 'monogram',
+    theme_preset: 'modern-hybrid',
+    show_platform_name: true,
+  };
+  identityReason = '';
+  identitySaving = false;
+  identityError = '';
   detailsLoading = false;
   detailsError = '';
   statusSaving = false;
@@ -486,6 +543,26 @@ export class PlatformAdminComponent implements OnInit {
 
   get canManagePlatformRoles(): boolean {
     return this.access?.is_platform_super_admin === true;
+  }
+
+  get canManageTenantIdentity(): boolean {
+    return this.access?.is_platform_super_admin === true;
+  }
+
+  get tenantIdentityPreviewName(): string {
+    const localized = this.language === 'ar'
+      ? (this.identityDraft.display_name_ar || this.identityDraft.display_name_en)
+      : (this.identityDraft.display_name_en || this.identityDraft.display_name_ar);
+    return localized.trim() || this.selectedDetails?.business.name || this.t('common.app_title');
+  }
+
+  get tenantIdentityMarkText(): string {
+    switch (this.identityDraft.brand_mark) {
+      case 'spark': return '✦';
+      case 'store': return '▦';
+      case 'briefcase': return '▣';
+      default: return Array.from(this.tenantIdentityPreviewName)[0] || 'A';
+    }
   }
 
   get canManageWorkspaceStatus(): boolean {
@@ -851,14 +928,29 @@ export class PlatformAdminComponent implements OnInit {
 
   async openBusiness(item: PlatformBusiness): Promise<void> {
     this.selectedDetails = null;
+    this.selectedIdentity = null;
     this.detailsLoading = true;
     this.detailsError = '';
+    this.identityError = '';
     this.statusError = '';
     this.statusReason = '';
+    this.identityReason = '';
     this.desiredStatus = !item.is_active;
     try {
-      this.selectedDetails = await this.api.platformBusinessDetails(item.id);
-      this.desiredStatus = this.selectedDetails.business.is_active;
+      const [details, identity] = await Promise.all([
+        this.api.platformBusinessDetails(item.id),
+        this.api.platformBusinessIdentity(item.id),
+      ]);
+      this.selectedDetails = details;
+      this.selectedIdentity = identity;
+      this.identityDraft = {
+        display_name_ar: identity.display_name_ar || '',
+        display_name_en: identity.display_name_en || '',
+        brand_mark: identity.brand_mark,
+        theme_preset: identity.theme_preset,
+        show_platform_name: identity.show_platform_name,
+      };
+      this.desiredStatus = details.business.is_active;
     } catch (error) {
       this.detailsError = this.errorText(error);
     } finally {
@@ -868,9 +960,61 @@ export class PlatformAdminComponent implements OnInit {
 
   closeDetails(): void {
     this.selectedDetails = null;
+    this.selectedIdentity = null;
     this.detailsError = '';
+    this.identityError = '';
+    this.identityReason = '';
     this.statusError = '';
     this.statusReason = '';
+  }
+
+  async saveTenantIdentity(): Promise<void> {
+    const details = this.selectedDetails;
+    const identity = this.selectedIdentity;
+    const reason = this.identityReason.trim();
+    if (!details || !identity || !this.canManageTenantIdentity || this.identitySaving) return;
+    if (!hasMeaningfulPlatformAdminReason(reason)) {
+      this.identityError = this.t('ui.m_rxwtky');
+      return;
+    }
+    this.identitySaving = true;
+    this.identityError = '';
+    try {
+      const updated = await this.api.platformUpdateBusinessIdentity(details.business.id, {
+        display_name_ar: this.identityDraft.display_name_ar.trim() || null,
+        display_name_en: this.identityDraft.display_name_en.trim() || null,
+        brand_mark: this.identityDraft.brand_mark,
+        theme_preset: this.identityDraft.theme_preset,
+        show_platform_name: this.identityDraft.show_platform_name,
+        expected_version: identity.version,
+        reason,
+      });
+      this.selectedIdentity = updated;
+      this.identityDraft = {
+        display_name_ar: updated.display_name_ar || '',
+        display_name_en: updated.display_name_en || '',
+        brand_mark: updated.brand_mark,
+        theme_preset: updated.theme_preset,
+        show_platform_name: updated.show_platform_name,
+      };
+      this.identityReason = '';
+      this.successMessage = this.t('app.platformAdmin.tenantIdentity.updated');
+      await this.loadAudit(0);
+    } catch (error) {
+      this.identityError = this.errorText(error);
+    } finally {
+      this.identitySaving = false;
+    }
+  }
+
+  resetTenantIdentity(): void {
+    this.identityDraft = {
+      display_name_ar: '',
+      display_name_en: '',
+      brand_mark: 'monogram',
+      theme_preset: 'modern-hybrid',
+      show_platform_name: true,
+    };
   }
 
   async updateBusinessStatus(): Promise<void> {
