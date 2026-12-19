@@ -12,7 +12,9 @@ from app.main import app
 from app.models import (
     Base,
     Business,
+    BusinessMembership,
     BusinessSetting,
+    MembershipRole,
     PlatformPlanAssignment,
     PlatformPlanAuditEvent,
 )
@@ -177,6 +179,44 @@ def test_legacy_owner_setting_cannot_enable_a_plan_excluded_feature(plan_admin_e
         session.commit()
         assert is_feature_enabled(session, business_id=alpha_id, feature_key="invoices") is False
         assert is_feature_enabled(session, business_id=beta_id, feature_key="invoices") is True
+
+
+def test_assigned_legacy_tenant_cannot_write_core_module_settings(plan_admin_environment):
+    env = plan_admin_environment
+    client = env["client"]
+    plan = _create_published_plan(client)
+    assigned = client.post(f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan", json={
+        "plan_id": plan["id"], "status": "active", "reason": "Assign legacy tenant to a plan",
+    })
+    assert assigned.status_code == 200, assigned.text
+
+    alpha_id = UUID(env["alpha_id"])
+    with env["factory"]() as session:
+        business = session.get(Business, alpha_id)
+        business.legacy_core_access = True  # simulate a grandfathered tenant now governed by a plan
+        session.add(BusinessMembership(
+            business_id=alpha_id,
+            user_subject=OWNER_SUBJECT,
+            role=MembershipRole.OWNER,
+        ))
+        session.commit()
+        assert is_feature_enabled(
+            session, business_id=alpha_id, feature_key="invoices"
+        ) is False
+
+    env["subject"]["value"] = OWNER_SUBJECT
+    updated = client.put(
+        f"/api/v1/businesses/{alpha_id}/settings/invoices.enabled",
+        json={"setting_value": "true"},
+    )
+    assert updated.status_code == 403, updated.text
+    assert updated.json()["detail"] == (
+        "Core module entitlements are managed by Platform Admin."
+    )
+    deleted = client.delete(
+        f"/api/v1/businesses/{alpha_id}/settings/invoices.enabled"
+    )
+    assert deleted.status_code == 403, deleted.text
 
 
 def test_explicit_tenant_override_precedes_plan_and_legacy_setting(plan_admin_environment, monkeypatch):
