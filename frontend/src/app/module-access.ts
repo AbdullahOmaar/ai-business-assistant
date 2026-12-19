@@ -34,7 +34,7 @@ export function isMobileMoreTab(tab: WorkspaceModuleTab): boolean {
 /** Canonical client-side mapping from workspace destinations to server-resolved modules.
  * This controls presentation only; API/service entitlement checks remain authoritative.
  */
-export type WorkspaceEntitlementKey = 'invoices' | 'inventory' | 'accounting';
+export type WorkspaceEntitlementKey = 'invoices' | 'inventory' | 'accounting' | 'catalog';
 export type WorkspaceEntitlementSnapshot = {
   features?: Partial<Record<WorkspaceEntitlementKey, { enabled?: boolean } | undefined>>;
 } | null | undefined;
@@ -42,7 +42,7 @@ export type WorkspaceEntitlementSnapshot = {
 const WORKSPACE_ENTITLEMENT_REQUIREMENTS: Partial<Record<WorkspaceModuleTab, readonly WorkspaceEntitlementKey[]>> = {
   invoices: ['invoices'],
   recurring: ['invoices'],
-  products: ['inventory'],
+  products: ['catalog'],
   suppliers: ['inventory'],
   purchases: ['inventory'],
   payments: ['accounting', 'invoices'],
