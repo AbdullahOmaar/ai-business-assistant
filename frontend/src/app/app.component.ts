@@ -2,7 +2,7 @@ import { CommonModule } from '@angular/common';
 import { LocalizationService } from './localization.service';
 import { Component, ElementRef, HostListener, OnDestroy, OnInit, ViewChild, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ApiService, ApiRequestError, AuditEvent, Business, TenantIdentityProfile, Customer, CustomerStatement, Dashboard, DataIntegrityReport, Expense, Invoice, InvoiceDetail, Payment, Product, NotificationRecord, OperationalHealth, PurchaseOrder, RecurringInvoiceSchedule, Supplier, WorkspaceMembership } from './api.service';
+import { ApiService, ApiRequestError, AuditEvent, Business, BusinessFeatures, TenantIdentityProfile, Customer, CustomerStatement, Dashboard, DataIntegrityReport, Expense, Invoice, InvoiceDetail, Payment, Product, NotificationRecord, OperationalHealth, PurchaseOrder, RecurringInvoiceSchedule, Supplier, WorkspaceMembership } from './api.service';
 import { AuthService, type AuthUserSnapshot } from './auth.service';
 import { createServiceWorkerUpdateHandler } from './service-worker-update';
 import { WorkspaceLoadGuard, isCurrentTenantRequest, type TenantRequestContext, runTenantScopedRequest } from './workspace-load-guard';
@@ -84,6 +84,16 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
           <button class="secondary" type="button" (click)="reloadAppAfterUpdate()">{{ t('ui.m_16hli7m') }}</button>
           <button class="secondary" type="button" (click)="dismissAppUpdate()">{{ t('ui.m_1gc2kb4') }}</button>
         </aside>
+      }
+      @if (businessFeatures) {
+        @if (!businessFeatures.features.invoices?.enabled || !businessFeatures.features.inventory?.enabled || !businessFeatures.features.accounting?.enabled) {
+          <aside class="module-coming-soon-banner" role="status" aria-live="polite">
+            <strong>{{ t('ui.moduleComingSoonHeading') }}</strong>
+            @if (!businessFeatures.features.invoices?.enabled) { <span>{{ t('ui.moduleInvoices') }} · {{ t('ui.moduleComingSoon') }}</span> }
+            @if (!businessFeatures.features.inventory?.enabled) { <span>{{ t('ui.moduleInventory') }} · {{ t('ui.moduleComingSoon') }}</span> }
+            @if (!businessFeatures.features.accounting?.enabled) { <span>{{ t('ui.moduleAccounting') }} · {{ t('ui.moduleComingSoon') }}</span> }
+          </aside>
+        }
       }
       @if (attendanceToken) {
         @defer (when attendanceToken) {
@@ -1226,6 +1236,7 @@ export class AppComponent implements OnInit, OnDestroy {
   private auditActorsBusinessId = '';
   businesses: Business[] = [];
   business: Business | null = null;
+  businessFeatures: BusinessFeatures | null = null;
   tenantIdentity: TenantIdentityProfile | null = null;
   selectedBusinessId = '';
   dashboard: Dashboard | null = null;
@@ -2243,6 +2254,7 @@ export class AppComponent implements OnInit, OnDestroy {
     this.statementCustomerId = '';
     this.statementOffset = 0;
     this.dashboard = null;
+    this.businessFeatures = null;
     this.unreadSummaryCount = 0;
     this.homeDashboardError = '';
     // Never carry an OWNER-only opening-stock value into another workspace or role.
@@ -2441,14 +2453,25 @@ export class AppComponent implements OnInit, OnDestroy {
     this.loading = true;
     this.error = '';
     try {
-      const paymentsRequest = this.canAccessTab('payments') ? this.api.payments(id) : Promise.resolve([]);
+      // Resolve the tenant's module entitlements before requesting optional
+      // module data. A fresh workspace must still load its basic shell when
+      // invoices, inventory, or accounting are not included in its plan.
+      const featureSnapshot = await this.api.features(id).catch(() => null);
+      const invoicesEnabled = featureSnapshot?.features.invoices?.enabled ?? true;
+      const inventoryEnabled = featureSnapshot?.features.inventory?.enabled ?? true;
+      const accountingEnabled = featureSnapshot?.features.accounting?.enabled ?? true;
+      const paymentsRequest = this.canAccessTab('payments') && accountingEnabled ? this.api.payments(id) : Promise.resolve([]);
       // 3A-256 C6: lazy generation on workspace load — the due summary is
       // created (once per period) before the list loads, so the bell badge
       // includes it without opening the notifications tab. A failed
       // generation never breaks the workspace load.
       await this.api.generateSummary(id).catch(() => null);
       const [dashboard, customerPage, productPage, invoicePage, paymentPage, settings, employeePage, summaries, identityProfile] = await Promise.all([
-        this.api.dashboard(id), this.api.customers(id), this.api.products(id), this.api.invoices(id), paymentsRequest,
+        accountingEnabled ? this.api.dashboard(id) : Promise.resolve(null),
+        this.api.customers(id),
+        inventoryEnabled ? this.api.products(id) : Promise.resolve([]),
+        invoicesEnabled ? this.api.invoices(id) : Promise.resolve([]),
+        paymentsRequest,
         this.api.listSettings(id).catch(() => []),
         // 3A-920 step 4: the employees endpoint is owner-only; staff fail
         // closed to an empty drivers list (the block never offers anyone).
@@ -2459,6 +2482,7 @@ export class AppComponent implements OnInit, OnDestroy {
       if (!this.workspaceLoadGuard.isCurrent(loadVersion, this.business?.id, id)) return;
       // 3A-920 step 3: the invoice editor's selling-unit selector renders
       // only while the switch is on; a failed settings read fails closed.
+      this.businessFeatures = featureSnapshot;
       this.tenantIdentity = identityProfile;
       this.transportEnabled = transportEnabledFromSettings(settings);
       this.transportUnitName = transportUnitNameFromSettings(settings, this.t('ui.assistantSettings.transport.defaultUnitName'));
