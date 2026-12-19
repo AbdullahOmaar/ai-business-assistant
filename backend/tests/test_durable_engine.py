@@ -281,6 +281,13 @@ def env():
         # --- Business B: different books, same shape ----------------------
         as_user(OWNER_B)
         b_id = post("/api/v1/businesses", {"name": "Durable B", "currency_code": "EGP"})["id"]
+        # Business B is also a historical/grandfathered tenant in this
+        # integration fixture; module-scoped setup runs before the
+        # function-scoped compatibility fixture can seed legacy grants.
+        with factory() as session:
+            business = session.get(Business, UUID(b_id))
+            business.legacy_core_access = True
+            session.commit()
         invoices_on_b = client.put(
             f"/api/v1/businesses/{b_id}/settings/invoices.enabled",
             json={"setting_value": "true"},
