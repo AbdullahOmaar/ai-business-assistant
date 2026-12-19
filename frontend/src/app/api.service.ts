@@ -4,6 +4,17 @@ import { isDefinitiveNoWriteHttpStatus } from './api-request-error';
 
 export interface ReleaseInfo { version: string; commit: string; environment: string; }
 
+export interface TenantIdentityProfile {
+  business_id: string;
+  display_name_ar: string | null;
+  display_name_en: string | null;
+  brand_mark: 'monogram' | 'spark' | 'store' | 'briefcase';
+  theme_preset: 'modern-hybrid' | 'ocean' | 'forest' | 'warm';
+  show_platform_name: boolean;
+  version: number;
+  updated_at: string | null;
+}
+
 export interface Business {
   id: string;
   name: string;
@@ -803,6 +814,23 @@ export class ApiService {
     );
   }
 
+  businessIdentity(businessId: string): Promise<TenantIdentityProfile> {
+    return this.request<TenantIdentityProfile>(`/api/v1/businesses/${encodeURIComponent(businessId)}/identity`);
+  }
+
+  platformBusinessIdentity(businessId: string): Promise<TenantIdentityProfile> {
+    return this.request<TenantIdentityProfile>(`/api/v1/platform-admin/businesses/${encodeURIComponent(businessId)}/identity`);
+  }
+
+  platformUpdateBusinessIdentity(businessId: string, body: {
+    display_name_ar: string | null; display_name_en: string | null;
+    brand_mark: TenantIdentityProfile['brand_mark']; theme_preset: TenantIdentityProfile['theme_preset'];
+    show_platform_name: boolean; expected_version: number; reason: string;
+  }): Promise<TenantIdentityProfile> {
+    return this.request<TenantIdentityProfile>(
+      `/api/v1/platform-admin/businesses/${encodeURIComponent(businessId)}/identity`, 'PATCH', body
+    );
+  }
   platformBusinessStatus(businessId: string, body: { is_active: boolean; reason: string }): Promise<{
     business: PlatformBusiness; changed: boolean; message: string;
   }> {

@@ -2,7 +2,7 @@ import { CommonModule } from '@angular/common';
 import { LocalizationService } from './localization.service';
 import { Component, ElementRef, HostListener, OnDestroy, OnInit, ViewChild, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ApiService, ApiRequestError, AuditEvent, Business, Customer, CustomerStatement, Dashboard, DataIntegrityReport, Expense, Invoice, InvoiceDetail, Payment, Product, NotificationRecord, OperationalHealth, PurchaseOrder, RecurringInvoiceSchedule, Supplier, WorkspaceMembership } from './api.service';
+import { ApiService, ApiRequestError, AuditEvent, Business, TenantIdentityProfile, Customer, CustomerStatement, Dashboard, DataIntegrityReport, Expense, Invoice, InvoiceDetail, Payment, Product, NotificationRecord, OperationalHealth, PurchaseOrder, RecurringInvoiceSchedule, Supplier, WorkspaceMembership } from './api.service';
 import { AuthService, type AuthUserSnapshot } from './auth.service';
 import { createServiceWorkerUpdateHandler } from './service-worker-update';
 import { WorkspaceLoadGuard, isCurrentTenantRequest, type TenantRequestContext, runTenantScopedRequest } from './workspace-load-guard';
@@ -73,7 +73,7 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
   standalone: true,
   imports: [CommonModule, FormsModule, PlatformAdminComponent, EmployeePayrollComponent, ReleaseGuideComponent, CustomerWorkspaceComponent, ProductWorkspaceComponent, InventoryMovementLedgerComponent, InventoryCountComponent, PurchasingWorkspaceComponent, CreditNoteIssuanceComponent, AuditEventsWorkspaceComponent, ReportsWorkspaceComponent, AssistantWorkspaceComponent, OverviewWorkspaceComponent, ExpensesWorkspaceComponent, SuppliersWorkspaceComponent, RecurringWorkspaceComponent, IntegrityWorkspaceComponent, TaxesWorkspaceComponent, CustomerOrdersComponent, InvoiceDetailDrawerComponent, PaymentsWorkspaceComponent, AuthScreenComponent, AttendancePageComponent, ExperienceCenterComponent, NotificationsWorkspaceComponent, InvoiceDraftEditorComponent, WorkspaceInvitationsComponent, AbaConfirmDialogComponent, AbaCardComponent, AbaSectionHeaderComponent, AbaRecordTableComponent, AbaStateMessageComponent, AbaLoadingLogoComponent, AbaSkeletonComponent, AbaDateRangeComponent, AbaFilterBarComponent, AbaSearchFieldComponent, AbaIconComponent, AbaMobileAppHeaderComponent, AbaDeferPlaceholderComponent],
   template: `
-    <div class="shell" [class.auth-shell]="!signedIn" [class.english]="language === 'en'" [class.keyboard-open]="keyboardOpen" [attr.lang]="language" [attr.dir]="language === 'ar' ? 'rtl' : 'ltr'" (keydown.escape)="closeMobileMoreOnEscape()">
+    <div class="shell" [class.auth-shell]="!signedIn" [class.english]="language === 'en'" [class.keyboard-open]="keyboardOpen" [attr.lang]="language" [attr.dir]="language === 'ar' ? 'rtl' : 'ltr'" [attr.data-tenant-theme]="tenantTheme" [attr.data-tenant-mark]="tenantIdentity?.brand_mark || 'monogram'" (keydown.escape)="closeMobileMoreOnEscape()">
       @if (initialized && signedIn && !startupFailed && !setupNeeded) {
         <a class="skip-link" href="#main-content">{{ t('ui.m_1561v1f') }}</a>
       }
@@ -144,7 +144,7 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
         }
         } @else {
         <aside class="sidebar" role="navigation" [attr.aria-label]="t('ui.m_9jbcg2')">
-          <a class="brand" href="#" (click)="$event.preventDefault(); setTab('overview')"><span class="brand-mark small">A</span><span>{{ t('common.app_title') }}</span></a>
+          <a class="brand" href="#" (click)="$event.preventDefault(); setTab('overview')"><span class="brand-mark small" [attr.data-mark]="tenantIdentity?.brand_mark || 'monogram'">{{ tenantMarkText }}</span><span>{{ tenantDisplayName }}</span></a>
           <nav class="sidebar-nav-scroll" [attr.aria-label]="t('ui.m_criw1m')">
             <div class="desktop-sidebar-groups">
               @for (group of desktopNavigationGroups; track group.id) {
@@ -233,7 +233,7 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
                 }
           } @else {
           <header class="topbar">
-            <div class="topbar-identity"><span class="topbar-mark" aria-hidden="true"><svg viewBox="0 0 100 100" aria-hidden="true" focusable="false"><polygon points="68.75,4.73 76.52,23.48 95.27,31.25 87.50,50.00 95.27,68.75 76.52,76.52 68.75,95.27 50.00,87.50 31.25,95.27 23.48,76.52 4.73,68.75 12.50,50.00 4.73,31.25 23.48,23.48 31.25,4.73 50.00,12.50" fill="#FFFFFF"/><rect x="27.25" y="49.00" width="11.5" height="20" rx="3.68" fill="#093A44"/><rect x="44.25" y="35.00" width="11.5" height="34" rx="3.68" fill="#093A44"/><rect x="61.25" y="19.00" width="11.5" height="50" rx="3.68" fill="#F5A623"/><circle cx="67.00" cy="9.80" r="5.17" fill="#F5A623"/></svg></span><span class="topbar-app-name">{{ t('common.app_title') }}</span></div>
+            <div class="topbar-identity"><span class="topbar-mark" [attr.data-mark]="tenantIdentity?.brand_mark || 'monogram'" aria-hidden="true">{{ tenantMarkText }}</span><span class="topbar-app-name">{{ tenantDisplayName }}</span>@if (showPlatformNameTag) { <small class="topbar-platform-name">{{ t('common.app_title') }}</small> }</div>
             <div class="topbar-heading"><p class="eyebrow">{{ t('ui.m_criw1m') }}</p><h1>{{ pageTitle }}</h1></div>
             <div class="user-area">@if (!isInstalled) { <button class="secondary install-button" type="button" (click)="installApp()">{{ t('ui.m_1ig5s72') }}</button> }<button class="secondary language-toggle" type="button" (click)="toggleLanguage()">{{ language === 'ar' ? t('common.languages.english') : t('common.languages.arabic') }}</button><span>{{ userEmail }}</span><button class="secondary" type="button" (click)="logout()">{{ t('ui.m_r2b303') }}</button></div>
           </header>
@@ -1221,6 +1221,7 @@ export class AppComponent implements OnInit, OnDestroy {
   private auditActorsBusinessId = '';
   businesses: Business[] = [];
   business: Business | null = null;
+  tenantIdentity: TenantIdentityProfile | null = null;
   selectedBusinessId = '';
   dashboard: Dashboard | null = null;
   customers: Customer[] = [];
@@ -2073,6 +2074,34 @@ export class AppComponent implements OnInit, OnDestroy {
     return this.lastErrorKind === 'session-expired' && this.error === this.lastErrorMessage;
   }
 
+  get tenantTheme(): TenantIdentityProfile['theme_preset'] {
+    return this.tenantIdentity?.theme_preset || 'modern-hybrid';
+  }
+
+  get tenantDisplayName(): string {
+    const profile = this.tenantIdentity;
+    const localized = this.language === 'ar'
+      ? (profile?.display_name_ar || profile?.display_name_en)
+      : (profile?.display_name_en || profile?.display_name_ar);
+    if (localized?.trim()) return localized.trim();
+    if (profile && !profile.show_platform_name) return this.business?.name || this.t('common.app_title');
+    return this.t('common.app_title');
+  }
+
+  get tenantMarkText(): string {
+    switch (this.tenantIdentity?.brand_mark || 'monogram') {
+      case 'spark': return '✦';
+      case 'store': return '▦';
+      case 'briefcase': return '▣';
+      default: return Array.from(this.tenantDisplayName)[0] || 'A';
+    }
+  }
+
+  get showPlatformNameTag(): boolean {
+    return Boolean(this.tenantIdentity?.show_platform_name &&
+      (this.tenantIdentity.display_name_ar || this.tenantIdentity.display_name_en));
+  }
+
   get accessDenied(): boolean {
     return this.lastErrorKind === 'access-denied' && this.error === this.lastErrorMessage;
   }
@@ -2134,6 +2163,7 @@ export class AppComponent implements OnInit, OnDestroy {
   }
 
   private clearWorkspaceData(): void {
+    this.tenantIdentity = null;
     // T18 Slice B: this invalidates every in-flight request guard below, so
     // those operations' results are discarded — release their loading counts
     // too, or a superseded operation whose guarded finally never fires would
@@ -2397,17 +2427,19 @@ export class AppComponent implements OnInit, OnDestroy {
       // includes it without opening the notifications tab. A failed
       // generation never breaks the workspace load.
       await this.api.generateSummary(id).catch(() => null);
-      const [dashboard, customerPage, productPage, invoicePage, paymentPage, settings, employeePage, summaries] = await Promise.all([
+      const [dashboard, customerPage, productPage, invoicePage, paymentPage, settings, employeePage, summaries, identityProfile] = await Promise.all([
         this.api.dashboard(id), this.api.customers(id), this.api.products(id), this.api.invoices(id), paymentsRequest,
         this.api.listSettings(id).catch(() => []),
         // 3A-920 step 4: the employees endpoint is owner-only; staff fail
         // closed to an empty drivers list (the block never offers anyone).
         this.api.employees(id).catch(() => []),
         this.api.summaries(id).catch(() => []),
+        this.api.businessIdentity(id).catch(() => null),
       ]);
       if (!this.workspaceLoadGuard.isCurrent(loadVersion, this.business?.id, id)) return;
       // 3A-920 step 3: the invoice editor's selling-unit selector renders
       // only while the switch is on; a failed settings read fails closed.
+      this.tenantIdentity = identityProfile;
       this.transportEnabled = transportEnabledFromSettings(settings);
       this.transportUnitName = transportUnitNameFromSettings(settings, this.t('ui.assistantSettings.transport.defaultUnitName'));
       this.invoiceDrivers = employeePage
