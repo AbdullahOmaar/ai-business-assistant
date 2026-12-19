@@ -702,12 +702,12 @@ def report_data_integrity(
     """Read-only OWNER report for legacy invoice/customer and payment-allocation inconsistencies."""
     try:
         authorize_membership(
-        require_feature(session, business_id=business_id, feature_key="accounting")
             session,
             principal=principal,
             business_id=business_id,
             allowed_roles={MembershipRole.OWNER},
         )
+        require_feature(session, business_id=business_id, feature_key="accounting")
         unlinked = select(Invoice).where(
             Invoice.business_id == business_id,
             Invoice.status == "issued",
