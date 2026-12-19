@@ -12,6 +12,7 @@ const source = expandTranslationCalls(
 );
 const auditWorkspaceSource = expandTranslationCalls(readFileSync(new URL('./audit-events-workspace.component.ts', import.meta.url), 'utf8'));
 const inventoryApiSource = readFileSync(new URL('./api.service.ts', import.meta.url), 'utf8');
+const moduleAccessSource = readFileSync(new URL('./module-access.ts', import.meta.url), 'utf8');
 const invoiceEditorSource = expandTranslationCalls(readFileSync(new URL('./invoice-draft-editor.component.ts', import.meta.url), 'utf8'));
 // 3A-921 F1b: the detail drawer was extracted verbatim into its own component.
 const drawerSource = expandTranslationCalls(readFileSync(new URL('./invoice-detail-drawer.component.ts', import.meta.url), 'utf8'));
@@ -1998,13 +1999,13 @@ test('new tenants retain the basic workspace when plan-controlled modules are of
   assert.match(source, /accountingEnabled && invoicesEnabled \? this\.api\.dashboard\(id\) : Promise\.resolve\(null\)/);
   assert.match(source, /inventoryEnabled \? this\.api\.products\(id\) : Promise\.resolve\(\[\]\)/);
   assert.match(source, /invoicesEnabled \? this\.api\.invoices\(id\) : Promise\.resolve\(\[\]\)/);
-  assert.match(source, /module-coming-soon-banner/);
-  assert.match(source, /Invoices/);
-  assert.match(source, /Inventory/);
-  assert.match(source, /Accounting/);
   assert.match(source, /isModuleTabAvailable\(tab: Tab\)/);
-  assert.match(source, /tab === 'payments'\) return \['accounting', 'invoices'\]/);
-  assert.match(source, /tab === 'reports' \|\| tab === 'taxes' \|\| tab === 'integrity'\) return \['accounting', 'invoices'\]/);
+  assert.match(moduleAccessSource, /invoices: \['invoices'\]/);
+  assert.match(moduleAccessSource, /products: \['inventory'\]/);
+  assert.match(moduleAccessSource, /expenses: \['accounting'\]/);
+  assert.match(moduleAccessSource, /payments: \['accounting', 'invoices'\]/);
+  assert.match(moduleAccessSource, /reports: \['accounting', 'invoices'\]/);
+  assert.match(moduleAccessSource, /if \(!snapshot\?\.features\) return false/);
   assert.match(source, /get disabledModuleTabs/);
   assert.match(source, /statementUnavailable/);
   assert.match(source, /paymentsAvailable/);
@@ -2012,13 +2013,15 @@ test('new tenants retain the basic workspace when plan-controlled modules are of
   assert.match(overviewWorkspaceSource, /module-availability-label/);
   assert.match(overviewWorkspaceSource, /isModuleAvailable/);
 
+  // Navigation labels are intentionally not duplicated: the Home launcher
+  // carries availability labels, and a disabled direct route renders the
+  // shared localized state-message component.
+  assert.doesNotMatch(source, /module-coming-soon-banner|module-coming-soon-label/);
   assert.match(source, /@if \(isModuleTabAvailable\(tab\)\)/);
   assert.match(source, /aba-state-message kind="info"/);
   assert.match(source, /invoicesEnabled = featureSnapshot\?\.features\.invoices\?\.enabled \?\? false/);
   assert.match(source, /inventoryEnabled = featureSnapshot\?\.features\.inventory\?\.enabled \?\? false/);
   assert.match(source, /accountingEnabled = featureSnapshot\?\.features\.accounting\?\.enabled \?\? false/);
   assert.match(source, /featureResolutionUnavailable = featureSnapshot === null/);
-  assert.match(source, /if \(!this\.businessFeatures\) return false/);
   assert.match(source, /featureResolutionUnavailable \?/);
-  assert.match(source, /module-coming-soon-label/);
 });
