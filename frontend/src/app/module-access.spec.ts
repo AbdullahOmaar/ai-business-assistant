@@ -49,7 +49,7 @@ test('newly plan-governed modules fail closed until the server entitlement snaps
     assert.equal(hasWorkspaceModuleEntitlement(tab, { features: {} }), false, tab);
   }
   const allOff = { features: {
-    invoices: { enabled: false }, inventory: { enabled: false }, accounting: { enabled: false },
+    invoices: { enabled: false }, inventory: { enabled: false }, accounting: { enabled: false }, catalog: { enabled: false },
   } };
   for (const tab of governed) assert.equal(hasWorkspaceModuleEntitlement(tab, allOff), false, tab);
 });
@@ -62,6 +62,9 @@ test('module entitlements require every source module for aggregate workspaces',
   assert.equal(hasWorkspaceModuleEntitlement('payments', invoiceOnly), false);
   assert.equal(hasWorkspaceModuleEntitlement('reports', accountingAndInvoices), true);
   assert.equal(hasWorkspaceModuleEntitlement('products', accountingAndInvoices), false);
+  const catalogOnly = { features: { catalog: { enabled: true }, inventory: { enabled: false } } };
+  assert.equal(hasWorkspaceModuleEntitlement('products', catalogOnly), true);
+  assert.equal(hasWorkspaceModuleEntitlement('products', { features: { inventory: { enabled: true } } }), false);
   assert.equal(hasWorkspaceModuleEntitlement('expenses', accountingAndInvoices), true);
 });
 
