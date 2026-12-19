@@ -54,6 +54,7 @@ from app.main import app
 from app.models import (
     AttendanceRecord,
     Base,
+    Business,
     BusinessMembership,
     ByokKey,
     DurableRun,
@@ -494,6 +495,12 @@ def test_full_route_role_tenant_denial_matrix():
             )
             assert business_a.status_code == 201, business_a.text
             a_id = business_a.json()["id"]
+            # This suite tests role/tenant authorization, not new-tenant plan
+            # provisioning. Mark its synthetic owner workspace as a migration-
+            # grandfathered fixture so the legacy module grants below are valid.
+            with app.state.session_factory() as session:
+                session.get(Business, UUID(a_id)).legacy_core_access = True
+                session.commit()
             # 3A-960 D2: the durable engine switch is ON for business A —
             # the month-end row fires as STAFF and must reach the engine
             # (a 409 here would fail the allow expectation).
@@ -1253,6 +1260,12 @@ def test_owner_positive_matrix():
             )
             assert business_a.status_code == 201, business_a.text
             a_id = business_a.json()["id"]
+            # This positive route matrix verifies that an authorized owner can
+            # reach enabled surfaces. Its synthetic fixture is grandfathered;
+            # default-closed behavior is covered by dedicated entitlement tests.
+            with app.state.session_factory() as session:
+                session.get(Business, UUID(a_id)).legacy_core_access = True
+                session.commit()
             base = f"/api/v1/businesses/{a_id}"
             # 3A-960 D2: the durable engine switch is ON for business A —
             # the month-end row must reach the engine (a 409 here would
