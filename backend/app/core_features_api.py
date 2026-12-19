@@ -729,7 +729,7 @@ def get_business_identity(business_id: UUID, session: Session = Depends(get_sess
         _authorize(session, principal, business_id)
     except AuthorizationError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
-    business = session.scalar(select(Business).where(
+    business = session.scalars(select(Business).where(
         Business.id == business_id, Business.is_active.is_(True),
     )).one_or_none()
     if business is None:
