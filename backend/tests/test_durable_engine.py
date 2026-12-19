@@ -165,6 +165,11 @@ def env():
         # --- Business A: the month's books --------------------------------
         as_user(OWNER_A)
         a_id = post("/api/v1/businesses", {"name": "Durable A", "currency_code": "EGP"})["id"]
+        invoices_on_a = client.put(
+            f"/api/v1/businesses/{a_id}/settings/invoices.enabled",
+            json={"setting_value": "true"},
+        )
+        assert invoices_on_a.status_code == 200, invoices_on_a.text
         customer_id = post(f"/api/v1/businesses/{a_id}/customers", {"name": "Customer A"})["id"]
         # Product lines are always priced from the catalogue (the
         # server ignores a client-supplied line unit_price), so each
@@ -260,6 +265,11 @@ def env():
         # --- Business B: different books, same shape ----------------------
         as_user(OWNER_B)
         b_id = post("/api/v1/businesses", {"name": "Durable B", "currency_code": "EGP"})["id"]
+        invoices_on_b = client.put(
+            f"/api/v1/businesses/{b_id}/settings/invoices.enabled",
+            json={"setting_value": "true"},
+        )
+        assert invoices_on_b.status_code == 200, invoices_on_b.text
         b_customer = post(f"/api/v1/businesses/{b_id}/customers", {"name": "Customer B"})["id"]
         b_product = post(
             f"/api/v1/businesses/{b_id}/products",
