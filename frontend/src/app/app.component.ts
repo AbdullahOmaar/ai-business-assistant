@@ -1367,7 +1367,7 @@ export class AppComponent implements OnInit, OnDestroy {
   invoiceDiscountRate = '0';
   invoiceTaxRate = '0';
   invoiceMessage = '';
-  invoiceMessageKind: 'success' | 'warning' = 'success';
+  invoiceMessageKind: 'success' | 'warning' | 'info' = 'success';
   pendingInvoiceVoid: Invoice | null = null;
   invoiceVoidError = '';
   pendingPurchaseReceipt: PurchaseOrder | null = null;
