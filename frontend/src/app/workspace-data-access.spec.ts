@@ -17,7 +17,7 @@ test('workspace bootstrap fetches payment records only for roles authorized to o
   const end = source.indexOf('\n  async refreshAfterPayrollPayment()', start);
   assert.ok(start >= 0 && end > start, 'workspace bootstrap method must exist');
   const method = source.slice(start, end);
-  assert.match(method, /const paymentsRequest = this\.canAccessTab\('payments'\) && accountingEnabled \? this\.api\.payments\(id\) : Promise\.resolve\(\[\]\);/);
+  assert.match(method, /const paymentsRequest = this\.canAccessTab\('payments'\) && accountingEnabled && invoicesEnabled \? this\.api\.payments\(id\) : Promise\.resolve\(\[\]\);/);
   // 3A-351: the shell no longer fetches expenses in the bootstrap; the
   // expenses workspace loads them itself (tenant-scoped, on init and on
   // business change).
