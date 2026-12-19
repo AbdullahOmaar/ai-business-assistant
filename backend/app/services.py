@@ -107,6 +107,7 @@ def create_supplier(
     address: str | None = None,
 ) -> Supplier:
     _membership(session, principal, business_id)
+    require_feature(session, business_id=business_id, feature_key="inventory")
     clean_name = name.strip()
     if not clean_name:
         raise WorkflowError("Supplier name is required")
