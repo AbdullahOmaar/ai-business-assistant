@@ -2502,7 +2502,10 @@
         "byok": "Customer BYOK",
         "durableEngine": "Durable engine",
         "transport": "Transport",
-        "mcp": "MCP"
+        "mcp": "MCP",
+        "invoices": "Invoices",
+        "inventory": "Inventory",
+        "accounting": "Accounting"
       },
       "nav": "Plans",
       "announcement": "Plan and entitlement management"
