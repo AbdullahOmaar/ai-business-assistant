@@ -575,7 +575,8 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
                     [role]="business.role === 'owner' ? 'owner' : 'staff'"
                     [locale]="language"
                     [currencyCode]="business?.currency_code || ''"
-                    [refreshRequest]="productRefreshRequest" />
+                    [refreshRequest]="productRefreshRequest"
+                    [inventoryEnabled]="businessFeatures?.features.inventory.enabled === true" />
                 } @placeholder {
                   <aba-defer-placeholder [description]="t('ui.m_1oo6dkn')" />
                 } @error {
