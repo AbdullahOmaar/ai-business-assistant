@@ -151,6 +151,32 @@ def test_assigned_plan_entitlements_are_server_enforced_and_tenant_scoped(plan_a
     assert detail.json()["limits"]["ASSISTANT_CHAT"] == 77
 
 
+def test_legacy_owner_setting_cannot_enable_a_plan_excluded_feature(plan_admin_environment):
+    env = plan_admin_environment
+    client = env["client"]
+    plan = _create_published_plan(client)
+    assigned = client.post(f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan", json={
+        "plan_id": plan["id"], "status": "active", "reason": "Assign Alpha to restricted Growth",
+    })
+    assert assigned.status_code == 200, assigned.text
+
+    with env["factory"]() as session:
+        alpha_id = UUID(env["alpha_id"])
+        beta_id = UUID(env["beta_id"])
+        # The published plan does not grant invoices. A legacy owner setting
+        # must not turn this paid module on for an assigned tenant.
+        session.add(BusinessSetting(
+            business_id=alpha_id, setting_key="invoices.enabled", setting_value="true",
+        ))
+        # Unassigned legacy tenants retain the historical owner override.
+        session.add(BusinessSetting(
+            business_id=beta_id, setting_key="invoices.enabled", setting_value="true",
+        ))
+        session.commit()
+        assert is_feature_enabled(session, business_id=alpha_id, feature_key="invoices") is False
+        assert is_feature_enabled(session, business_id=beta_id, feature_key="invoices") is True
+
+
 def test_explicit_tenant_override_precedes_plan_and_legacy_setting(plan_admin_environment, monkeypatch):
     env = plan_admin_environment
     client = env["client"]
