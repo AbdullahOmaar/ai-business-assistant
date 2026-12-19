@@ -174,6 +174,7 @@ def test_non_member_cannot_access_or_mutate_customers_products_invoices_or_payme
             f"/api/v1/businesses/{business_id}/expenses",
             f"/api/v1/businesses/{business_id}/reports/summary",
             f"/api/v1/businesses/{business_id}/assistant/insights",
+            f"/api/v1/businesses/{business_id}/features",
         ]
         for path in protected_reads:
             response = client.get(path)
