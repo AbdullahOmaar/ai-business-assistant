@@ -291,6 +291,7 @@ def list_payments(business_id: UUID, limit: int = Query(default=50, ge=1, le=200
     try:
         _authorized(session, principal, business_id)
         require_feature(session, business_id=business_id, feature_key="accounting")
+        require_feature(session, business_id=business_id, feature_key="invoices")
         items = session.scalars(select(Payment).where(
             Payment.business_id == business_id
         ).order_by(Payment.received_at.desc()).offset(offset).limit(limit)).all()
