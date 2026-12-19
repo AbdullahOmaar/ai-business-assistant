@@ -33,6 +33,7 @@ const workspaceLoadGuardSource = expandTranslationCalls(readFileSync(new URL('./
 const customerWorkspaceSource = expandTranslationCalls(readFileSync(new URL('./customer-workspace.component.ts', import.meta.url), 'utf8'));
 const productWorkspaceSource = expandTranslationCalls(readFileSync(new URL('./product-workspace.component.ts', import.meta.url), 'utf8'));
 const productProfileSource = expandTranslationCalls(readFileSync(new URL('./product-profile.component.ts', import.meta.url), 'utf8'));
+const productCatalogSource = expandTranslationCalls(readFileSync(new URL('./product-catalog.component.ts', import.meta.url), 'utf8'));
 const purchasingWorkspaceSource = expandTranslationCalls(readFileSync(new URL('./purchasing-workspace.component.ts', import.meta.url), 'utf8'));
 const customerEditorSource = expandTranslationCalls(readFileSync(new URL('./customer-editor.component.ts', import.meta.url), 'utf8'));
 const auditLabelsSource = expandTranslationCalls(readFileSync(new URL('./audit-labels.ts', import.meta.url), 'utf8'));
@@ -1999,6 +2000,9 @@ test('catalog-only product profile hides stock state when inventory is disabled'
   assert.match(productWorkspaceSource, /\[inventoryEnabled\]="inventoryEnabled\(\)"/);
   assert.match(productProfileSource, /@if \(inventoryEnabled\(\)\)/);
   assert.match(productProfileSource, /readonly inventoryEnabled = input\(false\)/);
+  assert.match(productCatalogSource, /readonly inventoryEnabled = input\(false\)/);
+  assert.match(productCatalogSource, /@if \(inventoryEnabled\(\)\)/);
+  assert.match(productCatalogSource, /field === 'stock' && !this\.inventoryEnabled\(\)/);
 });
 
 test('new tenants retain the basic workspace when plan-controlled modules are off', () => {
