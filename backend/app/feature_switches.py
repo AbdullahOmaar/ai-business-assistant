@@ -80,14 +80,59 @@ from __future__ import annotations
 import os
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import inspect, select
 from sqlalchemy.orm import Session
 
-from app.models import BusinessSetting
-from app.platform_plan_resolution import assigned_plan_feature, tenant_feature_override
+from app.models import Business, BusinessSetting
+from app.platform_plan_resolution import (
+    assigned_plan_feature,
+    current_plan_assignment,
+    tenant_feature_override,
+)
 
 # Configuration keys (BusinessSetting rows, per business).
 COMPANY_SIZE_TIER_KEY = "company.size_tier"
+
+# These three modules were already released before plan entitlements existed.
+# Only workspaces explicitly marked by migration 0040 may continue using the
+# legacy owner-managed BusinessSetting fallback.
+LEGACY_CORE_FEATURE_KEYS = frozenset({"invoices", "inventory", "accounting"})
+LEGACY_CORE_SETTING_KEYS = frozenset(
+    f"{key}.enabled" for key in LEGACY_CORE_FEATURE_KEYS
+)
+
+
+def _legacy_core_marker_column_available(session: Session) -> bool:
+    cache_key = "_aiba_legacy_core_marker_column_available"
+    if cache_key not in session.info:
+        columns = {
+            column["name"]
+            for column in inspect(session.connection()).get_columns("businesses")
+        }
+        session.info[cache_key] = "legacy_core_access" in columns
+    return bool(session.info[cache_key])
+
+
+def legacy_core_access_enabled(session: Session, *, business_id: UUID) -> bool:
+    """Whether this workspace was grandfathered by migration 0040.
+
+    Before migration 0040 exists, preserve the historical behavior for
+    compatibility. Once the marker column exists, new workspaces fail closed.
+    """
+    if not _legacy_core_marker_column_available(session):
+        return True
+    value = session.scalar(
+        select(Business.legacy_core_access).where(Business.id == business_id)
+    )
+    return bool(value)
+
+
+def legacy_core_settings_writable(session: Session, *, business_id: UUID) -> bool:
+    """Only unassigned, migration-grandfathered workspaces may edit legacy grants."""
+    return (
+        legacy_core_access_enabled(session, business_id=business_id)
+        and current_plan_assignment(session, business_id=business_id) is None
+    )
 
 SIZE_TIERS = ("small", "medium", "large")
 DEFAULT_SIZE_TIER = "small"
@@ -210,8 +255,18 @@ def is_feature_enabled(session: Session, *, business_id: UUID, feature_key: str)
     )
     if assigned is not None:
         return assigned
-    # Preserve the legacy owner setting only for tenants without a plan.
-    raw = _setting(session, business_id=business_id, key=feature_override_key(feature_key))
+    # Preserve legacy owner settings for pre-rollout workspaces only.
+    # New tenants receive marker=False from migration 0040 and cannot
+    # self-enable these core modules through generic BusinessSettings.
+    may_use_legacy_setting = (
+        feature_key not in LEGACY_CORE_FEATURE_KEYS
+        or legacy_core_access_enabled(session, business_id=business_id)
+    )
+    raw = (
+        _setting(session, business_id=business_id, key=feature_override_key(feature_key))
+        if may_use_legacy_setting
+        else None
+    )
     if raw is not None:
         value = raw.strip().lower()
         if value in _TRUE_VALUES:
