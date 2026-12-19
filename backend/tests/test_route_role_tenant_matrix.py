@@ -509,6 +509,13 @@ def test_full_route_role_tenant_denial_matrix():
                 json={"setting_value": "true"},
             )
             assert switch.status_code == 200, switch.text
+            # The denial matrix verifies authorization, so keep invoice
+            # capability enabled to ensure permission checks run first.
+            switch = client.put(
+                f"/api/v1/businesses/{a_id}/settings/invoices.enabled",
+                json={"setting_value": "true"},
+            )
+            assert switch.status_code == 200, switch.text
             customer_id = client.post(
                 f"/api/v1/businesses/{a_id}/customers", json={"name": "Customer A"}
             ).json()["id"]
@@ -1249,14 +1256,6 @@ def test_owner_positive_matrix():
             # reach the real surface, not the switch's designed 422.
             switch = client.put(
                 f"{base}/settings/hr.enabled",
-                json={"setting_value": "true"},
-            )
-            assert switch.status_code == 200, switch.text
-            # Invoice routes in this matrix verify role/tenant authorization,
-            # so enable the feature explicitly rather than relying on its
-            # deliberately closed default.
-            switch = client.put(
-                f"{base}/settings/invoices.enabled",
                 json={"setting_value": "true"},
             )
             assert switch.status_code == 200, switch.text
