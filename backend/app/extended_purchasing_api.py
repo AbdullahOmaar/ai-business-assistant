@@ -74,6 +74,7 @@ def list_purchase_orders(business_id: UUID, limit: int = Query(default=100, ge=1
                          principal: AuthenticatedPrincipal = Depends(get_principal)):
     try:
         _authorized(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="inventory")
         orders = session.scalars(select(PurchaseOrder).where(
             PurchaseOrder.business_id == business_id,
         ).order_by(PurchaseOrder.created_at.desc(), PurchaseOrder.id.desc()).offset(offset).limit(limit)).all()
@@ -212,6 +213,7 @@ def post_purchase_order(business_id: UUID, body: PurchaseOrderInput,
     """Create a draft purchase order; owner approval is a separate privileged step."""
     def op():
         _authorized(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="inventory")
         supplier = session.scalars(select(Supplier).where(
             Supplier.id == body.supplier_id, Supplier.business_id == business_id,
             Supplier.is_active.is_(True),
@@ -262,6 +264,7 @@ def duplicate_purchase_order(business_id: UUID, order_id: UUID,
     """
     def op():
         _authorized(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="inventory")
         source = session.scalars(select(PurchaseOrder).where(
             PurchaseOrder.id == order_id,
             PurchaseOrder.business_id == business_id,
@@ -371,6 +374,7 @@ def receive_purchase_order(
     def op():
         nonlocal request_hash
         _authorized(session, principal, business_id, owner_only=True)
+        require_feature(session, business_id=business_id, feature_key="inventory")
         po = session.scalars(select(PurchaseOrder).where(
             PurchaseOrder.id == order_id,
             PurchaseOrder.business_id == business_id,
