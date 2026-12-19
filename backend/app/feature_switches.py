@@ -16,11 +16,11 @@ The mechanism:
 - The company-size tier is itself a per-business BusinessSetting
   (``company.size_tier``: small | medium | large), DEFAULT ``small``;
   an unset or unparsable stored value falls back to ``small``.
-- Resolution (``is_feature_enabled``): the per-business override —
-  the BusinessSetting ``<feature>.enabled``, written through the
-  existing generic owner-only PUT /settings/{key} endpoint, exactly
-  like the older switches — WINS when present; otherwise the
-  registry default for the business's size tier applies.
+- Resolution (``is_feature_enabled``): operator kill switch first,
+  then an explicit Platform Admin tenant override, then the active
+  published plan entitlement. Legacy owner-managed BusinessSetting
+  overrides remain available only when no plan assignment governs the
+  tenant; they cannot self-enable a feature excluded by its plan.
 - Kill switch (D7): the operator env var ``FEATURE_<KEY>_KILL``
   (e.g. ``FEATURE_HR_KILL=1``) forces a feature OFF for EVERY
   business, beating the tier default AND the per-business override.
@@ -182,11 +182,13 @@ def company_size_tier(session: Session, *, business_id: UUID) -> str:
 def is_feature_enabled(session: Session, *, business_id: UUID, feature_key: str) -> bool:
     """Resolve one feature for one business.
 
-    Order: the operator kill switch wins over everything (a killed
-    feature is OFF even with a per-business ``true``); then the
-    per-business override (``<feature>.enabled``) wins when it
-    holds a parseable boolean; otherwise the registry default for
-    the business's size tier applies. An unregistered feature key is
+    Order: operator kill switch; explicit Platform Admin tenant
+    override; active published plan entitlement; legacy owner-managed
+    BusinessSetting override only when no plan assignment governs the
+    tenant; then registry default for the business's size tier. This
+    prevents a workspace owner from self-enabling a plan-excluded
+    feature while preserving legacy behavior for unassigned tenants.
+    An unregistered feature key is
     a programming error and raises — a silent default here could
     either hide a paid feature or expose an unfinished one.
     """
@@ -194,13 +196,21 @@ def is_feature_enabled(session: Session, *, business_id: UUID, feature_key: str)
         raise ValueError(f"Unregistered feature key: {feature_key!r}")
     if is_feature_killed(feature_key):
         return False
-    # Platform Admin's explicit tenant override is first; legacy owner-set
-    # BusinessSetting overrides remain honored for backward compatibility.
+    # Only an explicit Platform Admin override may supersede the plan.
     platform_override = tenant_feature_override(
         session, business_id=business_id, feature_key=feature_key
     )
     if platform_override is not None:
         return platform_override
+    # A current assignment (including paused/expired) governs the tenant.
+    # The plan must be checked before legacy owner settings so an owner
+    # cannot grant themselves a feature excluded by the assigned plan.
+    assigned = assigned_plan_feature(
+        session, business_id=business_id, feature_key=feature_key
+    )
+    if assigned is not None:
+        return assigned
+    # Preserve the legacy owner setting only for tenants without a plan.
     raw = _setting(session, business_id=business_id, key=feature_override_key(feature_key))
     if raw is not None:
         value = raw.strip().lower()
@@ -208,11 +218,6 @@ def is_feature_enabled(session: Session, *, business_id: UUID, feature_key: str)
             return True
         if value in _FALSE_VALUES:
             return False
-    assigned = assigned_plan_feature(
-        session, business_id=business_id, feature_key=feature_key
-    )
-    if assigned is not None:
-        return assigned
     tier = company_size_tier(session, business_id=business_id)
     return FEATURE_DEFAULTS[feature_key][tier]
 
