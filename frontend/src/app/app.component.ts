@@ -212,6 +212,7 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
           </div>
         }
 
+        @if (isModuleTabAvailable(tab)) {
         <main class="main" id="main-content" tabindex="-1">
           @if (!isInstalled) {
             <section class="mobile-install-card" [attr.aria-label]="t('ui.m_1ig5s72')">
@@ -1059,6 +1060,13 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
           <footer>{{ t('ui.m_1ajyrpz') }} <span>{{ t('ui.m_1f5dk3e') }}</span></footer>
           }
         </main>
+        } @else {
+          <main class="main" id="main-content" tabindex="-1">
+            <section abaCard class="panel narrow">
+              <aba-state-message kind="info" [description]="t('ui.moduleComingSoon')" />
+            </section>
+          </main>
+        }
         }
       }
       @if (pendingInvoiceVoid) {
@@ -3310,6 +3318,19 @@ export class AppComponent implements OnInit, OnDestroy {
       this.setTab('customers');
       await this.openCustomerStatementById(item.target_id);
     }
+  }
+
+  private featureForTab(tab: Tab): keyof BusinessFeatures['features'] | null {
+    if (tab === 'invoices' || tab === 'recurring') return 'invoices';
+    if (tab === 'products' || tab === 'suppliers' || tab === 'purchases') return 'inventory';
+    if (tab === 'payments' || tab === 'expenses' || tab === 'reports' || tab === 'taxes') return 'accounting';
+    return null;
+  }
+
+  isModuleTabAvailable(tab: Tab): boolean {
+    const feature = this.featureForTab(tab);
+    if (!feature || !this.businessFeatures) return true;
+    return this.businessFeatures.features[feature]?.enabled ?? true;
   }
 
   canAccessTab(tab: Tab): boolean {
