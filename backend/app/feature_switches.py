@@ -94,7 +94,7 @@ from app.platform_plan_resolution import (
 # Configuration keys (BusinessSetting rows, per business).
 COMPANY_SIZE_TIER_KEY = "company.size_tier"
 
-# These three modules were already released before plan entitlements existed.
+# These core modules were already released before plan entitlements existed.
 # Only workspaces explicitly marked by migration 0040 may continue using the
 # legacy owner-managed BusinessSetting fallback.
 LEGACY_CORE_FEATURE_KEYS = frozenset({"invoices", "inventory", "accounting", "catalog"})
