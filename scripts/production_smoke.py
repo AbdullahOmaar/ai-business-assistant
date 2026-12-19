@@ -438,7 +438,10 @@ def run_live(
     id_token = None
     demo_business_id = None
     started = time.monotonic()
-    status, _headers, text, _secs = http("GET", f"{web_base}/runtime-config.json", timeout=timeout)
+    status, _headers, text, _secs = http(
+        "GET", f"{web_base}/runtime-config.json",
+        headers=web_access_headers, timeout=timeout
+    )
     config = _json(text)
     api_key = config.get("firebase", {}).get("apiKey") if isinstance(config, dict) else None
     if api_key:
