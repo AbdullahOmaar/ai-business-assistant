@@ -1074,7 +1074,6 @@ def create_expense(
     reference: str | None = None,
 ) -> Expense:
     _membership(session, principal, business_id)
-    require_feature(session, business_id=business_id, feature_key="accounting")
     if not category.strip() or not description.strip() or amount <= ZERO:
         raise WorkflowError("Expense category, description and positive amount are required")
     currency = currency_code.strip().upper()
