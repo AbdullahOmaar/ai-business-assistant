@@ -327,6 +327,7 @@ def assistant_insights(business_id: UUID,
     """Deterministic, read-only insights grounded in stored data; no external AI call."""
     try:
         membership = _authorized(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="accounting")
         invoice_rows = session.execute(select(
             Invoice.currency_code, func.count(Invoice.id), func.coalesce(func.sum(Invoice.total), 0)
         ).where(Invoice.business_id == business_id, Invoice.status == "issued")
@@ -701,6 +702,7 @@ def report_data_integrity(
     """Read-only OWNER report for legacy invoice/customer and payment-allocation inconsistencies."""
     try:
         authorize_membership(
+        require_feature(session, business_id=business_id, feature_key="accounting")
             session,
             principal=principal,
             business_id=business_id,
