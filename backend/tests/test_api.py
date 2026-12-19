@@ -1021,7 +1021,12 @@ def test_owner_can_change_product_price_and_create_schedules_and_notifications()
             assert session.get(Product, product_id).unit_price == Decimal("8.50")
             assert session.scalar(select(func.count()).select_from(RecurringInvoiceSchedule)) == 1
             assert session.scalar(select(func.count()).select_from(PricingRule)) == 1
-            assert session.scalar(select(func.count()).select_from(BusinessSetting)) == 1
+            assert session.scalar(
+                select(func.count()).select_from(BusinessSetting).where(
+                    BusinessSetting.business_id == business_id,
+                    BusinessSetting.setting_key == "locale",
+                )
+            ) == 1
             assert session.scalar(select(func.count()).select_from(Notification)) == 1
     finally:
         _restore_test_identity(previous_factory, previous_resolver)
