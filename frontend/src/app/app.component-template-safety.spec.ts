@@ -2007,6 +2007,8 @@ test('new tenants retain the basic workspace when plan-controlled modules are of
   assert.match(source, /tab === 'reports' \|\| tab === 'taxes' \|\| tab === 'integrity'\) return \['accounting', 'invoices'\]/);
   assert.match(source, /get disabledModuleTabs/);
   assert.match(source, /statementUnavailable/);
+  assert.match(source, /paymentsAvailable/);
+  assert.match(source, /hasOutstandingBalance\(invoice\) && isModuleTabAvailable\('payments'\)/);
   assert.match(overviewWorkspaceSource, /module-availability-label/);
   assert.match(overviewWorkspaceSource, /isModuleAvailable/);
 
