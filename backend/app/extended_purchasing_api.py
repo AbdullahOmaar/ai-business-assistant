@@ -175,6 +175,7 @@ def report_tax_summary(
     try:
         _authorized(session, principal, business_id)
         require_feature(session, business_id=business_id, feature_key="accounting")
+        require_feature(session, business_id=business_id, feature_key="invoices")
     except AuthorizationError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     if start_date and end_date and start_date > end_date:
