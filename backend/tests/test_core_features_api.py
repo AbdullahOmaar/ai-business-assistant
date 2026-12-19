@@ -50,6 +50,14 @@ def _enable_invoices(client, business_id):
     assert response.status_code == 200, response.text
 
 
+def _enable_inventory(client, business_id):
+    response = client.put(
+        f"/api/v1/businesses/{business_id}/settings/inventory.enabled",
+        json={"setting_value": "true"},
+    )
+    assert response.status_code == 200, response.text
+
+
 def test_create_workspace_assigns_creator_as_owner(configured_client):
     response = configured_client.post("/api/v1/businesses", json={
         "name": "  Test Shop  ", "currency_code": "egp"
