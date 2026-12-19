@@ -50,10 +50,14 @@ jobs:
         with:
           python-version: "3.12"
       - name: Wait for live frontend alias and run read-only production smoke
-        env:
-          EXPECTED_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          expected="${EXPECTED_COMMIT:0:12}"
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            frontend_sha="$(git log -1 --format=%H -- frontend)"
+          else
+            frontend_sha="$GITHUB_SHA"
+          fi
+          expected="${frontend_sha:0:12}"
+          echo "AIBA_EXPECTED_COMMIT=$frontend_sha" >> "$GITHUB_ENV"
           matched=""
           access_headers=()
           if [ -n "${CF_ACCESS_CLIENT_ID:-}" ] || [ -n "${CF_ACCESS_CLIENT_SECRET:-}" ]; then
@@ -86,8 +90,6 @@ jobs:
           npx playwright install --with-deps chromium
       - name: Capture authenticated live screenshots at 390px and 1440px
         working-directory: frontend
-        env:
-          AIBA_EXPECTED_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: node tools/live-release-smoke.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
