@@ -36,7 +36,7 @@ This checklist verifies server-side tenant entitlements and the user-facing disa
 - Product navigation and product data loading depend on `catalog`, not `inventory`.
 - Stock creation fields, movement ledger and stock count UI render only when `inventory` is ON.
 - Product profile stock quantities/status, catalogue stock filters/sorts and stock columns are hidden when `inventory` is OFF; stale stock filter/sort state resets closed.
-- Unknown/unavailable feature snapshots fail closed.
+- Missing entitlement snapshots or missing feature entries fail closed to OFF; optional chaining in templates must handle absent per-feature state safely.
 - Disabled module navigation and direct routes render the shared localized “قريبًا / Coming soon” information state.
 - No raw API exception or deferred-chunk error is exposed as the disabled-module UX.
 
