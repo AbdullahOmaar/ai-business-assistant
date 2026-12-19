@@ -208,7 +208,6 @@ def test_positive_variance_posts_and_feeds_the_next_sale(inventory_acceptance_en
 
 
 
-@pytest.mark.new_tenant
 def test_catalog_can_run_without_inventory_and_cannot_be_self_granted_across_tenants(
     inventory_acceptance_environment,
 ):
@@ -217,8 +216,12 @@ def test_catalog_can_run_without_inventory_and_cannot_be_self_granted_across_ten
     business_id = env["business_id"]
     base = _base(env)
 
-    # New-tenant legacy settings are deliberately ignored: inventory.enabled
-    # does not grant product catalogue access.
+    # Reclassify the fixture workspace as a new tenant after its setup
+    # settings have been written; new tenants cannot self-grant catalog
+    # through either legacy setting.
+    with app.state.session_factory() as session:
+        session.get(Business, UUID(business_id)).legacy_core_access = False
+        session.commit()
     denied = client.post(f"{base}/products", json={
         "name": "Catalog-only product", "unit_price": "12.00",
     })
@@ -301,6 +304,9 @@ def test_catalog_can_run_without_inventory_and_cannot_be_self_granted_across_ten
         "name": "Other isolated tenant", "currency_code": "EGP",
     })
     assert other.status_code == 201, other.text
+    with app.state.session_factory() as session:
+        session.get(Business, UUID(other.json()["id"])).legacy_core_access = False
+        session.commit()
     other_response = client.post(
         f"/api/v1/businesses/{other.json()['id']}/products",
         json={"name": "Must stay closed", "unit_price": "1.00"},
