@@ -130,6 +130,7 @@ def cashbox_balance(business_id: UUID,
     """Current computed balance per currency, with the entry count."""
     try:
         _authorized(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="accounting")
         entries = session.scalars(select(CashboxEntry).where(
             CashboxEntry.business_id == business_id,
         )).all()
@@ -163,6 +164,7 @@ def list_cashbox_entries(business_id: UUID, kind: str | None = Query(default=Non
                          principal: AuthenticatedPrincipal = Depends(get_principal)):
     try:
         _authorized(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="accounting")
         statement = select(CashboxEntry).where(
             CashboxEntry.business_id == business_id,
         )
@@ -244,6 +246,7 @@ def list_cashbox_closings(business_id: UUID,
                           principal: AuthenticatedPrincipal = Depends(get_principal)):
     try:
         _authorized(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="accounting")
         items = session.scalars(select(CashboxClosing).where(
             CashboxClosing.business_id == business_id,
         ).order_by(CashboxClosing.closed_date.desc(), CashboxClosing.id.desc())
