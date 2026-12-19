@@ -519,18 +519,20 @@ def test_migration_0033_upgrade_and_downgrade_sql() -> None:
 # month, unique per business + period). Single head, on top of 0034.
 
 
-def test_migration_0035_is_the_single_head_on_top_of_0034() -> None:
+def test_migration_0039_is_the_single_head_and_preserves_0035_chain() -> None:
     from alembic.config import Config
     from alembic.script import ScriptDirectory
 
     config = Config()
     config.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
     script = ScriptDirectory.from_config(config)
-    # 0039 (tenant identity profiles) sits on top of 0038 platform plans,
-    # so it is the current single head; 0035 keeps its own down_revision.
+    # PLAT-02 must advance the one linear Alembic head from 0038 to 0039.
     assert script.get_heads() == ["0039_tenant_identity_profiles"]
-    revision = script.get_revision("0035_period_locks")
-    assert revision.down_revision == "0034_audit_preparation"
+    identity = script.get_revision("0039_tenant_identity_profiles")
+    assert identity.down_revision == "0038_platform_plan_catalog"
+    # Older ledger history remains attached to the same linear chain.
+    period_locks = script.get_revision("0035_period_locks")
+    assert period_locks.down_revision == "0034_audit_preparation"
 
 
 def test_migration_0035_upgrade_and_downgrade_sql() -> None:
