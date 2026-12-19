@@ -166,7 +166,6 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
                   [class.active]="tab === module.tab" [attr.aria-current]="tab === module.tab ? 'page' : null"
                   (click)="setTab(module.tab)">
                   <span class="nav-icon" aria-hidden="true">{{ module.icon }}</span><span>{{ t(module.titleKey) }}</span>
-                  @if (!isModuleTabAvailable(module.tab)) { <small class="module-coming-soon-label">{{ t(featureResolutionUnavailable ? 'ui.moduleStatusUnavailable' : 'ui.moduleComingSoon') }}</small> }
                 </button>
               }
               <button #mobileMoreTrigger class="nav-item mobile-more" type="button" [class.active]="mobileMoreOpen || isMobileMoreTab(tab)"
