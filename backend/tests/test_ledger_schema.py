@@ -526,9 +526,9 @@ def test_migration_0035_is_the_single_head_on_top_of_0034() -> None:
     config = Config()
     config.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
     script = ScriptDirectory.from_config(config)
-    # 0037 (CSV import idempotency) sits on top of 0036, so 0037 is the
-    # single head; the 0035 revision keeps its own down_revision.
-    assert script.get_heads() == ["0038_platform_plan_catalog"]
+    # 0039 (tenant identity profiles) sits on top of 0038 platform plans,
+    # so it is the current single head; 0035 keeps its own down_revision.
+    assert script.get_heads() == ["0039_tenant_identity_profiles"]
     revision = script.get_revision("0035_period_locks")
     assert revision.down_revision == "0034_audit_preparation"
 
