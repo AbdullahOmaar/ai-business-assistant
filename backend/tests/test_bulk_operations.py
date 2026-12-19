@@ -59,6 +59,11 @@ def _seed(client: TestClient) -> dict:
         "/api/v1/businesses", json={"name": "Bulk Co", "currency_code": "EGP"}
     )
     assert business.status_code == 201, business.text
+    enabled = client.put(
+        f"/api/v1/businesses/{business.json()['id']}/settings/invoices.enabled",
+        json={"setting_value": "true"},
+    )
+    assert enabled.status_code == 200, enabled.text
     base = f"/api/v1/businesses/{business.json()['id']}"
     customer = client.post(f"{base}/customers", json={"name": "Cust One"})
     assert customer.status_code == 201, customer.text
