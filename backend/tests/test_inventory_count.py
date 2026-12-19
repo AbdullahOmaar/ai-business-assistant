@@ -26,6 +26,7 @@ from app.main import app
 from app.models import (
     AuditEvent,
     Base,
+    Business,
     BusinessMembership,
     MembershipRole,
     Product,
@@ -62,6 +63,12 @@ def inventory_environment(monkeypatch):
         created = client.post("/api/v1/businesses", json={"name": "Count test", "currency_code": "EGP"})
         assert created.status_code == 201
         business_id = created.json()["id"]
+        # Tenant A is the enabled legacy fixture; the second tenant created by
+        # the marked isolation test must remain a genuinely new tenant.
+        with app.state.session_factory() as session:
+            business = session.get(Business, UUID(business_id))
+            business.legacy_core_access = True
+            session.commit()
         enabled = client.put(
             f"/api/v1/businesses/{business_id}/settings/inventory.enabled",
             json={"setting_value": "true"},
@@ -436,6 +443,7 @@ def test_inventory_feature_gate_blocks_reads_and_writes_without_side_effects(inv
     assert after == before
 
 
+@pytest.mark.new_tenant
 def test_inventory_http_gate_is_isolated_between_tenants(inventory_environment):
     env = inventory_environment
     client = env["client"]
