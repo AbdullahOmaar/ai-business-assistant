@@ -1015,6 +1015,7 @@ export class PlatformAdminComponent implements OnInit {
       theme_preset: 'modern-hybrid',
       show_platform_name: true,
     };
+    void this.saveTenantIdentity();
   }
 
   async updateBusinessStatus(): Promise<void> {

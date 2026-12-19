@@ -522,6 +522,12 @@ def update_platform_tenant_identity(
         display_name_ar = None
     if display_name_en == "":
         display_name_en = None
+    for display_name in (display_name_ar, display_name_en):
+        if display_name and (
+            "<" in display_name or ">" in display_name
+            or any(ord(char) < 32 or ord(char) == 127 for char in display_name)
+        ):
+            raise HTTPException(status_code=422, detail="Display names must be plain text.")
     try:
         business = session.scalar(select(Business).where(
             Business.id == business_id,
