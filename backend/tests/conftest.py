@@ -96,6 +96,7 @@ def _seed_legacy_core_feature_grants(session, flush_context, instances):
             continue
         if business.id is None:
             business.id = uuid4()
+        business.legacy_core_access = True
         for feature in _LEGACY_CORE_FEATURES:
             key = f"{feature}.enabled"
             if (business.id, key) in pending_settings:
