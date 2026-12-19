@@ -583,6 +583,7 @@ def test_invoice_feature_gate_covers_http_lifecycle_and_tenant_isolation(configu
     _enable_invoices(client, a_id)
     _enable_accounting(client, a_id)
     _enable_invoices(client, b_id)
+    _enable_accounting(client, b_id)
 
     customer_b = client.post(f"/api/v1/businesses/{b_id}/customers", json={
         "name": "Feature Gate Customer",
