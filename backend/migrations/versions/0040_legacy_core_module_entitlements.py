@@ -1,6 +1,6 @@
 """Preserve legacy core module access when plan entitlements are introduced.
 
-Revision ID: 0040_legacy_core_module_entitlements
+Revision ID: 0040_legacy_core_access
 Revises: 0039_tenant_identity_profiles
 
 Existing workspaces without a current platform-plan assignment keep their
@@ -13,7 +13,7 @@ from uuid import uuid4
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0040_legacy_core_module_entitlements"
+revision = "0040_legacy_core_access"
 down_revision = "0039_tenant_identity_profiles"
 branch_labels = None
 depends_on = None
