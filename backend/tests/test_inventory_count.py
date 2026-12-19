@@ -399,6 +399,7 @@ def test_inventory_feature_gate_blocks_reads_and_writes_without_side_effects(inv
             "is_stock_tracked": True, "opening_quantity": "0",
         }),
         client.patch(f"{base}/products/{product['id']}", json={"reorder_point": "5"}),
+        client.delete(f"{base}/products/{product['id']}"),
     ]
     for response in writes:
         assert response.status_code == 422, response.text
