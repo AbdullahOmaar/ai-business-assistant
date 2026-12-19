@@ -4,7 +4,7 @@
 Covered: the size tier defaults to small and falls back to small on
 an unparsable value; registered features default OFF at every tier;
 legacy core-module settings are honored only for migration-grandfathered
-tenants, while new tenants cannot self-enable invoices/inventory/accounting;
+tenants, while new tenants cannot self-enable invoices/inventory/accounting/catalog;
 an unregistered feature key is a programming error (ValueError).
 """
 from __future__ import annotations
