@@ -322,12 +322,15 @@ def _prepare_invoice_lines(
         quantity = Decimal(str(item["quantity"]))
         product_id = UUID(str(item["product_id"])) if item.get("product_id") else None
         if product_id:
+            require_feature(session, business_id=business_id, feature_key="catalog")
             product = session.scalars(select(Product).where(
                 Product.id == product_id, Product.business_id == business_id,
                 Product.is_active.is_(True),
             )).one_or_none()
             if product is None:
                 raise WorkflowError("Invoice product not found in this business")
+            if product.is_stock_tracked:
+                require_feature(session, business_id=business_id, feature_key="inventory")
             requested_unit = str(item.get("unit") or "").strip() or None
             if requested_unit is None or requested_unit == product.unit:
                 sold_unit = None
