@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from app import byok_keys
 from app.core_features_api import _day_bounds
 from app.dependencies import get_principal, get_session
+from app.feature_switches import require_feature
 from app.domain_rules import money
 from app.extended_common import (
     ZERO,
@@ -326,6 +327,7 @@ def approve_purchase_order(business_id: UUID, order_id: UUID,
     """Approve a draft purchase order; only the business owner may authorize it."""
     def op():
         _authorized(session, principal, business_id, owner_only=True)
+        require_feature(session, business_id=business_id, feature_key="inventory")
         po = session.scalars(select(PurchaseOrder).where(
             PurchaseOrder.id == order_id,
             PurchaseOrder.business_id == business_id,
