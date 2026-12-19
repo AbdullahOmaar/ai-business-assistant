@@ -6,7 +6,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.main import app
-from app.models import Base
+from app.models import Base, InvoiceLine
 from app.security import AuthenticatedPrincipal
 
 
@@ -928,7 +928,10 @@ def test_sales_returns_and_credit_notes_are_feature_gated_and_tenant_scoped(conf
     assert invoice.status_code == 201, invoice.text
     issued = client.post(f"{a_base}/invoices/{invoice.json()['id']}/issue", json={})
     assert issued.status_code == 200, issued.text
-    invoice_line_id = invoice.json()["lines"][0]["id"]
+    with app.state.session_factory() as session:
+        invoice_line_id = str(session.query(InvoiceLine).filter_by(
+            invoice_id=invoice.json()["id"],
+        ).one().id)
 
     first_return = client.post(f"{a_base}/sales-returns", json={
         "invoice_id": invoice.json()["id"],
