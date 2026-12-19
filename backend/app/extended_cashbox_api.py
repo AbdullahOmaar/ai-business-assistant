@@ -15,6 +15,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Session
 
 from app.dependencies import get_principal, get_session
+from app.feature_switches import require_feature
 from app.extended_common import (
     ZERO,
     CashboxCloseInput,
@@ -80,6 +81,7 @@ def post_cashbox_entry(business_id: UUID, body: CashboxEntryInput,
     """
     try:
         _authorized(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="accounting")
         if body.kind == "withdrawal":
             balance = _cashbox_balance(
                 _cashbox_entries_for(session, business_id, body.currency_code)
@@ -185,6 +187,7 @@ def close_cashbox(business_id: UUID, body: CashboxCloseInput,
     """
     try:
         _authorized(session, principal, business_id, owner_only=True)
+        require_feature(session, business_id=business_id, feature_key="accounting")
         closed_date = body.closed_date or datetime.now(UTC).date()
         existing = session.scalar(select(CashboxClosing).where(
             CashboxClosing.business_id == business_id,
