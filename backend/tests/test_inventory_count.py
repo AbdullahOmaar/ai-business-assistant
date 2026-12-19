@@ -64,7 +64,7 @@ def inventory_environment(monkeypatch):
             json={"setting_value": "true"},
         )
         assert enabled.status_code == 200, enabled.text
-        with app.state.session_factory() as session
+        with app.state.session_factory() as session:
             session.add(BusinessMembership(
                 business_id=UUID(business_id),
                 user_subject=STAFF, role=MembershipRole.STAFF,
