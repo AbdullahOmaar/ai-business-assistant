@@ -40,15 +40,6 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("business_id", name="uq_platform_tenant_identity_business"),
     )
-    op.create_index(
-        "ix_platform_tenant_identity_profiles_business_id",
-        "platform_tenant_identity_profiles", ["business_id"],
-    )
-
 
 def downgrade() -> None:
-    op.drop_index(
-        "ix_platform_tenant_identity_profiles_business_id",
-        table_name="platform_tenant_identity_profiles",
-    )
     op.drop_table("platform_tenant_identity_profiles")
