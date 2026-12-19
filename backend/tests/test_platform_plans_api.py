@@ -163,6 +163,8 @@ def test_legacy_owner_setting_cannot_enable_a_plan_excluded_feature(plan_admin_e
     with env["factory"]() as session:
         alpha_id = UUID(env["alpha_id"])
         beta_id = UUID(env["beta_id"])
+        # Model Beta as a pre-rollout unassigned workspace, as migration 0040 does.
+        session.get(Business, beta_id).legacy_core_access = True
         # The published plan does not grant invoices. A legacy owner setting
         # must not turn this paid module on for an assigned tenant.
         session.add(BusinessSetting(
