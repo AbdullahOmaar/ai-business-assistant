@@ -16,7 +16,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Session
 
 from app.dependencies import get_principal, get_session
-from app.feature_switches import require_feature
+from app.feature_switches import is_feature_enabled, require_feature
 from app.extended_common import (
     ZERO,
     CustomerPatch,
@@ -139,6 +139,23 @@ def deactivate_customer(business_id: UUID, customer_id: UUID,
     return Response(status_code=204)
 
 
+def _product_dict_with_inventory_visibility(session: Session, business_id: UUID, item: Product) -> dict:
+    row = _dict(item, ("id", "name", "sku", "description", "unit",
+                       "second_unit_name", "conversion_factor", "unit_price",
+                       "reorder_point", "is_stock_tracked", "created_at"))
+    if is_feature_enabled(session, business_id=business_id, feature_key="inventory"):
+        stock = session.scalar(select(func.coalesce(func.sum(StockMovement.quantity_delta), 0)).where(
+            StockMovement.business_id == business_id, StockMovement.product_id == item.id))
+        row["stock_quantity"] = str(stock or ZERO) if item.is_stock_tracked else None
+    else:
+        # Product catalogue remains available while inventory is disabled;
+        # inventory-only state is deliberately not exposed.
+        row["reorder_point"] = None
+        row["is_stock_tracked"] = False
+        row["stock_quantity"] = None
+    return row
+
+
 @router.get("/products")
 def list_products(business_id: UUID, limit: int = Query(default=50, ge=1, le=200),
                   offset: int = Query(default=0, ge=0),
@@ -149,16 +166,7 @@ def list_products(business_id: UUID, limit: int = Query(default=50, ge=1, le=200
         items = session.scalars(select(Product).where(
             Product.business_id == business_id, Product.is_active.is_(True)
         ).order_by(Product.name).offset(offset).limit(limit)).all()
-        result = []
-        for item in items:
-            stock = session.scalar(select(func.coalesce(func.sum(StockMovement.quantity_delta), 0)).where(
-                StockMovement.business_id == business_id, StockMovement.product_id == item.id))
-            row = _dict(item, ("id", "name", "sku", "description", "unit",
-                               "second_unit_name", "conversion_factor", "unit_price",
-                               "reorder_point",
-                               "is_stock_tracked", "created_at"))
-            row["stock_quantity"] = str(stock or ZERO) if item.is_stock_tracked else None
-            result.append(row)
+        return [_product_dict_with_inventory_visibility(session, business_id, item) for item in items]
         return result
     except AuthorizationError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -176,15 +184,7 @@ def get_product(business_id: UUID, product_id: UUID,
         )).one_or_none()
         if item is None:
             raise HTTPException(status_code=404, detail="Product not found")
-        stock = session.scalar(select(func.coalesce(func.sum(StockMovement.quantity_delta), 0)).where(
-            StockMovement.business_id == business_id, StockMovement.product_id == item.id
-        ))
-        row = _dict(item, ("id", "name", "sku", "description", "unit",
-                           "second_unit_name", "conversion_factor", "unit_price",
-                           "reorder_point",
-                           "is_stock_tracked", "created_at"))
-        row["stock_quantity"] = str(stock or ZERO) if item.is_stock_tracked else None
-        return row
+        return _product_dict_with_inventory_visibility(session, business_id, item)
     except AuthorizationError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 
@@ -205,6 +205,8 @@ def patch_product(business_id: UUID, product_id: UUID, body: ProductPatch,
                             "second_unit_name", "conversion_factor", "reorder_point"}
         _authorized(session, principal, business_id,
                     owner_only=bool(sensitive_fields.intersection(changes)))
+        if {"is_stock_tracked", "reorder_point"}.intersection(changes):
+            require_feature(session, business_id=business_id, feature_key="inventory")
         item = session.scalars(select(Product).where(
             Product.id == product_id, Product.business_id == business_id,
             Product.is_active.is_(True),
