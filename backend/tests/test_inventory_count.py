@@ -29,6 +29,10 @@ from app.models import (
     BusinessMembership,
     MembershipRole,
     StockMovement,
+    StockMovementIdempotency,
+    StockCountLine,
+    StockCountSession,
+    StockTransfer,
 )
 from app.security import AuthenticatedPrincipal
 
@@ -297,3 +301,116 @@ def test_brief_uses_per_product_threshold(inventory_environment):
     assert sand["reorder_point"] == "50.000"
     cement = next(row for row in body["low_stock"] if row["name"] == "Cement")
     assert cement["reorder_point"] is None
+
+
+
+def test_inventory_feature_gate_blocks_reads_and_writes_without_side_effects(inventory_environment):
+    env = inventory_environment
+    client = env["client"]
+    base = _base(env)
+    product = _make_product(env, opening="20")
+    count = _open_session(env)
+    assert count.status_code == 201, count.text
+    count_id = count.json()["id"]
+    transfer = client.post(f"{base}/transfers", json={
+        "product_id": product["id"], "quantity": "2",
+        "from_name": "Warehouse", "to_name": "Store",
+    })
+    assert transfer.status_code == 201, transfer.text
+    transfer_id = transfer.json()["id"]
+
+    disabled = client.put(
+        f"{base}/settings/inventory.enabled",
+        json={"setting_value": "false"},
+    )
+    assert disabled.status_code == 200, disabled.text
+
+    with env["engine"].connect() as connection:
+        before = {
+            "movements": connection.execute(select(func.count()).select_from(StockMovement)).scalar_one(),
+            "counts": connection.execute(select(func.count()).select_from(StockCountSession)).scalar_one(),
+            "count_lines": connection.execute(select(func.count()).select_from(StockCountLine)).scalar_one(),
+            "transfers": connection.execute(select(func.count()).select_from(StockTransfer)).scalar_one(),
+            "idempotency": connection.execute(select(func.count()).select_from(StockMovementIdempotency)).scalar_one(),
+            "audit": connection.execute(select(func.count()).select_from(AuditEvent)).scalar_one(),
+        }
+
+    reads = [
+        client.get(f"{base}/count-sessions"),
+        client.get(f"{base}/count-sessions/{count_id}"),
+        client.get(f"{base}/transfers"),
+        client.get(f"{base}/transfers/{transfer_id}"),
+        client.get(f"{base}/low-stock"),
+        client.get(f"{base}/inventory/movements"),
+    ]
+    for response in reads:
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == "Inventory is disabled for this business."
+
+    writes = [
+        client.post(f"{base}/count-sessions", json={}),
+        client.post(f"{base}/count-sessions/{count_id}/count", json={
+            "counts": [{"product_id": product["id"], "counted_quantity": "19"}],
+        }),
+        client.post(f"{base}/count-sessions/{count_id}/close", json={}),
+        client.post(f"{base}/transfers", json={
+            "product_id": product["id"], "quantity": "1",
+            "from_name": "Warehouse", "to_name": "Store",
+        }),
+        client.post(
+            f"{base}/stock-movements",
+            headers={"Idempotency-Key": str(uuid4())},
+            json={"product_id": product["id"], "movement_type": "adjustment",
+                  "quantity_delta": "1", "reason": "disabled gate"},
+        ),
+        client.post(f"{base}/products", json={
+            "name": "Blocked stock product", "unit_price": "2.00",
+            "is_stock_tracked": True, "opening_quantity": "0",
+        }),
+        client.patch(f"{base}/products/{product['id']}", json={"reorder_point": "5"}),
+    ]
+    for response in writes:
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == "Inventory is disabled for this business."
+
+    with env["engine"].connect() as connection:
+        after = {
+            "movements": connection.execute(select(func.count()).select_from(StockMovement)).scalar_one(),
+            "counts": connection.execute(select(func.count()).select_from(StockCountSession)).scalar_one(),
+            "count_lines": connection.execute(select(func.count()).select_from(StockCountLine)).scalar_one(),
+            "transfers": connection.execute(select(func.count()).select_from(StockTransfer)).scalar_one(),
+            "idempotency": connection.execute(select(func.count()).select_from(StockMovementIdempotency)).scalar_one(),
+            "audit": connection.execute(select(func.count()).select_from(AuditEvent)).scalar_one(),
+        }
+    assert after == before
+
+
+def test_inventory_http_gate_is_isolated_between_tenants(inventory_environment):
+    env = inventory_environment
+    client = env["client"]
+    enabled_base = _base(env)
+    product = _make_product(env, opening="7")
+
+    other = client.post("/api/v1/businesses", json={
+        "name": "Inventory disabled tenant", "currency_code": "EGP",
+    })
+    assert other.status_code == 201, other.text
+    disabled_id = other.json()["id"]
+    disabled_base = f"/api/v1/businesses/{disabled_id}"
+
+    assert client.get(f"{enabled_base}/inventory/movements").status_code == 200
+    disabled_reads = [
+        client.get(f"{disabled_base}/inventory/movements"),
+        client.get(f"{disabled_base}/count-sessions"),
+        client.get(f"{disabled_base}/low-stock"),
+    ]
+    for response in disabled_reads:
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == "Inventory is disabled for this business."
+
+    blocked = client.post(f"{disabled_base}/transfers", json={
+        "product_id": product["id"], "quantity": "1",
+        "from_name": "A", "to_name": "B",
+    })
+    assert blocked.status_code == 422
+    assert blocked.json()["detail"] == "Inventory is disabled for this business."
