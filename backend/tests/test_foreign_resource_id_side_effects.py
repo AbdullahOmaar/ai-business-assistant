@@ -46,6 +46,11 @@ def test_foreign_resource_ids_cannot_cross_workflow_boundaries_or_write_rows():
                 json={"setting_value": "true"},
             )
             assert invoices_on.status_code == 200, invoices_on.text
+            inventory_on = client.put(
+                f"{base}/settings/inventory.enabled",
+                json={"setting_value": "true"},
+            )
+            assert inventory_on.status_code == 200, inventory_on.text
 
             customer = client.post(f"{base}/customers", json={"name": f"Customer {suffix}"})
             supplier = client.post(f"{base}/suppliers", json={"name": f"Supplier {suffix}"})
