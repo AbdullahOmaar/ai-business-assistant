@@ -132,6 +132,19 @@
   font-weight: 700;
   line-height: 1.35;
 }
+.workspace-brand-mark {
+  display: inline-grid;
+  width: 20px;
+  height: 20px;
+  margin-inline-end: 5px;
+  place-items: center;
+  border-radius: 6px;
+  background: var(--aba-color-primary-soft, #ecfdf5);
+  color: var(--aba-color-primary-strong, #115e59);
+  font-size: 11px;
+  font-weight: 900;
+  vertical-align: middle;
+}
 .workspace-copy strong {
   display: -webkit-box;
   min-width: 0;
