@@ -1,3 +1,18 @@
+# Current release checkpoint — 2026-12-19 (main `8ca100e394bdfcecd7991cbe249ce349340cc40a`)
+
+This section supersedes older status snapshots below where they conflict. Older entries remain as historical records.
+
+- **#559 — MERGED:** `d9819be568a4b635fdf16e30f034d76a40b2a353` — dynamic plan catalogue and tenant entitlements.
+- **#552 — MERGED:** `8ca100e394bdfcecd7991cbe249ce349340cc40a` — isolated fake Odoo POS cashier-sale capability. The accepted trial boundary is simulation only: no live Odoo/customer instance, cashier, till, payment instrument, settlement, money or real data. `odoo.write.pos.sale` remains OFF by default. Main CI on this SHA passed the full backend regression suite: 1,555 passed / 2 skipped / 0 failed (54 warnings).
+- **Main CI:** [run 50417605855](https://github.com/AbdullahOmaar/ai-business-assistant/actions/runs/50417605855) — SUCCESS, including all-checks-passed.
+- **Stable live acceptance — BLOCKED:** [run 50417606237](https://github.com/AbdullahOmaar/ai-business-assistant/actions/runs/50417606237) failed before screenshot capture. Stable Cloudflare Pages returned HTTP 403; API health/readyz returned 200 but /version remained at `1.17.0 / ca551a202cb0`; demo session returned 200 but no token because the synthetic demo business is missing. No stable-main 390/1440 screenshots exist; #242 remains OPEN.
+- **Cloudflare owner gate:** live-smoke environment received empty `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`. If stable Pages is Access-protected, configure these two GitHub Actions secrets from a Cloudflare Access Service Token; otherwise set the intended stable Pages Access policy for public demo access. Never paste secret values into chat or GitHub comments.
+- **Vercel owner gate:** Vercel connector returned 403 `invalidToken` for the AIBA owner scope; deployment comments record `api-deployments-free-per-day` quota exhaustion. Reconnect the Vercel integration to the account/team that owns `abdullahomarrefaat` projects and wait for the free quota window. No paid upgrade was made. Add the exact Pages origins to the existing API `CORS_ALLOWED_ORIGINS` value and redeploy when the Vercel quota permits; do not use a wildcard.
+- **#242 closure rule:** only close after stable-main exact deployed UI SHA, current API release SHA, successful synthetic demo auth, and visually inspected stable-live screenshots at 390x844 and 1440x900.
+- **PLAT-02 — IN PROGRESS:** one writer branch `aiba/plat-02-tenant-identity`, based on this exact main SHA. Written implementation plan and exact-main audit are recorded on [issue #560](https://github.com/AbdullahOmaar/ai-business-assistant/issues/560). No direct main writes.
+
+---
+
 ## BLOCKED — #242 initial frontend bundle recovery (2026-12-18)
 
 - Branch / writer: aiba/issue-242-initial-bundle-recovery, one writer. Created from main SHA cc0b951f0069adcc1eed11a8912c71a6cc10d056. master/nov-2026-phase-1-runtime-qa is frozen and preserved without deletion or writes; readback SHA 299c0939624640e8ed436244fcc62918e00446c7 unchanged.
