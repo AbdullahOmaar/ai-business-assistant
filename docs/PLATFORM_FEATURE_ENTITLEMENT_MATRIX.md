@@ -34,7 +34,7 @@ Base: `main` at `8ca100e394bdfcecd7991cbe249ce349340cc40a`
 - `inventory` separately protects stock-tracked product creation, stock flags, reorder points, stock movement, counts and transfers.
 - For grandfathered tenants only, an absent `catalog.enabled` setting temporarily inherits their historical `inventory.enabled` grant. An explicit catalog setting wins. New tenants cannot self-grant either key.
 - Product list/detail responses mask stock-only values when inventory is OFF.
-- Product CSV export omits stock-tracking state when inventory is not available; product CSV import requires inventory only when a row requests stock tracking.
+- Product CSV export includes stock-tracking state only when inventory is enabled; product CSV import requires inventory only when a row requests stock tracking.
 
 ## Required regression coverage
 
