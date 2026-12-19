@@ -46,6 +46,11 @@ def _business(client, name):
         "/api/v1/businesses", json={"name": name, "currency_code": "EGP"}
     )
     assert created.status_code == 201, created.text
+    enabled = client.put(
+        f"/api/v1/businesses/{created.json()['id']}/settings/invoices.enabled",
+        json={"setting_value": "true"},
+    )
+    assert enabled.status_code == 200, enabled.text
     return created.json()["id"]
 
 
