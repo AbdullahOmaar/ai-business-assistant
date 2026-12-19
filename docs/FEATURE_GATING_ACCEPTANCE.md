@@ -12,6 +12,7 @@ This checklist verifies server-side tenant entitlements and the user-facing disa
 |---|---:|---:|---:|---|
 | New tenant, no plan | OFF | OFF | OFF | Core workspace works; optional modules remain closed. |
 | Catalogue-only tenant | ON | OFF | OFF | Product metadata CRUD works; stock controls/data remain unavailable. |
+| Inventory grant without catalogue | OFF | ON | OFF | Effective inventory remains OFF; suppliers, purchases and stock routes stay closed. |
 | Stock-enabled tenant | ON | ON | OFF | Product catalogue plus stock movements/counts/transfers work. |
 | Invoice-only tenant | OFF | OFF | ON | Manual invoice lines work; product-linked lines are refused. |
 | Catalogue + invoices | ON | OFF | ON | Non-stock product lines work; tracked product lines are refused. |
@@ -25,7 +26,7 @@ This checklist verifies server-side tenant entitlements and the user-facing disa
 - Published plan assignments and Platform Admin overrides are tenant-scoped.
 - Missing feature rows in an assigned plan resolve OFF.
 - Operator kill switches override all grants.
-- Stock-tracked product creation, stock-only PATCH fields, inventory APIs and tracked invoice lines require `inventory`.
+- Stock-tracked product creation, stock-only PATCH fields, inventory APIs and tracked invoice lines require both `catalog` and `inventory`; inventory resolves OFF without catalog.
 - Product list/detail responses mask stock-only fields when inventory is OFF.
 - CSV preview/import requires `catalog`; rows requesting stock tracking additionally require `inventory`.
 - CSV export includes stock-tracking state only when inventory is ON.
@@ -34,7 +35,7 @@ This checklist verifies server-side tenant entitlements and the user-facing disa
 ## Frontend checks
 
 - Product navigation and product data loading depend on `catalog`, not `inventory`.
-- Stock creation fields, movement ledger and stock count UI render only when `inventory` is ON.
+- Stock creation fields, movement ledger and stock count UI render only when both `catalog` and `inventory` are ON.
 - Product profile stock quantities/status, catalogue stock filters/sorts and stock columns are hidden when `inventory` is OFF; stale stock filter/sort state resets closed.
 - Missing entitlement snapshots or missing feature entries fail closed to OFF; optional chaining in templates must handle absent per-feature state safely.
 - Disabled module navigation and direct routes render the shared localized “قريبًا / Coming soon” information state.
