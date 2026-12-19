@@ -43,6 +43,11 @@ def customer_orders_environment(monkeypatch):
         created = client.post("/api/v1/businesses", json={"name": "Orders test", "currency_code": "EGP"})
         assert created.status_code == 201
         business_id = created.json()["id"]
+        enabled = client.put(
+            f"/api/v1/businesses/{business_id}/settings/invoices.enabled",
+            json={"setting_value": "true"},
+        )
+        assert enabled.status_code == 200, enabled.text
         with app.state.session_factory() as session:
             session.add(BusinessMembership(
                 business_id=UUID(business_id),
