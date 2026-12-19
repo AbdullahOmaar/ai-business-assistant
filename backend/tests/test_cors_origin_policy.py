@@ -31,6 +31,7 @@ def _client(origins: list[str]) -> TestClient:
     )
     return TestClient(app)
 
+
 def test_exact_origins_are_trimmed_and_blanks_dropped() -> None:
     raw = " https://a.example , ,https://b.example/ "
 
@@ -80,7 +81,6 @@ def test_unlisted_origin_preflight_is_refused() -> None:
 
 def test_first_party_cloudflare_origins_are_exact_and_not_a_wildcard(monkeypatch) -> None:
     monkeypatch.delenv("CORS_ALLOWED_ORIGINS", raising=False)
-    monkeypatch.delenv("CORS_ALLOWED_ORIGIN_REGEX", raising=False)
     origins = cors_settings()
 
     stable_demo = "https://ai-business-assistant-web.pages.dev"
@@ -126,7 +126,7 @@ def test_operator_exact_origins_are_merged_without_duplicates(monkeypatch) -> No
         "https://ai-business-assistant-web.pages.dev,https://tenant.example",
     )
     monkeypatch.delenv("CORS_ALLOWED_ORIGIN_REGEX", raising=False)
-    origins, _ = cors_settings()
+    origins = cors_settings()
 
     assert origins.count("https://ai-business-assistant-web.pages.dev") == 1
     assert "https://aiba-platform-tenant-identit.ai-business-assistant-web.pages.dev" in origins
