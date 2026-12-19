@@ -556,6 +556,8 @@ def test_customer_search_matches_name_email_and_phone(configured_client):
 
 
 def test_invoice_feature_gate_covers_http_lifecycle_and_tenant_isolation(configured_client):
+    from uuid import UUID
+    from app.main import app
     from app.models import AuditEvent, Invoice, Payment, PaymentAllocation
 
     client = configured_client
@@ -630,10 +632,11 @@ def test_invoice_feature_gate_covers_http_lifecycle_and_tenant_isolation(configu
         f"/api/v1/businesses/{a_id}/invoices/{enabled_invoice_id}"
     ).status_code == 200
 
+    business_b_uuid = UUID(b_id)
     before = {}
-    with client.app.state.session_factory() as session:
+    with app.state.session_factory() as session:
         before = {
-            "invoices": session.query(Invoice).filter_by(business_id=b_id).count(),
+            "invoices": session.query(Invoice).filter_by(business_id=business_b_uuid).count(),
             "payments": session.query(Payment).filter_by(business_id=b_id).count(),
             "allocations": session.query(PaymentAllocation).filter_by(business_id=b_id).count(),
             "audit": session.query(AuditEvent).filter_by(business_id=b_id).count(),
@@ -681,7 +684,7 @@ def test_invoice_feature_gate_covers_http_lifecycle_and_tenant_isolation(configu
         assert response.status_code == 422, response.text
         assert response.json()["detail"] == "Invoices is disabled for this business."
 
-    with client.app.state.session_factory() as session:
+    with app.state.session_factory() as session:
         after = {
             "invoices": session.query(Invoice).filter_by(business_id=b_id).count(),
             "payments": session.query(Payment).filter_by(business_id=b_id).count(),
