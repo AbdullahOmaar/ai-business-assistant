@@ -2079,6 +2079,10 @@ export class AppComponent implements OnInit, OnDestroy {
     return this.lastErrorKind === 'session-expired' && this.error === this.lastErrorMessage;
   }
 
+  get accessDenied(): boolean {
+    return this.lastErrorKind === 'access-denied' && this.error === this.lastErrorMessage;
+  }
+
   get tenantTheme(): TenantIdentityProfile['theme_preset'] {
     return this.tenantIdentity?.theme_preset || 'modern-hybrid';
   }
@@ -2120,10 +2124,6 @@ export class AppComponent implements OnInit, OnDestroy {
   get showPlatformNameTag(): boolean {
     const profile = this.tenantIdentity;
     return Boolean(profile?.show_platform_name && (profile.display_name_ar || profile.display_name_en));
-  }
-
-  get accessDenied(): boolean {
-    return this.lastErrorKind === 'access-denied' && this.error === this.lastErrorMessage;
   }
 
   retry(): void {
