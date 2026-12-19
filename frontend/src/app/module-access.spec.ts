@@ -65,6 +65,12 @@ test('module entitlements require every source module for aggregate workspaces',
   const catalogOnly = { features: { catalog: { enabled: true }, inventory: { enabled: false } } };
   assert.equal(hasWorkspaceModuleEntitlement('products', catalogOnly), true);
   assert.equal(hasWorkspaceModuleEntitlement('products', { features: { inventory: { enabled: true } } }), false);
+  const inventoryWithoutCatalog = { features: { catalog: { enabled: false }, inventory: { enabled: true } } };
+  assert.equal(hasWorkspaceModuleEntitlement('suppliers', inventoryWithoutCatalog), false);
+  assert.equal(hasWorkspaceModuleEntitlement('purchases', inventoryWithoutCatalog), false);
+  const catalogAndInventory = { features: { catalog: { enabled: true }, inventory: { enabled: true } } };
+  assert.equal(hasWorkspaceModuleEntitlement('suppliers', catalogAndInventory), true);
+  assert.equal(hasWorkspaceModuleEntitlement('purchases', catalogAndInventory), true);
   assert.equal(hasWorkspaceModuleEntitlement('expenses', accountingAndInvoices), true);
 });
 
