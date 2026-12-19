@@ -1252,6 +1252,22 @@ def test_owner_positive_matrix():
                 json={"setting_value": "true"},
             )
             assert switch.status_code == 200, switch.text
+            # Invoice routes in this matrix verify role/tenant authorization,
+            # so enable the feature explicitly rather than relying on its
+            # deliberately closed default.
+            switch = client.put(
+                f"{base}/settings/invoices.enabled",
+                json={"setting_value": "true"},
+            )
+            assert switch.status_code == 200, switch.text
+            # Invoice routes in this matrix verify role/tenant authorization,
+            # so enable the feature explicitly rather than relying on its
+            # deliberately closed default.
+            switch = client.put(
+                f"{base}/settings/invoices.enabled",
+                json={"setting_value": "true"},
+            )
+            assert switch.status_code == 200, switch.text
             customer_id = client.post(f"{base}/customers", json={"name": "Customer A"}).json()["id"]
             supplier_id = client.post(f"{base}/suppliers", json={"name": "Supplier A"}).json()["id"]
             product_id = client.post(
