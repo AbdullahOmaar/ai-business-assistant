@@ -80,6 +80,7 @@ from app.models.sales import (
     SalesReturn,
     SalesReturnLine,
 )
+from app.models.tenant_identity import TenantIdentityProfile
 from app.models.system import (
     AuditEvent,
     BusinessSetting,
@@ -159,6 +160,7 @@ __all__ = [
     "StockTransfer",
     "Supplier",
     "Team",
+    "TenantIdentityProfile",
     "WhatsAppLink",
     "WhatsAppLinkCode",
     "WhatsAppMessage",

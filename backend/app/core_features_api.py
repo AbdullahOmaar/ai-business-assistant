@@ -25,6 +25,7 @@ from app.models import (
     Business,
     BusinessInvitation,
     BusinessMembership,
+    TenantIdentityProfile,
     Expense,
     Invoice,
     MembershipRole,
@@ -96,6 +97,19 @@ class BusinessInvitationCreate(BaseModel):
 class BusinessInvitationAccept(BaseModel):
     model_config = ConfigDict(extra="forbid")
     token: str = Field(min_length=32, max_length=128)
+
+
+def _serialize_tenant_identity_profile(profile: TenantIdentityProfile | None, business: Business) -> dict:
+    return {
+        "business_id": str(business.id),
+        "display_name_ar": profile.display_name_ar if profile else None,
+        "display_name_en": profile.display_name_en if profile else None,
+        "brand_mark": profile.brand_mark if profile else "monogram",
+        "theme_preset": profile.theme_preset if profile else "modern-hybrid",
+        "show_platform_name": bool(profile.show_platform_name) if profile else True,
+        "version": int(profile.version) if profile else 0,
+        "updated_at": profile.updated_at.isoformat() if profile and profile.updated_at else None,
+    }
 
 
 def _serialize_business(item: Business) -> dict:
@@ -705,6 +719,23 @@ def get_business(business_id: UUID, session: Session = Depends(get_session),
     if item is None:
         raise HTTPException(status_code=404, detail="Business not found")
     return _serialize_business(item)
+
+
+@router.get("/businesses/{business_id}/identity")
+def get_business_identity(business_id: UUID, session: Session = Depends(get_session),
+                          principal: AuthenticatedPrincipal = Depends(get_principal)):
+    """Return only the identity profile for a workspace the caller belongs to."""
+    try:
+        _authorize(session, principal, business_id)
+    except AuthorizationError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    business = session.scalar(select(Business).where(
+        Business.id == business_id, Business.is_active.is_(True),
+    )).one_or_none()
+    if business is None:
+        raise HTTPException(status_code=404, detail="Business not found")
+    profile = session.get(TenantIdentityProfile, business_id)
+    return _serialize_tenant_identity_profile(profile, business)
 
 
 @router.post("/businesses/{business_id}/session/active")
