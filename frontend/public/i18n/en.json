@@ -2510,7 +2510,8 @@
         "mcp": "MCP",
         "invoices": "Invoices",
         "inventory": "Inventory",
-        "accounting": "Accounting"
+        "accounting": "Accounting",
+        "catalog": "Product catalog"
       },
       "nav": "Plans",
       "announcement": "Plan and entitlement management"
