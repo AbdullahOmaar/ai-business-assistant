@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.data_exchange import CsvValidationError, parse_import_csv, spreadsheet_safe
 from app.dependencies import get_principal, get_session
-from app.feature_switches import require_feature
+from app.feature_switches import is_feature_enabled, require_feature
 from app.extended_common import (
     ZERO,
     _authorized,
@@ -114,13 +114,17 @@ def export_csv(business_id: UUID, entity_type: str,
                 ) from None
         supported = {
             "customers": ("customers", ("id", "name", "email", "phone", "address", "created_at")),
-            "products": ("products", ("id", "sku", "name", "unit", "unit_price", "created_at")),
+            "products": ("products", ("id", "sku", "name", "unit", "unit_price", "is_stock_tracked", "created_at")),
             "expenses": ("expenses", ("id", "category", "description", "amount", "currency_code", "incurred_at", "vendor_name", "reference")),
         }
         if entity_type not in supported:
             raise HTTPException(status_code=404, detail="Unsupported export entity")
         from app.models import Customer
         _model_name, columns = supported[entity_type]
+        if entity_type == "products" and not is_feature_enabled(
+            session, business_id=business_id, feature_key="inventory"
+        ):
+            columns = tuple(column for column in columns if column != "is_stock_tracked")
         model = {"customers": Customer, "products": Product, "expenses": Expense}[entity_type]
         rows = session.scalars(select(model).where(model.business_id == business_id)).all()
         if wanted_ids is not None:
