@@ -37,6 +37,7 @@ from app.security import (
     AuthenticatedPrincipal,
     AuthorizationError,
 )
+from app.feature_switches import require_feature
 from app.services import WorkflowError
 
 
@@ -47,6 +48,7 @@ def post_recurring_schedule(business_id: UUID, body: ScheduleInput,
     def op():
         # Recurring schedules can trigger future financial documents; OWNER approval is required.
         _authorized(session, principal, business_id, owner_only=True)
+        require_feature(session, business_id=business_id, feature_key="invoices")
         schedule_timezone = _validated_schedule_timezone(body.timezone)
         if body.customer_id is not None:
             # Customer existence is verified separately; it need not already have an invoice.
