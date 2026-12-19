@@ -27,8 +27,8 @@ try {
   // If enabled, exercise the read-only demo sign-in and capture the workspace.
   let authenticated = false;
   let authNote = 'Demo login was not attempted.';
-  const demoButton = page.locator('.demo-login-button');
-  if (await demoButton.isVisible().catch(() => false)) {
+  const demoButton = page.locator('.demo-login-button:visible').first();
+  if (await demoButton.count()) {
     await demoButton.click();
     try {
       await page.locator('.sidebar-nav-scroll').waitFor({ state: 'attached', timeout: 20_000 });
