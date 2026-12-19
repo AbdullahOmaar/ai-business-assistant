@@ -448,3 +448,12 @@ footer span{color:var(--aba-color-nav-muted,#9ca3af)}
   background: var(--surface, #f3f4f6);
   color: var(--muted);
 }
+
+.module-coming-soon-label {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-start: 6px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+}
