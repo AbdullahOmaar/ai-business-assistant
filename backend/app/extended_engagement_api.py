@@ -205,6 +205,13 @@ def delete_setting(business_id: UUID, setting_key: str,
     def op():
         _authorized(session, principal, business_id, owner_only=True)
         safe_key = _validated_setting_key(setting_key)
+        if safe_key in LEGACY_CORE_SETTING_KEYS and not legacy_core_settings_writable(
+            session, business_id=business_id
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Core module entitlements are managed by Platform Admin.",
+            )
         item = session.scalars(select(BusinessSetting).where(
             BusinessSetting.business_id == business_id,
             BusinessSetting.setting_key == safe_key,
