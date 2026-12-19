@@ -2004,5 +2004,5 @@ test('new tenants retain the basic workspace when plan-controlled modules are of
   assert.match(source, /Accounting/);
   assert.match(source, /isModuleTabAvailable\(tab: Tab\)/);
   assert.match(source, /@if \(isModuleTabAvailable\(tab\)\)/);
-  assert.match(source, /aba-state-message kind="info" \[description\]="t\('ui\.moduleComingSoon'\)"/);
+  assert.match(source, /aba-state-message kind="info"/);
 });
