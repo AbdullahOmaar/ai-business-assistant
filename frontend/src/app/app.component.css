@@ -228,6 +228,7 @@ footer span{color:var(--aba-color-nav-muted,#9ca3af)}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
 /* Consistent, data-sized controls and mobile-first business cards. */
     .workspace-bar{display:grid;grid-template-columns:minmax(0,1fr) minmax(180px,260px);align-items:center;gap:12px}
+.workspace-brand-mark{display:inline-grid;place-items:center;width:24px;height:24px;margin-inline-end:7px;border-radius:8px;background:var(--aba-color-primary-soft,#ecfdf5);color:var(--aba-color-primary-strong,#115e59);font-size:12px;font-weight:900;vertical-align:middle}
 .workspace-current{min-width:0}
 .workspace-current strong{overflow-wrap:anywhere}
 .workspace-release-meta-inline{grid-column:1/-1;display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;padding:8px 10px;border-top:1px solid #e5eaf1}
