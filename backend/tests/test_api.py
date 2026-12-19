@@ -118,6 +118,11 @@ def _sales_return_fixture(discount=Decimal("0.00")):
         ))
         session.add(BusinessSetting(
             business_id=business.id,
+            setting_key="invoices.enabled",
+            setting_value="true",
+        ))
+        session.add(BusinessSetting(
+            business_id=business.id,
             setting_key="accounting.enabled",
             setting_value="true",
         ))
