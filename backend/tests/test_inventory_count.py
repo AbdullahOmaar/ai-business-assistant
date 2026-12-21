@@ -388,6 +388,15 @@ def test_inventory_feature_gate_blocks_reads_and_writes_without_side_effects(inv
     exported = client.get(f"{base}/exports/products.csv")
     assert exported.status_code == 200, exported.text
     assert "is_stock_tracked" not in exported.text.splitlines()[0]
+    catalog_import_preview = client.post(
+        f"{base}/imports/products.csv/preview",
+        content="name,unit_price\nCatalog-only import,1.00\n",
+        headers={"Content-Type": "text/csv"},
+    )
+    assert catalog_import_preview.status_code == 200, catalog_import_preview.text
+    assert catalog_import_preview.json()["valid"] is True
+    assert catalog_import_preview.json()["write_performed"] is False
+
     writes = [
         client.post(f"{base}/count-sessions", json={}),
         client.post(f"{base}/count-sessions/{count_id}/count", json={
@@ -421,10 +430,6 @@ def test_inventory_feature_gate_blocks_reads_and_writes_without_side_effects(inv
             "lines": [{"product_id": product["id"], "quantity": "1", "unit_cost": "2"}],
         }),
         client.post(f"{base}/purchase-orders/{count_id}/cancel"),
-        client.post(f"{base}/imports/products.csv/preview", content="name,unit_price\nBlocked import,1.00\n",
-                    headers={"Content-Type": "text/csv"}),
-        client.post(f"{base}/imports/products.csv", content="name,unit_price\nBlocked import,1.00\n",
-                    headers={"Content-Type": "text/csv", "Idempotency-Key": str(uuid4())}),
         client.post(f"{base}/purchase-orders/{count_id}/receive", headers={
             "Idempotency-Key": str(uuid4()),
         }, json={"lines": [{"line_id": str(uuid4()), "quantity": "1"}]}),
