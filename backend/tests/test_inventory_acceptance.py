@@ -288,7 +288,7 @@ def test_catalog_can_run_without_inventory_and_cannot_be_self_granted_across_ten
 
     import_preview = client.post(
         f"{base}/imports/products.csv/preview",
-        content="name,unit_price,is_stock_tracked\\nImported catalog item,4.00,false\\n",
+        content="name,unit_price,is_stock_tracked\nImported catalog item,4.00,false\n",
         headers={"Content-Type": "text/csv"},
     )
     assert import_preview.status_code == 200, import_preview.text
