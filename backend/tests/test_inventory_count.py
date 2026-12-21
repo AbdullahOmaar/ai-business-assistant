@@ -69,6 +69,11 @@ def inventory_environment(monkeypatch):
             business = session.get(Business, UUID(business_id))
             business.legacy_core_access = True
             session.commit()
+        catalog = client.put(
+            f"/api/v1/businesses/{business_id}/settings/catalog.enabled",
+            json={"setting_value": "true"},
+        )
+        assert catalog.status_code == 200, catalog.text
         enabled = client.put(
             f"/api/v1/businesses/{business_id}/settings/inventory.enabled",
             json={"setting_value": "true"},
@@ -471,21 +476,21 @@ def test_inventory_http_gate_is_isolated_between_tenants(inventory_environment):
     ]
     for response in disabled_reads:
         assert response.status_code == 422, response.text
-        assert response.json()["detail"] == "Inventory is disabled for this business."
+        assert response.json()["detail"] == "Product catalog is disabled for this business."
 
     blocked = client.post(f"{disabled_base}/transfers", json={
         "product_id": product["id"], "quantity": "1",
         "from_name": "A", "to_name": "B",
     })
     assert blocked.status_code == 422
-    assert blocked.json()["detail"] == "Inventory is disabled for this business."
+    assert blocked.json()["detail"] == "Product catalog is disabled for this business."
     blocked_product = client.post(f"{disabled_base}/products", json={
         "name": "Tenant B disabled product", "unit_price": "5.00",
     })
     assert blocked_product.status_code == 422
-    assert blocked_product.json()["detail"] == "Inventory is disabled for this business."
+    assert blocked_product.json()["detail"] == "Product catalog is disabled for this business."
     blocked_supplier = client.post(f"{disabled_base}/suppliers", json={
         "name": "Tenant B disabled supplier",
     })
     assert blocked_supplier.status_code == 422
-    assert blocked_supplier.json()["detail"] == "Inventory is disabled for this business."
+    assert blocked_supplier.json()["detail"] == "Product catalog is disabled for this business."

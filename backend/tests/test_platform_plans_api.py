@@ -422,7 +422,7 @@ def test_invoice_inventory_and_accounting_plan_entitlements_are_tenant_scoped(pl
         "plan_key": "operations-plus",
         "name_ar": "تشغيل متقدم",
         "name_en": "Operations Plus",
-        "features": {"invoices": True, "inventory": True, "accounting": True},
+        "features": {"invoices": True, "catalog": True, "inventory": True, "accounting": True},
         "limits": {},
         "reason": "Cover newly manageable module entitlements",
     })

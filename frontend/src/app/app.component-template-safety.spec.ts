@@ -1995,7 +1995,7 @@ test('inline customer, product and invoice workspaces load only after their tab 
 });
 
 test('catalog-only product profile hides stock state when inventory is disabled', () => {
-  assert.match(source, /\[inventoryEnabled\]="businessFeatures\?\.features\.inventory\?\.enabled === true"/);
+  assert.match(source, /\[inventoryEnabled\]="businessFeatures\?\.features\?\.inventory\?\.enabled === true"/);
   assert.match(productWorkspaceSource, /readonly inventoryEnabled = input\(false\)/);
   assert.match(productWorkspaceSource, /\[inventoryEnabled\]="inventoryEnabled\(\)"/);
   assert.match(productProfileSource, /@if \(inventoryEnabled\(\)\)/);
@@ -2036,7 +2036,7 @@ test('new tenants retain the basic workspace when plan-controlled modules are of
   assert.match(source, /aba-state-message kind="info"/);
   assert.match(source, /invoicesEnabled = featureSnapshot\?\.features\.invoices\?\.enabled \?\? false/);
   assert.match(source, /catalogEnabled = featureSnapshot\?\.features\.catalog\?\.enabled \?\? false/);
-  assert.match(source, /@if \(businessFeatures\?\.features\.inventory\?\.enabled === true\)/);
+  assert.match(source, /@if \(businessFeatures\?\.features\?\.inventory\?\.enabled === true\)/);
   assert.match(source, /accountingEnabled = featureSnapshot\?\.features\.accounting\?\.enabled \?\? false/);
   assert.match(source, /featureResolutionUnavailable = featureSnapshot === null/);
   assert.match(source, /featureResolutionUnavailable \?/);

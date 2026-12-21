@@ -251,7 +251,7 @@ def test_catalog_can_run_without_inventory_and_cannot_be_self_granted_across_ten
     product_id = created.json()["id"]
     assert created.json()["is_stock_tracked"] is False
 
-    listed = client.get(f"/api/v1/products?business_id={business_id}")
+    listed = client.get(f"{base}/products")
     assert listed.status_code == 200, listed.text
     assert listed.json()[0]["name"] == "Catalog-only product"
     assert listed.json()[0]["is_stock_tracked"] is False

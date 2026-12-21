@@ -14,7 +14,7 @@ import uuid
 import pytest
 
 pytestmark = pytest.mark.new_tenant
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -56,9 +56,18 @@ def _business(session) -> uuid.UUID:
 
 
 def _set(session, business_id: uuid.UUID, key: str, value: str) -> None:
-    session.add(BusinessSetting(
-        business_id=business_id, setting_key=key, setting_value=value
-    ))
+    existing = session.scalar(
+        select(BusinessSetting).where(
+            BusinessSetting.business_id == business_id,
+            BusinessSetting.setting_key == key,
+        )
+    )
+    if existing is None:
+        session.add(BusinessSetting(
+            business_id=business_id, setting_key=key, setting_value=value
+        ))
+    else:
+        existing.setting_value = value
     session.commit()
 
 
