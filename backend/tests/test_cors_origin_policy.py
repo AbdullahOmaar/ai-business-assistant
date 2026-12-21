@@ -154,5 +154,5 @@ def test_operator_exact_origins_are_merged_without_duplicates(monkeypatch) -> No
     origins = cors_settings()
 
     assert origins.count("https://ai-business-assistant-web.pages.dev") == 1
-    assert "https://aiba-platform-tenant-identit.ai-business-assistant-web.pages.dev" in origins
+    assert "https://aiba-platform-tenant-identit.ai-business-assistant-web.pages.dev" not in origins
     assert "https://tenant.example" in origins
