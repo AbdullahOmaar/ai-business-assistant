@@ -8,7 +8,7 @@ const PREVIEW_ENV_KEYS = [
 
 const CLOUDFLARE_PREVIEW_BRANCH = 'aiba/platform-tenant-identity-theme';
 const CLOUDFLARE_PREVIEW_API_BASE_URL =
-  '/__aiba';
+  'https://ai-business-assistant-api-git-aiba-pl-ca9777-abdullahomarrefaat.vercel.app';
 
 /**
  * The Owner has explicitly classified the current provider-Production runtime as
@@ -53,7 +53,7 @@ export function createPreviewRuntimeConfig(env) {
 
 /**
  * Cloudflare Pages supplies CF_PAGES_BRANCH during its build. Only the one
- * explicitly approved PR branch gets its same-origin Pages Function API route.
+ * explicitly approved PR branch gets its fixed API preview origin.
  * Every other branch, including main and other previews, keeps the checked-in
  * runtime config unchanged. Firebase and monitoring settings are preserved.
  */
