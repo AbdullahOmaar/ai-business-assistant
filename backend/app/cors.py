@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 ORIGINS_ENV = "CORS_ALLOWED_ORIGINS"
 
 # Exact first-party Cloudflare Pages origin used by the stable demo. PR previews
-use a same-origin API proxy and do not require CORS admission.
+# use a same-origin API proxy and do not require CORS admission.
 FIRST_PARTY_EXACT_ORIGINS = (
     "https://ai-business-assistant-web.pages.dev",
 )
@@ -57,6 +57,6 @@ def parse_allowed_origins(raw: str | None) -> list[str]:
 
 
 def cors_settings() -> list[str]:
-    """Read operator exact origins plus the two literal first-party demo origins."""
+    """Read operator exact origins plus the stable first-party demo origin."""
     configured = parse_allowed_origins(os.getenv(ORIGINS_ENV))
     return list(dict.fromkeys((*FIRST_PARTY_EXACT_ORIGINS, *configured)))
