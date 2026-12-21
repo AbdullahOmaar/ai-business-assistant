@@ -449,7 +449,7 @@ def test_inventory_feature_gate_blocks_reads_and_writes_without_side_effects(inv
     })
     assert catalog_product.status_code == 201, catalog_product.text
     assert catalog_product.json()["is_stock_tracked"] is False
-    assert catalog_product.json()["reorder_point"] is None
+    assert "reorder_point" not in catalog_product.json()  # create response omits inventory-only fields
     deactivated = client.delete(f"{base}/products/{product['id']}")
     assert deactivated.status_code == 204, deactivated.text
 
