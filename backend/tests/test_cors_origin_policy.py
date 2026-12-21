@@ -101,21 +101,32 @@ def test_first_party_cloudflare_origins_are_exact_and_not_a_wildcard(monkeypatch
     stable_demo = "https://ai-business-assistant-web.pages.dev"
     branch_preview = "https://aiba-platform-tenant-identit.ai-business-assistant-web.pages.dev"
     assert stable_demo in origins
-    assert branch_preview in origins
+    assert branch_preview not in origins
 
     client = _client(origins)
-    for origin in (stable_demo, branch_preview):
-        for path in ("/version", "/api/v1/demo/session"):
-            response = client.options(
-                path,
-                headers={
-                    "Origin": origin,
-                    "Access-Control-Request-Method": "POST",
-                    "Access-Control-Request-Headers": "content-type",
-                },
-            )
-            assert response.status_code == 200
-            assert response.headers["access-control-allow-origin"] == origin
+    for path in ("/version", "/api/v1/demo/session"):
+        response = client.options(
+            path,
+            headers={
+                "Origin": stable_demo,
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "content-type",
+            },
+        )
+        assert response.status_code == 200
+        assert response.headers["access-control-allow-origin"] == stable_demo
+
+    # PR preview traffic is same-origin through the fixed Pages Function proxy.
+    refused_preview = client.options(
+        "/version",
+        headers={
+            "Origin": branch_preview,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type",
+        },
+    )
+    assert refused_preview.status_code == 400
+    assert "access-control-allow-origin" not in refused_preview.headers
 
     # No sibling Pages preview or lookalike host is implicitly trusted.
     for origin in (
