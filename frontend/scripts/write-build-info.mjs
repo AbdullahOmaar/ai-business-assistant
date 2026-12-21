@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createPreviewRuntimeConfig } from './preview-runtime-config.mjs';
+import { createCloudflarePagesPreviewRuntimeConfig, createPreviewRuntimeConfig } from './preview-runtime-config.mjs';
 
 const frontendRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const packageInfo = JSON.parse(readFileSync(resolve(frontendRoot, 'package.json'), 'utf8'));
@@ -39,7 +39,13 @@ writeFileSync(
 console.log(`UI build metadata: v${buildInfo.version} (${buildInfo.commit})`);
 console.log(`Service worker cache: ${cacheName}`);
 
-const previewRuntimeConfig = createPreviewRuntimeConfig(process.env);
+const checkedInRuntimeConfigPath = resolve(frontendRoot, 'public/runtime-config.json');
+const checkedInRuntimeConfig = JSON.parse(readFileSync(checkedInRuntimeConfigPath, 'utf8'));
+const cloudflarePreviewRuntimeConfig = createCloudflarePagesPreviewRuntimeConfig(
+  process.env,
+  checkedInRuntimeConfig,
+);
+const previewRuntimeConfig = createPreviewRuntimeConfig(process.env) || cloudflarePreviewRuntimeConfig;
 if (previewRuntimeConfig) {
   writeFileSync(
     resolve(frontendRoot, 'public/runtime-config.json'),
