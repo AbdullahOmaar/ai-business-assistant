@@ -6,11 +6,15 @@ const PREVIEW_ENV_KEYS = [
   'ABA_PREVIEW_FIREBASE_APP_ID',
 ];
 
+const CLOUDFLARE_PREVIEW_BRANCH = 'aiba/platform-tenant-identity-theme';
+const CLOUDFLARE_PREVIEW_API_BASE_URL =
+  'https://ai-business-assistant-api-git-aiba-pl-ca9777-abdullahomarrefaat.vercel.app';
+
 /**
  * The Owner has explicitly classified the current provider-Production runtime as
  * synthetic development data. Preview therefore keeps the checked-in shared
  * development runtime config by default, including its current API and Firebase
- * client settings. Complete explicit Preview overrides remain supported.
+ * client settings. Complete explicit Vercel Preview overrides remain supported.
  *
  * This affects only public frontend endpoints/client identifiers. Server secrets
  * remain on the API host; authentication, tenant isolation and audit controls are
@@ -37,12 +41,32 @@ export function createPreviewRuntimeConfig(env) {
   }
 
   return {
-    apiBaseUrl: values.ABA_PREVIEW_API_BASE_URL.replace(/\/+$/, ''),
+    apiBaseUrl: values.ABA_PREVIEW_API_BASE_URL.replace(/\\/+$/, ''),
     firebase: {
       apiKey: values.ABA_PREVIEW_FIREBASE_API_KEY,
       authDomain: values.ABA_PREVIEW_FIREBASE_AUTH_DOMAIN,
       projectId: values.ABA_PREVIEW_FIREBASE_PROJECT_ID,
       appId: values.ABA_PREVIEW_FIREBASE_APP_ID,
     },
+  };
+}
+
+/**
+ * Cloudflare Pages supplies CF_PAGES_BRANCH during its build. Only the one
+ * explicitly approved PR branch gets its matching fixed API preview origin.
+ * Every other branch, including main and other previews, keeps the checked-in
+ * runtime config unchanged. Firebase and monitoring settings are preserved.
+ */
+export function createCloudflarePagesPreviewRuntimeConfig(env, currentConfig) {
+  if (env.CF_PAGES_BRANCH !== CLOUDFLARE_PREVIEW_BRANCH) return null;
+  if (!currentConfig || typeof currentConfig !== 'object' || Array.isArray(currentConfig) ||
+      !currentConfig.firebase || typeof currentConfig.firebase !== 'object' ||
+      Array.isArray(currentConfig.firebase)) {
+    throw new Error('Cloudflare Pages preview requires the existing public Firebase runtime config.');
+  }
+
+  return {
+    ...currentConfig,
+    apiBaseUrl: CLOUDFLARE_PREVIEW_API_BASE_URL,
   };
 }
