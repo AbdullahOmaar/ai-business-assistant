@@ -52,7 +52,9 @@ if (previewRuntimeConfig) {
     `${JSON.stringify(previewRuntimeConfig, null, 2)}\n`,
     'utf8',
   );
-  console.log('Preview runtime config: explicit Preview API/Firebase override written');
+  console.log(cloudflarePreviewRuntimeConfig
+    ? 'Cloudflare PR preview runtime config: same-origin API proxy enabled'
+    : 'Vercel Preview runtime config: explicit API/Firebase overrides written');
 } else if (process.env.VERCEL_ENV === 'preview') {
   console.log('Preview runtime config: keeping the current Owner-authorized development API/Firebase config');
 }
