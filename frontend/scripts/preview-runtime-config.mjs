@@ -53,7 +53,7 @@ export function createPreviewRuntimeConfig(env) {
 
 /**
  * Cloudflare Pages supplies CF_PAGES_BRANCH during its build. Only the one
- * explicitly approved PR branch gets its matching fixed API preview origin.
+ * explicitly approved PR branch gets its same-origin Pages Function API route.
  * Every other branch, including main and other previews, keeps the checked-in
  * runtime config unchanged. Firebase and monitoring settings are preserved.
  */
