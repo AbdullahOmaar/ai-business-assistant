@@ -87,7 +87,7 @@ test('only the exact approved Cloudflare Pages branch receives its fixed API pre
   const result = createCloudflarePagesPreviewRuntimeConfig({
     CF_PAGES_BRANCH: 'aiba/platform-tenant-identity-theme',
   }, existingConfig);
-  assert.equal(result.apiBaseUrl, '/__aiba');
+  assert.equal(result.apiBaseUrl, 'https://ai-business-assistant-api-git-aiba-pl-ca9777-abdullahomarrefaat.vercel.app');
   assert.deepEqual(result.firebase, existingConfig.firebase);
   assert.deepEqual(result.sentry, existingConfig.sentry);
 });
