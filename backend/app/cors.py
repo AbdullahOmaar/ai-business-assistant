@@ -1,6 +1,6 @@
 """Exact-origin CORS policy for the API.
 
-The stable Cloudflare Pages demo is an explicit literal origin. Additional deployment origins are supplied through the operator-owned
+The stable Cloudflare Pages demo and the current PR preview are explicit literal origins. Additional deployment origins are supplied through the operator-owned
 ``CORS_ALLOWED_ORIGINS`` setting as a comma-separated exact-origin list.
 No origin regex, wildcard, suffix match, or scheme relaxation is accepted.
 """
@@ -11,10 +11,10 @@ from urllib.parse import urlsplit
 
 ORIGINS_ENV = "CORS_ALLOWED_ORIGINS"
 
-# Exact first-party Cloudflare Pages origin used by the stable demo. PR previews
-# use a same-origin API proxy and do not require CORS admission.
+# Exact first-party Cloudflare Pages origins used by the stable demo and current PR preview.
 FIRST_PARTY_EXACT_ORIGINS = (
     "https://ai-business-assistant-web.pages.dev",
+    "https://aiba-platform-tenant-identit.ai-business-assistant-web.pages.dev",
 )
 
 
