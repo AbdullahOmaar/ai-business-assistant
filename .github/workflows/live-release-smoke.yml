@@ -35,11 +35,9 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Verify exact source SHA
         run: test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
-      - name: Select Cloudflare branch preview URL
+      - name: Select fixed Cloudflare PR preview URL
         if: github.event_name == 'pull_request'
-        run: |
-          branch_slug="$(printf '%s' "$GITHUB_HEAD_REF" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9-]/-/g' | cut -c1-28)"
-          echo "AIBA_LIVE_WEB_URL=https://${branch_slug}.ai-business-assistant-web.pages.dev" >> "$GITHUB_ENV"
+        run: echo "AIBA_LIVE_WEB_URL=https://aiba-platform-tenant-identit.ai-business-assistant-web.pages.dev" >> "$GITHUB_ENV"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v6.1.0
         with:
           python-version: "3.12"
