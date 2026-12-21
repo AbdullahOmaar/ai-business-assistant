@@ -10,14 +10,6 @@ on:
       - "backend/**"
       - "scripts/production_smoke.py"
       - ".github/workflows/live-release-smoke.yml"
-  workflow_dispatch:
-    inputs:
-      web_url:
-        description: "Exact frontend URL to verify; defaults to the configured live alias."
-        required: false
-        type: string
-        default: ""
-
 permissions:
   contents: read
 
@@ -32,8 +24,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      AIBA_LIVE_WEB_URL: ${{ inputs.web_url || 'https://ai-business-assistant-web.pages.dev' }}
-      AIBA_API_BASE: ${{ vars.AIBA_API_BASE || 'https://ai-business-assistant-api.vercel.app' }}
+      AIBA_LIVE_WEB_URL: https://ai-business-assistant-web.pages.dev
+      # PR browser probes target this branch's fixed Vercel preview; no Access secrets are sent to the API origin.
+      AIBA_API_BASE: ${{ github.event_name == 'pull_request' && 'https://ai-business-assistant-api-git-aiba-pl-ca9777-abdullahomarrefaat.vercel.app' || vars.AIBA_API_BASE || 'https://ai-business-assistant-api.vercel.app' }}
       CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
       CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
     steps:
