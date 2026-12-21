@@ -437,15 +437,21 @@ def test_inventory_feature_gate_blocks_reads_and_writes_without_side_effects(inv
             "name": "Blocked stock product", "unit_price": "2.00",
             "is_stock_tracked": True, "opening_quantity": "0",
         }),
-        client.post(f"{base}/products", json={
-            "name": "Blocked catalogue product", "unit_price": "2.00",
-        }),
         client.patch(f"{base}/products/{product['id']}", json={"reorder_point": "5"}),
-        client.delete(f"{base}/products/{product['id']}"),
     ]
     for response in writes:
         assert response.status_code == 422, response.text
         assert response.json()["detail"] == "Inventory is disabled for this business."
+
+    # The product catalogue remains independently available when inventory is off.
+    catalog_product = client.post(f"{base}/products", json={
+        "name": "Catalog-only product", "unit_price": "2.00",
+    })
+    assert catalog_product.status_code == 201, catalog_product.text
+    assert catalog_product.json()["is_stock_tracked"] is False
+    assert catalog_product.json()["reorder_point"] is None
+    deactivated = client.delete(f"{base}/products/{product['id']}")
+    assert deactivated.status_code == 204, deactivated.text
 
     with env["engine"].connect() as connection:
         after = {
@@ -459,7 +465,10 @@ def test_inventory_feature_gate_blocks_reads_and_writes_without_side_effects(inv
             "suppliers": connection.execute(select(func.count()).select_from(Supplier)).scalar_one(),
             "purchase_orders": connection.execute(select(func.count()).select_from(PurchaseOrder)).scalar_one(),
         }
-    assert after == before
+    expected_after = dict(before)
+    expected_after["products"] += 1  # catalog-only product creation is permitted
+    expected_after["audit"] += 2  # product.created + product.deactivated
+    assert after == expected_after
 
 
 @pytest.mark.new_tenant
