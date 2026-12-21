@@ -15,4 +15,10 @@ COPY alembic.ini .
 
 EXPOSE 8000
 
-CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+# Container liveness is intentionally process-only; /readyz separately verifies
+# PostgreSQL and Firebase identity configuration before traffic is admitted.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \\
+  CMD python -c "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.getenv('PORT', '8000') + '/health', timeout=3)"
+
+# exec replaces the shell so the container runtime can signal Uvicorn directly.
+CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
