@@ -94,14 +94,13 @@ def test_unlisted_origin_preflight_is_refused() -> None:
     assert "access-control-allow-origin" not in refused.headers
 
 
-def test_first_party_cloudflare_origins_are_exact_and_not_a_wildcard(monkeypatch) -> None:
+def test_stable_first_party_cloudflare_origin_is_exact_and_not_a_wildcard(monkeypatch) -> None:
     monkeypatch.delenv("CORS_ALLOWED_ORIGINS", raising=False)
     origins = cors_settings()
 
     stable_demo = "https://ai-business-assistant-web.pages.dev"
-    branch_preview = "https://aiba-platform-tenant-identit.ai-business-assistant-web.pages.dev"
     assert stable_demo in origins
-    assert branch_preview in origins
+    assert "https://aiba-platform-tenant-identit.ai-business-assistant-web.pages.dev" not in origins
 
     client = _client(origins)
     for path in ("/version", "/api/v1/demo/session"):
@@ -116,20 +115,9 @@ def test_first_party_cloudflare_origins_are_exact_and_not_a_wildcard(monkeypatch
         assert response.status_code == 200
         assert response.headers["access-control-allow-origin"] == stable_demo
 
-    for path in ("/version", "/api/v1/demo/session"):
-        preview_response = client.options(
-            path,
-            headers={
-                "Origin": branch_preview,
-                "Access-Control-Request-Method": "POST",
-                "Access-Control-Request-Headers": "content-type",
-            },
-        )
-        assert preview_response.status_code == 200
-        assert preview_response.headers["access-control-allow-origin"] == branch_preview
-
-    # No sibling Pages preview or lookalike host is implicitly trusted.
+    # Sibling Pages previews and lookalike hosts are never implicitly trusted.
     for origin in (
+        "https://aiba-platform-tenant-identit.ai-business-assistant-web.pages.dev",
         "https://another-branch.ai-business-assistant-web.pages.dev",
         "https://ai-business-assistant-web.pages.dev.attacker.example",
         "http://ai-business-assistant-web.pages.dev",
