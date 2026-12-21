@@ -8,7 +8,7 @@ const PREVIEW_ENV_KEYS = [
 
 const CLOUDFLARE_PREVIEW_BRANCH = 'aiba/platform-tenant-identity-theme';
 const CLOUDFLARE_PREVIEW_API_BASE_URL =
-  'https://ai-business-assistant-api-git-aiba-pl-ca9777-abdullahomarrefaat.vercel.app';
+  '/__aiba';
 
 /**
  * The Owner has explicitly classified the current provider-Production runtime as
