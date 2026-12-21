@@ -101,7 +101,7 @@ def test_first_party_cloudflare_origins_are_exact_and_not_a_wildcard(monkeypatch
     stable_demo = "https://ai-business-assistant-web.pages.dev"
     branch_preview = "https://aiba-platform-tenant-identit.ai-business-assistant-web.pages.dev"
     assert stable_demo in origins
-    assert branch_preview not in origins
+    assert branch_preview in origins
 
     client = _client(origins)
     for path in ("/version", "/api/v1/demo/session"):
@@ -116,17 +116,17 @@ def test_first_party_cloudflare_origins_are_exact_and_not_a_wildcard(monkeypatch
         assert response.status_code == 200
         assert response.headers["access-control-allow-origin"] == stable_demo
 
-    # PR preview traffic is same-origin through the fixed Pages Function proxy.
-    refused_preview = client.options(
-        "/version",
-        headers={
-            "Origin": branch_preview,
-            "Access-Control-Request-Method": "POST",
-            "Access-Control-Request-Headers": "content-type",
-        },
-    )
-    assert refused_preview.status_code == 400
-    assert "access-control-allow-origin" not in refused_preview.headers
+    for path in ("/version", "/api/v1/demo/session"):
+        preview_response = client.options(
+            path,
+            headers={
+                "Origin": branch_preview,
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "content-type",
+            },
+        )
+        assert preview_response.status_code == 200
+        assert preview_response.headers["access-control-allow-origin"] == branch_preview
 
     # No sibling Pages preview or lookalike host is implicitly trusted.
     for origin in (
@@ -154,5 +154,5 @@ def test_operator_exact_origins_are_merged_without_duplicates(monkeypatch) -> No
     origins = cors_settings()
 
     assert origins.count("https://ai-business-assistant-web.pages.dev") == 1
-    assert "https://aiba-platform-tenant-identit.ai-business-assistant-web.pages.dev" not in origins
+    assert "https://aiba-platform-tenant-identit.ai-business-assistant-web.pages.dev" in origins
     assert "https://tenant.example" in origins
