@@ -27,8 +27,6 @@ jobs:
       AIBA_LIVE_WEB_URL: https://ai-business-assistant-web.pages.dev
       # PR browser probes target this branch's fixed Vercel preview; no Access secrets are sent to the API origin.
       AIBA_API_BASE: ${{ github.event_name == 'pull_request' && 'https://ai-business-assistant-api-git-aiba-pl-ca9777-abdullahomarrefaat.vercel.app' || vars.AIBA_API_BASE || 'https://ai-business-assistant-api.vercel.app' }}
-      CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
-      CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -51,16 +49,8 @@ jobs:
           expected="${frontend_sha:0:12}"
           echo "AIBA_EXPECTED_COMMIT=$frontend_sha" >> "$GITHUB_ENV"
           matched=""
-          access_headers=()
-          if [ -n "${CF_ACCESS_CLIENT_ID:-}" ] || [ -n "${CF_ACCESS_CLIENT_SECRET:-}" ]; then
-            if [ -z "${CF_ACCESS_CLIENT_ID:-}" ] || [ -z "${CF_ACCESS_CLIENT_SECRET:-}" ]; then
-              echo "::error::Both CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET must be configured together."
-              exit 1
-            fi
-            access_headers=(-H "CF-Access-Client-Id: $CF_ACCESS_CLIENT_ID" -H "CF-Access-Client-Secret: $CF_ACCESS_CLIENT_SECRET")
-          fi
           for attempt in $(seq 1 40); do
-            body="$(curl "${access_headers[@]}" --connect-timeout 5 --max-time 10 -fsS "$AIBA_LIVE_WEB_URL/sw.js?release-check=$RANDOM" 2>/dev/null || true)"
+            body="$(curl --connect-timeout 5 --max-time 10 -fsS "$AIBA_LIVE_WEB_URL/sw.js?release-check=$RANDOM" 2>/dev/null || true)"
             matched="$(printf '%s' "$body" | grep -oE "aba-shell-v[^']+-[a-f0-9]{12}" | tail -n 1 | sed 's/.*-//' || true)"
             if [ "$matched" = "$expected" ]; then break; fi
             sleep 15
