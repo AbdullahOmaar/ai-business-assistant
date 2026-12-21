@@ -1,9 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {
-  createCloudflarePagesPreviewRuntimeConfig,
-  createPreviewRuntimeConfig,
-} from '../../scripts/preview-runtime-config.mjs';
+import { createPreviewRuntimeConfig } from '../../scripts/preview-runtime-config.mjs';
 
 test('non-Preview builds keep the existing runtime config untouched', () => {
   assert.equal(createPreviewRuntimeConfig({ VERCEL_ENV: 'production' }), null);
@@ -70,37 +67,4 @@ test('Preview builds reject invalid or non-HTTPS API URLs', () => {
   };
   assert.throws(() => createPreviewRuntimeConfig(base), /valid HTTPS URL/);
   assert.throws(() => createPreviewRuntimeConfig({...base, ABA_PREVIEW_API_BASE_URL: 'https://user:secret@api.example.test'}), /without embedded credentials/);
-});
-
-const existingConfig = {
-  apiBaseUrl: 'https://ai-business-assistant-api.vercel.app',
-  firebase: {
-    apiKey: 'public-firebase-key',
-    authDomain: 'aiba.firebaseapp.com',
-    projectId: 'aiba',
-    appId: '1:123:web:abc',
-  },
-  sentry: { dsn: 'https://public@example.test/1', environment: 'production' },
-};
-
-test('only the exact approved Cloudflare Pages branch receives its fixed API preview origin', () => {
-  const result = createCloudflarePagesPreviewRuntimeConfig({
-    CF_PAGES_BRANCH: 'aiba/platform-tenant-identity-theme',
-  }, existingConfig);
-  assert.equal(result.apiBaseUrl, 'https://ai-business-assistant-api-git-aiba-pl-ca9777-abdullahomarrefaat.vercel.app');
-  assert.deepEqual(result.firebase, existingConfig.firebase);
-  assert.deepEqual(result.sentry, existingConfig.sentry);
-});
-
-test('Cloudflare main, other branches and lookalike branch names retain existing config', () => {
-  for (const branch of ['main', 'feature/aiba-platform-tenant-identity-theme', 'aiba/platform-tenant-identity-theme-extra', '']) {
-    assert.equal(createCloudflarePagesPreviewRuntimeConfig({ CF_PAGES_BRANCH: branch }, existingConfig), null);
-  }
-});
-
-test('Cloudflare preview refuses malformed existing config instead of replacing Firebase settings', () => {
-  assert.throws(
-    () => createCloudflarePagesPreviewRuntimeConfig({ CF_PAGES_BRANCH: 'aiba/platform-tenant-identity-theme' }, {}),
-    /existing public Firebase runtime config/,
-  );
 });
