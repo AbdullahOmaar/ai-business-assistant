@@ -366,19 +366,28 @@ def test_inventory_feature_gate_blocks_reads_and_writes_without_side_effects(inv
         client.get(f"{base}/purchase-orders/{count_id}"),
         client.get(f"{base}/purchase-orders/{count_id}/receipts"),
         client.get(f"{base}/purchase-orders/{count_id}/activity"),
-        client.get(f"{base}/exports/products.csv"),
     ]
     for response in reads:
         assert response.status_code == 422, response.text
         assert response.json()["detail"] == "Inventory is disabled for this business."
 
-    reads = [
+    catalog_reads = [
         client.get(f"{base}/products"),
         client.get(f"{base}/products/{product['id']}"),
     ]
-    for response in reads:
-        assert response.status_code == 422, response.text
-        assert response.json()["detail"] == "Inventory is disabled for this business."
+    for response in catalog_reads:
+        assert response.status_code == 200, response.text
+        body = response.json()
+        if isinstance(body, list):
+            assert body[0]["stock_quantity"] is None
+            assert body[0]["reorder_point"] is None
+        else:
+            assert body["stock_quantity"] is None
+            assert body["reorder_point"] is None
+
+    exported = client.get(f"{base}/exports/products.csv")
+    assert exported.status_code == 200, exported.text
+    assert "is_stock_tracked" not in exported.text.splitlines()[0]
     writes = [
         client.post(f"{base}/count-sessions", json={}),
         client.post(f"{base}/count-sessions/{count_id}/count", json={
@@ -465,25 +474,28 @@ def test_inventory_http_gate_is_isolated_between_tenants(inventory_environment):
     assert client.get(f"{enabled_base}/inventory/movements").status_code == 200
     assert client.get(f"{enabled_base}/products").status_code == 200
     assert client.get(f"{enabled_base}/suppliers").status_code == 200
-    disabled_reads = [
+    inventory_disabled_reads = [
         client.get(f"{disabled_base}/inventory/movements"),
         client.get(f"{disabled_base}/count-sessions"),
         client.get(f"{disabled_base}/low-stock"),
-        client.get(f"{disabled_base}/products"),
         client.get(f"{disabled_base}/suppliers"),
         client.get(f"{disabled_base}/sales-returns"),
         client.get(f"{disabled_base}/purchase-orders"),
     ]
-    for response in disabled_reads:
+    for response in inventory_disabled_reads:
         assert response.status_code == 422, response.text
-        assert response.json()["detail"] == "Product catalog is disabled for this business."
+        assert response.json()["detail"] == "Inventory is disabled for this business."
+
+    catalog_disabled = client.get(f"{disabled_base}/products")
+    assert catalog_disabled.status_code == 422
+    assert catalog_disabled.json()["detail"] == "Product catalog is disabled for this business."
 
     blocked = client.post(f"{disabled_base}/transfers", json={
         "product_id": product["id"], "quantity": "1",
         "from_name": "A", "to_name": "B",
     })
     assert blocked.status_code == 422
-    assert blocked.json()["detail"] == "Product catalog is disabled for this business."
+    assert blocked.json()["detail"] == "Inventory is disabled for this business."
     blocked_product = client.post(f"{disabled_base}/products", json={
         "name": "Tenant B disabled product", "unit_price": "5.00",
     })
@@ -493,4 +505,4 @@ def test_inventory_http_gate_is_isolated_between_tenants(inventory_environment):
         "name": "Tenant B disabled supplier",
     })
     assert blocked_supplier.status_code == 422
-    assert blocked_supplier.json()["detail"] == "Product catalog is disabled for this business."
+    assert blocked_supplier.json()["detail"] == "Inventory is disabled for this business."

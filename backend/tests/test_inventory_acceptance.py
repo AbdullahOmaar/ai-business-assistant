@@ -258,7 +258,7 @@ def test_catalog_can_run_without_inventory_and_cannot_be_self_granted_across_ten
     assert listed.json()[0]["reorder_point"] is None
     assert listed.json()[0]["stock_quantity"] is None
 
-    renamed = client.patch(f"/api/v1/products/{product_id}?business_id={business_id}", json={"description": "Catalog remains enabled"})
+    renamed = client.patch(f"{base}/products/{product_id}", json={"description": "Catalog remains enabled"})
     assert renamed.status_code == 200, renamed.text
     assert renamed.json()["description"] == "Catalog remains enabled"
 
@@ -271,7 +271,7 @@ def test_catalog_can_run_without_inventory_and_cannot_be_self_granted_across_ten
     })
     assert invoice.status_code == 201, invoice.text
 
-    inventory_write = client.patch(f"/api/v1/products/{product_id}?business_id={business_id}", json={"reorder_point": "5"})
+    inventory_write = client.patch(f"{base}/products/{product_id}", json={"reorder_point": "5"})
     assert inventory_write.status_code == 422
     assert inventory_write.json()["detail"] == "Inventory is disabled for this business."
 
