@@ -35,7 +35,7 @@ SERVICE_CAPS = {"basic": 300, "growth": 1_000, "pro": 2_000}
 OFFER_CAPS = {"basic": 10, "growth": 30, "pro": 60}
 TOP_UP_MESSAGES = 100
 TOP_UP_PRICES_MINOR = {"EGP": 49_000, "SAR": 3_000}
-TRIAL_DAYS = 14
+TRIAL_DAYS = 10
 CATEGORIES = frozenset({"service", "offer"})
 
 
@@ -163,24 +163,27 @@ def _atomic_counter_insert(session: Session, *, business_id: UUID, period_start:
 
 
 def _credit_event(session: Session, *, business_id: UUID, idempotency_key: str, event_type: str, quantity: int, currency_code: str, provider_event_id: str | None = None) -> bool:
-    session.add(WhatsAppCreditEvent(
-        business_id=business_id,
-        idempotency_key=idempotency_key,
-        event_type=event_type,
-        quantity=quantity,
-        currency_code=currency_code,
-        provider_event_id=provider_event_id,
-    ))
-    try:
-        session.flush()
-    except Exception as exc:
-        # A unique-key collision is a replay. Do not swallow unrelated DB errors.
-        from sqlalchemy.exc import IntegrityError
-        if isinstance(exc, IntegrityError):
-            session.rollback()
-            return False
-        raise
-    return True
+    table = WhatsAppCreditEvent.__table__
+    values = {
+        "id": uuid4(),
+        "business_id": business_id,
+        "idempotency_key": idempotency_key,
+        "event_type": event_type,
+        "quantity": quantity,
+        "currency_code": currency_code,
+        "provider_event_id": provider_event_id,
+    }
+    dialect = session.get_bind().dialect.name
+    if dialect == "postgresql":
+        statement = pg_insert(table).values(**values)
+    elif dialect == "sqlite":
+        statement = sqlite_insert(table).values(**values)
+    else:
+        raise RuntimeError("WhatsApp credit events require PostgreSQL or SQLite.")
+    inserted = session.execute(
+        statement.on_conflict_do_nothing().returning(table.c.id)
+    ).scalar_one_or_none()
+    return inserted is not None
 
 
 def apply_verified_top_up(
