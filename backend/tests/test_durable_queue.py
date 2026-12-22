@@ -14,9 +14,8 @@ from app.models import Base, Business, DurableQueueJob, DurableQueueStep
 
 
 @pytest.fixture
-def queue_db():
-    engine = create_engine("sqlite+pysqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    Base.metadata.create_all(engine)
+def queue_db(isolated_test_engine):
+    engine = isolated_test_engine
     with Session(engine) as session:
         tenant_a = Business(name="A", currency_code="EGP")
         tenant_b = Business(name="B", currency_code="EGP")
@@ -25,8 +24,6 @@ def queue_db():
         ids = (tenant_a.id, tenant_b.id)
     try:
         yield engine, ids
-    finally:
-        engine.dispose()
 
 
 def test_enqueue_is_idempotent_and_payload_conflicts_are_rejected(queue_db):

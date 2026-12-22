@@ -12,9 +12,8 @@ from app.models import Base, Business, DurableQueueJob
 
 
 @pytest.fixture
-def worker_db():
-    engine = create_engine("sqlite+pysqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    Base.metadata.create_all(engine)
+def worker_db(isolated_test_engine):
+    engine = isolated_test_engine
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     with Session(engine) as session:
         tenant = Business(name="Worker tenant", currency_code="EGP")
@@ -23,8 +22,6 @@ def worker_db():
         tenant_id = tenant.id
     try:
         yield engine, factory, tenant_id
-    finally:
-        engine.dispose()
 
 
 def test_worker_claims_executes_and_completes_registered_job(worker_db):

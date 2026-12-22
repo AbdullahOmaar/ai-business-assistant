@@ -19,9 +19,8 @@ OTHER = "tenant-copy-other"
 
 
 @pytest.fixture
-def env(monkeypatch):
-    engine = create_engine("sqlite+pysqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    Base.metadata.create_all(engine)
+def env(monkeypatch, isolated_test_engine):
+    engine = isolated_test_engine
     with Session(engine) as session:
         source = Business(name="Template", currency_code="EGP", locale="ar", timezone="Africa/Cairo", contact_email="source@example.invalid", phone="+201000000000", address="private")
         target = Business(name="Blank", currency_code="USD", locale="en", timezone="UTC")
@@ -50,7 +49,6 @@ def env(monkeypatch):
         if old_resolver is None:
             if hasattr(app.state, "principal_resolver"): del app.state.principal_resolver
         else: app.state.principal_resolver = old_resolver
-        engine.dispose()
 
 
 def _body(**overrides):

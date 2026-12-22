@@ -12,12 +12,12 @@ import os
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import event, inspect, select
+from sqlalchemy import create_engine, event, inspect, select, text
 from sqlalchemy.orm import Session as OrmSession
 
 from app import core_features_api
 from app.models import (
-    Business, BusinessSetting, PlatformPlan, PlatformPlanFeature, PlatformPlanLimit,
+    Base, Business, BusinessSetting, PlatformPlan, PlatformPlanFeature, PlatformPlanLimit,
 )
 
 _LEGACY_CORE_FEATURES = ("invoices", "inventory", "accounting", "catalog")
@@ -178,6 +178,49 @@ def _model_legacy_workspaces_explicitly(request, monkeypatch):
     finally:
         _seed_legacy_defaults = previous_legacy
         _seed_default_trial_plan = previous_plan
+
+
+
+
+@pytest.fixture
+def isolated_test_engine():
+    """Give DB integration tests an isolated schema on CI PostgreSQL.
+
+    Local runs fall back to in-memory SQLite. CI's TEST_DATABASE_URL points
+    only at the disposable PostgreSQL service created by the workflow.
+    """
+    test_url = os.environ.get("TEST_DATABASE_URL", "")
+    if test_url.startswith(("postgresql://", "postgresql+")):
+        schema = f"aiba_test_{uuid4().hex}"
+        admin_engine = create_engine(test_url)
+        with admin_engine.begin() as connection:
+            connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+        engine = create_engine(
+            test_url,
+            connect_args={"options": f"-csearch_path={schema}"},
+        )
+        try:
+            Base.metadata.create_all(engine)
+            yield engine
+        finally:
+            engine.dispose()
+            with admin_engine.begin() as connection:
+                connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+            admin_engine.dispose()
+        return
+
+    from sqlalchemy.pool import StaticPool
+
+    engine = create_engine(
+        "sqlite+pysqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    try:
+        Base.metadata.create_all(engine)
+        yield engine
+    finally:
+        engine.dispose()
 
 
 @event.listens_for(OrmSession, "before_flush")
