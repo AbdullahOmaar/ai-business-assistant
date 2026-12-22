@@ -227,6 +227,7 @@ def _send_text(
     if category not in {"service", "offer"}:
         logger.error("WhatsApp send rejected for unsupported category")
         return
+    reservation_key = idempotency_key or f"whatsapp-outbound:{uuid4().hex}"
     try:
         reservation = reserve_message(
             session,
@@ -234,7 +235,7 @@ def _send_text(
             plan_tier=resolve_plan_tier(session, business_id=business_id),
             category=category,
             currency_code=(session.get(Business, business_id).currency_code or "EGP").upper(),
-            idempotency_key=idempotency_key or f"whatsapp-outbound:{uuid4().hex}",
+            idempotency_key=reservation_key,
         )
     except Exception:
         logger.exception("WhatsApp allowance reservation failed for business %s", business_id)
@@ -251,7 +252,7 @@ def _send_text(
         try:
             compensate_failed_send(
                 session, business_id=business_id,
-                idempotency_key=idempotency_key or "",
+                idempotency_key=reservation_key,
             )
         except Exception:
             logger.exception("WhatsApp rejected-send compensation failed for business %s", business_id)
