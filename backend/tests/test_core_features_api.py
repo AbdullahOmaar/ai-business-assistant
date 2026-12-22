@@ -1061,3 +1061,38 @@ def test_sales_returns_and_credit_notes_are_feature_gated_and_tenant_scoped(conf
         assert response.status_code == 422, response.text
         assert response.json()["detail"] == "Accounting is disabled for this business."
 
+
+
+def test_workspace_owner_is_bound_to_verified_principal_not_request_payload(configured_client):
+    """The first owner comes only from the trusted request principal."""
+    rejected = configured_client.post("/api/v1/businesses", json={
+        "name": "Spoofed Owner Workspace",
+        "currency_code": "EGP",
+        "owner_subject": "attacker-selected-subject",
+    })
+    assert rejected.status_code == 422, rejected.text
+
+    created = configured_client.post("/api/v1/businesses", json={
+        "name": "Principal Owned Workspace",
+        "currency_code": "EGP",
+    })
+    assert created.status_code == 201, created.text
+    business_id = created.json()["id"]
+
+    memberships = configured_client.get(
+        f"/api/v1/businesses/{business_id}/memberships"
+    )
+    assert memberships.status_code == 200, memberships.text
+    assert memberships.json() == [{
+        "id": memberships.json()[0]["id"],
+        "user_subject": "workspace-owner",
+        "role": "owner",
+        "created_at": memberships.json()[0]["created_at"],
+    }]
+
+    listed = configured_client.get("/api/v1/businesses")
+    assert listed.status_code == 200, listed.text
+    assert any(
+        item["id"] == business_id and item["role"] == "owner"
+        for item in listed.json()
+    )
