@@ -31,15 +31,13 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-API_BASE = "https://ai-business-assistant-api.vercel.app"
-# Live web origin. Override with AIBA_WEB_BASE or --web when the frontend hostname changes;
-# the legacy alias ai-business-assistant-web.vercel.app is attached to a paused Vercel project
-# and answers 402 DEPLOYMENT_DISABLED, so it cannot be the default.
-WEB_BASE = os.getenv("AIBA_WEB_BASE", "https://ai-business-assistant-web-three.vercel.app")
+API_BASE = os.getenv("AIBA_LIVE_API_URL", "").rstrip("/")
+WEB_BASE = os.getenv("AIBA_LIVE_WEB_URL", "").rstrip("/")
 DEMO_BUSINESS_NAME = "Nile Star Trading Demo"
 
 # version field -> (relative path, extractor)
@@ -275,39 +273,18 @@ def _json(text: str) -> dict | list | None:
     return parsed if isinstance(parsed, (dict, list)) else None
 
 
-def _cloudflare_access_headers() -> tuple[dict[str, str], str]:
-    """Build Pages-only Access headers from optional GitHub Actions secrets."""
-    client_id = os.getenv("CF_ACCESS_CLIENT_ID", "").strip()
-    client_secret = os.getenv("CF_ACCESS_CLIENT_SECRET", "").strip()
-    if not client_id and not client_secret:
-        return {}, "not configured; public Pages access is expected"
-    if not client_id or not client_secret:
-        return {}, "incomplete: both CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET are required"
-    return {
-        "CF-Access-Client-Id": client_id,
-        "CF-Access-Client-Secret": client_secret,
-    }, "configured for Pages requests only"
-
-
 def run_live(
     api_base: str, web_base: str, *, timeout: float = 120.0, skip_write: bool = False
 ) -> SmokeResult:
     """Run the 11 live smoke flows against the production deployments."""
     result = SmokeResult()
-    web_access_headers, web_access_note = _cloudflare_access_headers()
 
     def record(name: str, ok: bool, seconds: float, detail: str) -> None:
         result.flows.append(Flow(name, ok, seconds, detail))
 
     # 1. Web shell + security headers (one response carries both checks).
-    record(
-        "web-access-config",
-        not web_access_note.startswith("incomplete:"),
-        0.0,
-        web_access_note,
-    )
     status, headers, shell_html, secs = http(
-        "GET", f"{web_base}/", headers=web_access_headers, timeout=timeout
+        "GET", f"{web_base}/", timeout=timeout
     )
     expected_headers = {
         "content-security-policy": None,
@@ -538,10 +515,21 @@ def run_live(
     return result
 
 
+def validate_origin(value: str, label: str) -> str:
+    parsed = urlsplit(value)
+    if (parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password
+            or parsed.query or parsed.fragment or parsed.path not in ("", "/")):
+        raise ValueError(f"{label} must be an exact HTTPS origin without credentials or path.")
+    host = parsed.hostname.lower().rstrip(".")
+    if label == "API" and host.endswith((".vercel.app", ".pages.dev")):
+        raise ValueError("Legacy Vercel and Pages preview API hosts are forbidden.")
+    return f"https://{host}"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="AIBA production smoke + release-loop verification (3A-701).")
-    parser.add_argument("--api", default=API_BASE, help="Production API base URL.")
-    parser.add_argument("--web", default=WEB_BASE, help="Production web base URL.")
+    parser.add_argument("--api", default=API_BASE, help="Configured persistent container API origin.")
+    parser.add_argument("--web", default=WEB_BASE, help="Configured persistent production web origin.")
     parser.add_argument("--repo-root", default=None, help="Repo root (default: parent of scripts/).")
     parser.add_argument("--repo-only", action="store_true", help="Only the repo version-chain check (no network).")
     parser.add_argument("--skip-write", action="store_true", help="Skip the demo write cycle (flow 11).")
