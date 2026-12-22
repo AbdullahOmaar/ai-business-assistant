@@ -1,79 +1,44 @@
 # PR #563 — Tenant identity acceptance pack
 
-Snapshot: 2026-12-22 10:55 EET  
+Snapshot: 2026-12-22 11:00 EET  
 Repository: `AbdullahOmaar/ai-business-assistant`  
 PR: `#563` — `aiba/platform-tenant-identity-theme` → `main`  
-Current branch head at this snapshot: `4e064124b16d999b00342a442f67db7fa012871d` (new documentation commit will require its own exact-head verification)
+Candidate code head at snapshot: `0b614b8e70abb86b7035ff3d54e576ef376543be`. A documentation refresh after this snapshot must receive its own exact-head CI verification.
 
-## Written check and plan
+## Written check and execution plan
 
-1. Verify the exact candidate SHA and terminal result of GitHub Actions.
-2. Verify every job, especially the previously running backend regression job, and retain test-result artifact evidence.
-3. Recheck external status contexts independently; a provider check is not a live browser acceptance.
-4. Inventory the live acceptance gaps for authenticated tenant identity, responsive layouts, RTL/LTR, runtime configuration, and deployment provenance.
-5. Record product-policy guardrails without expanding this identity PR into trial, billing, WhatsApp, or provider activation work.
-6. Keep the PR Draft and unmerged until every required external check, Rifaat acceptance, and authenticated live 390×844 / 1440×900 evidence is complete.
+1. Verify the exact PR head, GitHub Actions run, job conclusions, and external status contexts.
+2. Keep results tied to the exact SHA; never carry checks across commits.
+3. Review tenant membership, Platform Admin authorization, immutable/audited writes, and cross-tenant resource boundaries.
+4. Check runtime-config injection using environment-variable names and empty tracked placeholders only. Never copy actual values.
+5. Keep the release blocked until GitHub Actions, Semaphore, Vercel Web/API, Rifaat acceptance, and authenticated live 390×844 and 1440×900 evidence all pass on the final candidate.
+6. Do not make auth rewrites, wildcard CORS changes, preview/CORS workarounds, lockfile hand assembly, or provider/team/account setting changes.
 
-## Exact-candidate CI evidence
+## Exact-head CI history
 
-GitHub Actions run `51013933982` (workflow run #4583) completed `success` on `b3f7a1fc73e337e74296bde0740313aee1db650c`. All selected jobs and `all-checks-passed` succeeded. The WhatsApp policy test commit and acceptance-pack refresh are later commits and are NOT covered by that run. Run `51015466290` (#4584) on the later branch head was cancelled during rapid successive pushes; it is not a pass.
+- Run `51013933982` succeeded on older SHA `b3f7a1fc73e337e74296bde0740313aee1db650c`; it is historical and does not validate later commits.
+- Run `51016666768` ran on `40b974d311374b81f617df1c0feff529266f1fac`. All listed jobs except backend-accounting completed successfully; backend-accounting was cancelled after a subsequent push. It is not a terminal green run.
+- Run `51017370528` was created for the code head `0b614b8e70abb86b7035ff3d54e576ef376543be`; latest poll showed `pending` and no jobs yet. It is not a pass.
+- The new tenant-identity/audit atomicity regression test added in `0b614b8...` has NOT RUN in a completed CI job.
 
-Selected jobs, all successful:
-- `detect-changes`
-- `project-knowledge` (executed; not skipped)
-- `frontend-dependency-audit`
-- `frontend-unit-tests`
-- `answer-eval`
-- `release-chain`
-- `frontend-production-build`
-- `secrets-scan`
-- `backend-container`
-- `backend-dependency-audit`
-- `authenticated-api-smoke`
-- `backend-accounting`
-- `all-checks-passed`
+No current candidate has a fully terminal green GitHub Actions result.
 
-Backend-accounting log evidence:
-- Exact checkout ref: `b2400f6b63579debed6c1f4f4a7e7a1eda5cbb0c`.
-- Disposable PostgreSQL became healthy.
-- Migrations and schema-drift validation completed successfully.
-- Full backend regression: **1,626 passed, 2 skipped, 54 warnings**.
-- Backend pytest artifact: `backend-pytest-results`, artifact ID `17525729443`.
-- The separate changed-backend-test-modules step was skipped after the full backend regression step succeeded.
+## External checks and comparison
 
-## External checks — separate from GitHub Actions
+For code head `0b614b8...`, latest combined commit status:
+- `Vercel – ai-business-assistant-api`: FAILURE; provider target identifies build-rate limit.
+- `Vercel – ai-business-assistant-web`: FAILURE; provider target identifies build-rate limit.
+- `ci/semaphoreci/push: Pipeline`: FAILURE; branch pipeline `c44af2d7-df4c-4368-8e34-1957ce0a3ea2`, workflow `40f403a3-c48d-47d4-bdd2-6f7aa79ddda2`.
 
-Latest combined commit status observed for the candidate SHA:
-- `Vercel – ai-business-assistant-api`: SUCCESS.
-- `Vercel – ai-business-assistant-web`: SUCCESS.
-- `ci/semaphoreci/push: Pipeline`: FAILURE.
+Base/main SHA `8ca100e394bdfcecd7991cbe249ce349340cc40a` also reports Semaphore FAILURE (pipeline `374c3844-d0d2-4dd7-9a33-51a74d14e240`, workflow `9d535859-586e-44f2-aa18-f46fcd3fc2e8`) and Vercel Web/API build-rate-limit failures. This establishes failure statuses on both branch and main, but does NOT prove a common Semaphore root cause.
 
-Semaphore pipeline `49406118-f85b-4a47-a3c8-78f2ccf532d5` remains **FAILURE / root cause UNKNOWN**. The available pipeline UI/API did not provide a readable failed job, block, command output, or exit code. The checked-in Semaphore YAML contains frontend checkout, `npm ci`, and `npm run build`, but that is not evidence that either command caused this failure. Do not guess.
+Semaphore root cause remains **UNKNOWN / UNVERIFIED**. The Semaphore workflow UI and detailed pipeline API were inaccessible through available read-only tools. No failed job, step, command output, or exit code was retrieved. The checked-in YAML contains frontend checkout and build commands; that alone is not evidence of cause. Do not blame any command by inference.
 
-Vercel SUCCESS is provider check status only. It does not prove that the deployed runtime configuration is valid, that the candidate SHA is serving the stable alias, or that an authenticated user journey works.
+A separate GitHub Actions run on main (run `50417605855`) failed its frontend dependency audit. Its actual log shows `npm audit --audit-level=high` exited 1 after reporting seven vulnerabilities (six moderate, one high), including a high-severity `parse5` advisory; `npm ci --no-audit --no-fund` completed. This is a GitHub Actions dependency-audit failure, NOT the Semaphore root cause. No CI-time audit fix was run.
 
-## Live acceptance matrix
+## Runtime configuration — no values
 
-| Acceptance | Status | Evidence required to close |
-|---|---|---|
-| Exact-candidate GitHub Actions | PASS | Run 51011959448 terminal success on candidate SHA |
-| Vercel Web/API status contexts | PASS (check status only) | Separate authenticated browser and deployment-SHA proof still required |
-| Semaphore pipeline | BLOCKED / UNKNOWN | Readable failed-job diagnostics and successful rerun |
-| Stable deployed candidate SHA | NOT RUN | Stable alias reports the exact accepted SHA |
-| Authenticated post-login tenant identity journey | NOT RUN | Real browser journey against the verified deployment |
-| Mobile viewport 390×844 | NOT RUN | Screenshot after login, with no clipping/overflow |
-| Desktop viewport 1440×900 | NOT RUN | Screenshot after login |
-| Arabic RTL and English LTR | NOT RUN | Both locales verified in the same authenticated release |
-| Tenant A/B isolation in live UI | NOT RUN | Synthetic tenants prove no cross-tenant identity read/write |
-| Platform Admin authorization, audit, preview/reset | NOT RUN | Authenticated owner/admin journey and audit evidence |
-| Unreleased feature fallback | NOT RUN | Designed localized «قريبًا / Coming soon», no raw API/deferred-chunk errors |
-| Rifaat explicit acceptance | NOT RECEIVED | Explicit acceptance on the final exact head |
-
-CI's authenticated API smoke is a candidate-container/API test; it is not a substitute for the live post-login browser checks above.
-
-## Runtime configuration handling
-
-Only environment-variable names and placeholder state are recorded here. Never commit or reproduce actual values:
+Tracked `frontend/public/runtime-config.json` was read and contains empty placeholders only. `write-build-info.mjs` uses the following environment-variable names at build time:
 - `AIBA_RUNTIME_API_BASE_URL`
 - `AIBA_RUNTIME_FIREBASE_API_KEY`
 - `AIBA_RUNTIME_FIREBASE_AUTH_DOMAIN`
@@ -82,45 +47,56 @@ Only environment-variable names and placeholder state are recorded here. Never c
 - `AIBA_RUNTIME_SENTRY_DSN`
 - `AIBA_RUNTIME_SENTRY_ENVIRONMENT`
 
-The tracked `frontend/public/runtime-config.json` contains empty placeholders only. `write-build-info.mjs` injects deployment runtime configuration during build from the named environment variables. No direct successful fetch of the current stable web alias's `/runtime-config.json` has been obtained. A historical live smoke run against base `8ca100e...` recorded HTTP 403 on the Pages web shell and service worker, while API health/readiness and API version returned 200; its demo-auth check also failed because token/business were missing. This is historical base-SHA evidence, not a current-head runtime-config fetch. Current runtime-config live injection remains **NOT VERIFIED**. No API keys, Firebase values, Sentry DSNs, tokens, passwords, or OAuth material belong in this document or repository.
+The helper validates an exact HTTPS persistent custom origin and Firebase all-or-none configuration. No current stable deployment fetch of `/runtime-config.json`, deployed SHA proof, or authenticated live browser journey has been obtained. Runtime-config live injection is **NOT RUN / UNVERIFIED**. No actual key, DSN, token, password, or environment value is included here.
 
-## Product-policy guardrails (not implemented by this PR)
+Historical smoke against the base SHA recorded Pages web shell/service-worker HTTP 403 and API health/readiness/version HTTP 200; demo-auth lacked a test token/business. This is historical evidence only, not current-head proof.
 
-- Product direction: one sellable ERP platform; Platform Admin provisions isolated tenant copies with per-copy identity, theme, plan, limits, and entitlements.
-- Trial default: **14 days**, configurable by the administrator per tenant/copy. Never silently substitute a 10-day default. Trial lifecycle work is separate from PR #563.
-- WhatsApp service caps: Basic **300**, Growth **1,000**, Pro **2,000**.
-- WhatsApp offers allowances: Basic **10**, Growth **30**, Pro **60**. Keep offers and service as distinct counters.
-- Top-up pack: **100 units for EGP 490 / SAR 30**.
-- All commercial values are dynamic configuration, not hardcoded policy. No unlimited tier.
-- No real provider activation, outbound sends, payment collection, checkout, or money movement without separate explicit owner approval.
+## Code review and regression evidence
 
-Trial duration is 14 days by default and Platform Admin configurable per tenant/copy; no 10-day value is permitted. `backend/app/whatsapp_billing.py` defines `TRIAL_DAYS = 14`; the platform plan resolver applies tenant override, plan value, then default. This is code-level evidence, not proof of a live tenant configuration.
+- Existing tenant identity API tests use synthetic Alpha/Beta tenants and cover membership-scoped reads, foreign-tenant denial, super-admin-only writes, required audit reason, optimistic version conflict, safe preset validation, and reset-to-default.
+- Existing business boundary tests exercise non-member denials across customers, products, invoices, payments, expenses, reports and feature endpoints; foreign resource IDs are denied without tenant-row or audit side effects.
+- Existing Platform Admin tests cover deny-by-default, role permission matrix, workspace status audit, role grant/revoke audit, audit atomicity and rollback for status/role operations.
+- Added test `test_identity_and_audit_roll_back_together_when_audit_commit_fails` in `backend/tests/test_tenant_identity_profiles_api.py`. It asserts the identity profile and its audit row both remain absent when the audit commit fails. This test is **NOT RUN** until a successful current-head CI job reports it.
+- WhatsApp implementation has dynamic resolution through plan limits and per-tenant overrides, with separate service/offer counters and idempotent reservations. Defaults in code are service 300 / 1,000 / 2,000, offers 10 / 30 / 60, top-up 100, EGP 49,000 minor units / SAR 3,000 minor units, and trial 14 days. A regression test asserts these defaults and that Alpha overrides do not leak to Beta; this test is also NOT RUN on a terminal current-head CI run.
+- Feature registry/plan resolver and acceptance specs define designed localized «قريبًا / Coming soon» states for disabled navigation and direct routes. Rendered authenticated acceptance is NOT RUN.
+- Platform Admin currently has business directory/detail/status, tenant identity editing, plan catalogue/assignment and overrides. No one-click atomic tenant-copy provisioning workflow was found in the reviewed route inventory. Provisioning remains a missing feature; no endpoint was added because its complete lifecycle and security/ownership contract needs a separate scoped design.
 
-## Scope and execution guardrails
+## Product invariants
 
-- One writer, one active branch, branch + PR only; never push directly to `main`.
-- Keep PR #563 Draft, open, unmerged, and undeployed until all release gates pass.
-- Ready-made libraries and shared components first; no duplicate system or feature registry.
+- Multi-tenant SaaS ERP: Platform Admin provisions isolated tenant copies; per-copy identity, theme, plan, features and limits are dynamically administered.
+- Free trial default is **14 days**, configurable per tenant/copy; never 10.
+- WhatsApp service caps: Basic 300 / Growth 1,000 / Pro 2,000.
+- WhatsApp offers allowances: Basic 10 / Growth 30 / Pro 60; separate counter from service.
+- Top-up: 100 units for 490 EGP / 30 SAR.
+- These are dynamic admin defaults/configuration, not per-tenant hardcoded commercial policy. No unlimited tier.
+- No provider activation, outbound messages, payment collection, checkout, upgrades, or money movement.
+
+## Acceptance matrix
+
+| Gate | Status |
+|---|---|
+| Current-head GitHub Actions | PENDING / NOT GREEN |
+| Current-head Semaphore | FAILURE; root cause UNKNOWN |
+| Current-head Vercel API | FAILURE — build-rate limit |
+| Current-head Vercel Web | FAILURE — build-rate limit |
+| Runtime-config fetched from stable live deployment | NOT RUN |
+| Exact deployed candidate SHA | NOT VERIFIED |
+| Authenticated post-login tenant identity journey | NOT RUN |
+| Tenant A/B isolation in live UI | NOT RUN |
+| Arabic RTL / English LTR visual acceptance | NOT RUN |
+| Mobile 390×844 screenshot after login | NOT RUN |
+| Desktop 1440×900 screenshot after login | NOT RUN |
+| «قريبًا» rendered disabled-feature acceptance | NOT RUN |
+| Rifaat explicit acceptance | NOT RECEIVED |
+
+## Execution guardrails
+
+- One writer, one branch, branch + PR only; never push to main.
+- PR #563 stays Draft, open, unmerged and undeployed until every gate passes.
+- Reuse ready-made libraries and shared components.
 - No auth rewrite or wholesale `auth.service.ts` rewrite.
-- No wildcard CORS, speculative preview/CORS patch, CI-time `npm audit fix`, hand-assembled lockfile, or duplicate Dockerfile.
-- Use the existing container backend and managed-PostgreSQL deployment path.
-- No public security-detail comments or issues.
-- Any unreleased capability must show a designed localized «قريبًا / Coming soon» state, never a raw error.
-- Do not claim live, merged, released, or accepted without direct evidence.
-
-## Current code-review findings
-
-- Tenant identity API regression tests include synthetic Alpha/Beta tenants, foreign-tenant read/write denial, platform-super-admin denial, audit reason, optimistic version conflicts, and reset-to-default behavior. Backend-wide suite passed on b3f7a1f; this is CI/API evidence, not authenticated live two-tenant browser proof.
-- WhatsApp billing implementation defines exact defaults: service 300 / 1,000 / 2,000; offers 10 / 30 / 60; top-up 100; EGP 49,000 minor units / SAR 3,000 minor units. Counters are distinct, reservations idempotent, and plan/tenant overrides resolve dynamically. Existing tests exercise caps and PostgreSQL isolation/concurrency. A follow-on test was added to assert the owner defaults and that tenant overrides do not leak to a second tenant; it has NOT RUN on CI yet.
-- Feature gating uses the existing feature registry and plan resolver. `docs/FEATURE_GATING_ACCEPTANCE.md` and `docs/PLATFORM_FEATURE_ENTITLEMENT_MATRIX.md` specify designed localized «قريبًا / Coming soon» for disabled navigation/direct routes and no raw API/deferred-chunk error. Frontend source/tests assert those states; authenticated rendered acceptance remains NOT RUN.
-- Platform Admin currently exposes business directory/detail/status, identity editing, plan catalogue/assignment and overrides. No verified one-click atomic tenant-copy provisioning workflow was found in the reviewed route inventory. Treat that requested provisioning UX/API as a missing feature, not as delivered.
-- The deployment runbook specifies exact CORS origins (no wildcard) and a container backend with PostgreSQL. Do not revive preview/CORS patching or modify paused Vercel team configuration.
-
-## Next independent review order
-
-1. Tenant isolation and server-side authorization/audit invariants.
-2. Runtime configuration and deployment provenance (private review; do not publish sensitive configuration details).
-3. Arabic/English identity consistency, responsive behavior, keyboard/focus, contrast, and reduced motion.
-4. Existing shared-component/library reuse and bundle/performance regression.
-5. API, migration, frontend, and synthetic multi-tenant regression coverage.
-6. Live acceptance at both required viewports after login.
+- No wildcard CORS, speculative preview/CORS patch, CI-time `npm audit fix`, hand-assembled lockfile, duplicate Dockerfile, or paused Vercel team patch.
+- Use container backend + managed PostgreSQL deployment path and exact CORS origins.
+- No public security-detail issue/comment/review.
+- Unlaunched features show designed localized «قريبًا / Coming soon», never raw errors.
+- Never claim live, merged, released, or accepted without direct evidence.
