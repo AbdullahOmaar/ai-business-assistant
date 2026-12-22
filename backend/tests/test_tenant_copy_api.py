@@ -215,3 +215,26 @@ def test_postgres_concurrent_template_provision_retries_create_one_tenant(env):
             AuditEvent.business_id == target_id,
             AuditEvent.action == "business.created_from_template",
         )) == 1
+
+
+def test_tenant_copy_write_requires_owner_membership_in_both_tenants(env):
+    # The caller owns the source but has no membership in the target tenant.
+    with Session(env["engine"]) as session:
+        target_owner = session.scalar(select(BusinessMembership).where(
+            BusinessMembership.business_id == UUID(env["target"]),
+            BusinessMembership.user_subject == OWNER,
+            BusinessMembership.role == MembershipRole.OWNER,
+        ))
+        assert target_owner is not None
+        session.delete(target_owner)
+        session.commit()
+
+    response = env["client"].post(
+        f"/api/v1/businesses/{env['source']}/copy-to/{env['target']}",
+        json=_body(idempotency_key="cross-tenant-write-denied-0001"),
+    )
+    assert response.status_code == 403
+    with Session(env["engine"]) as session:
+        target = session.get(Business, UUID(env["target"]))
+        assert target.name == "Blank"
+        assert session.scalar(select(func.count(TenantCopyOperation.id))) == 0

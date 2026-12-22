@@ -121,3 +121,50 @@ def test_postgres_concurrent_enqueue_retries_return_one_idempotent_job(queue_db)
                 payload={"message": "different request"},
                 idempotency_key=key,
             )
+
+
+def test_queue_claim_and_lease_mutations_are_tenant_isolated(queue_db):
+    engine, (tenant_a, tenant_b) = queue_db
+    now = datetime.now(UTC)
+    with Session(engine) as session:
+        job = enqueue_job(
+            session, business_id=tenant_a, job_type="tenant-private",
+            payload={"value": "synthetic"}, idempotency_key="tenant-private-job-0001",
+            run_after=now,
+        )
+        session.commit()
+
+        # A different tenant cannot claim a job even when it is the only
+        # eligible queue row.
+        assert claim_next_job(
+            session, business_id=tenant_b, worker_id="tenant-b-worker",
+            lease_seconds=30, now=now,
+        ) is None
+        session.commit()
+
+        claimed = claim_next_job(
+            session, business_id=tenant_a, worker_id="tenant-a-worker",
+            lease_seconds=30, now=now,
+        )
+        assert claimed is not None and claimed.id == job.id
+        session.commit()
+
+        with pytest.raises(QueueLeaseLost):
+            complete_job(
+                session, business_id=tenant_b, job_id=job.id,
+                worker_id="tenant-a-worker", now=now,
+            )
+        with pytest.raises(QueueLeaseLost):
+            record_step_result(
+                session, business_id=tenant_b, job_id=job.id,
+                worker_id="tenant-a-worker", step_key="cross-tenant-step",
+                input_fingerprint="c" * 64, result={"should_not_write": True},
+                now=now,
+            )
+        session.rollback()
+
+        stored = session.get(DurableQueueJob, job.id)
+        assert stored.business_id == tenant_a
+        assert stored.status == "leased"
+        assert stored.lease_owner == "tenant-a-worker"
+        assert session.query(DurableQueueStep).count() == 0
