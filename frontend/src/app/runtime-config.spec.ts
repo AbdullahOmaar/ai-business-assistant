@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { validateRuntimeConfig } from './runtime-config.ts';
+import { isRuntimeConfigConfigured, validateRuntimeConfig } from './runtime-config.ts';
 
 const completeConfig = {
   apiBaseUrl: 'https://api.example.test',
@@ -148,4 +148,20 @@ test('accepts absolute HTTP and HTTPS API origins', () => {
     'https://api.example.test');
   assert.equal(validateRuntimeConfig({ apiBaseUrl: 'http://localhost:8000' }).apiBaseUrl,
     'http://localhost:8000');
+});
+
+
+test('runtime readiness requires API URL and all Firebase web-app fields', () => {
+  assert.equal(isRuntimeConfigConfigured(validateRuntimeConfig(completeConfig)), true);
+  assert.equal(isRuntimeConfigConfigured(validateRuntimeConfig({})), false);
+  assert.equal(isRuntimeConfigConfigured(validateRuntimeConfig({
+    ...completeConfig,
+    apiBaseUrl: '',
+  })), false);
+
+  for (const field of ['apiKey', 'authDomain', 'projectId', 'appId']) {
+    const config = structuredClone(completeConfig);
+    config.firebase[field as keyof typeof config.firebase] = '';
+    assert.equal(isRuntimeConfigConfigured(validateRuntimeConfig(config)), false, field);
+  }
 });
