@@ -264,7 +264,7 @@ export interface PlatformRoleAuditEventPage {
 
 export interface PlatformPlan {
   id: string; plan_key: string; version: number; name_ar: string; name_en: string;
-  status: 'draft' | 'published' | 'retired'; price_amount: string | null; currency_code: string | null;
+  status: 'draft' | 'published' | 'retired'; is_default_trial: boolean; price_amount: string | null; currency_code: string | null;
   features: Record<string, boolean>; limits: Record<string, number>;
   published_at: string | null; created_at: string | null; updated_at: string | null;
 }
@@ -733,6 +733,12 @@ export class ApiService {
   platformPublishPlan(planId: string, reason: string): Promise<PlatformPlan> {
     return this.request<PlatformPlan>(
       `/api/v1/platform-admin/plans/${encodeURIComponent(planId)}/publish`, 'POST', { reason }
+    );
+  }
+
+  platformSetDefaultTrialPlan(planId: string, reason: string): Promise<PlatformPlan> {
+    return this.request<PlatformPlan>(
+      `/api/v1/platform-admin/plans/${encodeURIComponent(planId)}/default-trial`, 'POST', { reason }
     );
   }
 
