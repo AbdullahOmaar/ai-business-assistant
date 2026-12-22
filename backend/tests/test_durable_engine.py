@@ -492,6 +492,21 @@ def test_tenant_isolation_across_replay(env):
     run = _start(env, env["b_id"])
     parked = _wait_for_run(client, env["b_id"], run["id"], "waiting_for_approval")
     draft = parked["result"]
+    # While B's workflow is parked for approval, A must not read or
+    # approve it even when given B's run id and B's explicit route.
+    env["as_user"](OWNER_A)
+    cross_read = client.get(
+        f"/api/v1/businesses/{env['b_id']}/durable-runs/{run['id']}"
+    )
+    assert cross_read.status_code == 403, cross_read.text
+    cross_approve = client.post(
+        f"/api/v1/businesses/{env['b_id']}/durable-runs/{run['id']}/approve",
+        json={"decision": "approved"},
+    )
+    assert cross_approve.status_code == 403, cross_approve.text
+    # Return to B's owner; the replay remains bound to B and can be
+    # approved only in B's authenticated tenant context.
+    env["as_user"](OWNER_B)
     # Only B's books: no trace of A's 1600/200/1000.
     assert draft["sales"]["EGP"]["total"] == "7000.00"
     assert draft["expenses"]["EGP"]["total"] == "3000.00"
