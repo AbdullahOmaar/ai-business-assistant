@@ -203,7 +203,7 @@ def test_assigned_legacy_tenant_cannot_write_core_module_settings(plan_admin_env
             session, business_id=alpha_id, feature_key="invoices"
         ) is False
 
-    env["subject"]["value"] = OWNER_SUBJECT
+    env["subject"]["value"] = env["owner_subject"]
     updated = client.put(
         f"/api/v1/businesses/{alpha_id}/settings/invoices.enabled",
         json={"setting_value": "true"},
@@ -529,10 +529,6 @@ def test_whatsapp_admin_limits_are_dynamic_and_isolated_per_copy(plan_admin_envi
         assert len(audit) == len(changes)
         assert all(event.actor_subject == env["subject"]["value"] for event in audit)
 
-    denied = client.put(
-        f"/api/v1/platform-admin/businesses/{beta_id}/limit-overrides/whatsapp.trial_days",
-        json={"value": 22, "reason": "Synthetic owner must not mutate platform limits"},
-    )
     env["subject"]["value"] = env["owner_subject"]
     denied = client.put(
         f"/api/v1/platform-admin/businesses/{beta_id}/limit-overrides/whatsapp.trial_days",
