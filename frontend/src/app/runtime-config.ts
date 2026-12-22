@@ -46,6 +46,17 @@ function validatedApiBaseUrl(value: unknown): string {
  * Missing/null public settings normalize to empty strings so the UI can show its
  * explicit setup-required screen. Invalid shapes fail closed with a safe message.
  */
+/** Runtime is ready only when the API and every Firebase setting are explicit. */
+export function isRuntimeConfigConfigured(config: RuntimeConfig): boolean {
+  return Boolean(
+    config.apiBaseUrl &&
+    config.firebase.apiKey &&
+    config.firebase.authDomain &&
+    config.firebase.projectId &&
+    config.firebase.appId
+  );
+}
+
 export function validateRuntimeConfig(value: unknown): RuntimeConfig {
   if (!isRecord(value)) {
     throw new Error('Runtime configuration is invalid.');
