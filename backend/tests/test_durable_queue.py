@@ -168,3 +168,89 @@ def test_queue_claim_and_lease_mutations_are_tenant_isolated(queue_db):
         assert stored.status == "leased"
         assert stored.lease_owner == "tenant-a-worker"
         assert session.query(DurableQueueStep).count() == 0
+
+
+def test_postgres_concurrent_claim_returns_one_lease_for_one_job(queue_db):
+    engine, (tenant_a, _) = queue_db
+    if engine.dialect.name != "postgresql":
+        pytest.skip("PostgreSQL is required to verify concurrent SKIP LOCKED claims.")
+
+    now = datetime.now(UTC)
+    with Session(engine) as session:
+        job = enqueue_job(
+            session, business_id=tenant_a, job_type="single-claim",
+            payload={"value": "synthetic"}, idempotency_key="single-claim-job-key-0001",
+            run_after=now,
+        )
+        job_id = job.id
+        session.commit()
+
+    worker_count = 8
+    barrier = Barrier(worker_count)
+
+    def claim_once(index):
+        barrier.wait(timeout=15)
+        with Session(engine) as session:
+            claimed = claim_next_job(
+                session, business_id=tenant_a, worker_id=f"claim-worker-{index}",
+                lease_seconds=30, now=now,
+            )
+            claimed_id = claimed.id if claimed is not None else None
+            session.commit()
+            return claimed_id
+
+    with ThreadPoolExecutor(max_workers=worker_count) as pool:
+        claimed_ids = list(pool.map(claim_once, range(worker_count)))
+
+    assert claimed_ids.count(job_id) == 1
+    assert claimed_ids.count(None) == worker_count - 1
+    with Session(engine) as session:
+        stored = session.get(DurableQueueJob, job_id)
+        assert stored.status == "leased"
+        assert stored.attempts == 1
+        assert stored.lease_owner in {f"claim-worker-{index}" for index in range(worker_count)}
+
+
+def test_postgres_concurrent_expired_lease_recovery_requeues_once(queue_db):
+    engine, (tenant_a, _) = queue_db
+    if engine.dialect.name != "postgresql":
+        pytest.skip("PostgreSQL is required to verify concurrent expired-lease recovery.")
+
+    now = datetime.now(UTC)
+    with Session(engine) as session:
+        job = enqueue_job(
+            session, business_id=tenant_a, job_type="recover-once",
+            payload={"value": "synthetic"}, idempotency_key="recover-once-job-key-0001",
+            run_after=now, max_attempts=3,
+        )
+        job_id = job.id
+        session.commit()
+        claimed = claim_next_job(
+            session, business_id=tenant_a, worker_id="expired-worker",
+            lease_seconds=5, now=now,
+        )
+        assert claimed is not None and claimed.id == job_id
+        session.commit()
+
+    worker_count = 8
+    barrier = Barrier(worker_count)
+    expired_at = now + timedelta(seconds=6)
+
+    def recover_once(_index):
+        barrier.wait(timeout=15)
+        with Session(engine) as session:
+            stats = recover_expired_jobs(session, business_id=tenant_a, now=expired_at)
+            session.commit()
+            return stats
+
+    with ThreadPoolExecutor(max_workers=worker_count) as pool:
+        results = list(pool.map(recover_once, range(worker_count)))
+
+    assert sum(item["requeued"] for item in results) == 1
+    assert sum(item["failed"] for item in results) == 0
+    with Session(engine) as session:
+        stored = session.get(DurableQueueJob, job_id)
+        assert stored.status == "queued"
+        assert stored.lease_owner is None
+        assert stored.lease_expires_at is None
+        assert stored.attempts == 1

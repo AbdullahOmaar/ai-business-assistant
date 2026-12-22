@@ -238,3 +238,39 @@ def test_tenant_copy_write_requires_owner_membership_in_both_tenants(env):
         target = session.get(Business, UUID(env["target"]))
         assert target.name == "Blank"
         assert session.scalar(select(func.count(TenantCopyOperation.id))) == 0
+
+
+def test_postgres_concurrent_copy_to_retries_apply_one_copy_and_audit(env):
+    engine = env["engine"]
+    if engine.dialect.name != "postgresql":
+        pytest.skip("PostgreSQL is required to verify concurrent copy-to serialization.")
+
+    url = f"/api/v1/businesses/{env['source']}/copy-to/{env['target']}"
+    worker_count = 2
+    barrier = Barrier(worker_count)
+
+    def copy_once(_index):
+        barrier.wait(timeout=15)
+        response = env["client"].post(url, json=_body())
+        return response.status_code, response.json()
+
+    with ThreadPoolExecutor(max_workers=worker_count) as pool:
+        results = list(pool.map(copy_once, range(worker_count)))
+
+    assert [status for status, _body_result in results] == [200, 200]
+    assert sorted(body["idempotent_replay"] for _status, body in results) == [False, True]
+    operation_ids = {body["operation_id"] for _status, body in results}
+    assert len(operation_ids) == 1
+    operation_id = next(iter(operation_ids))
+
+    with Session(engine) as session:
+        assert session.scalar(select(func.count(TenantCopyOperation.id)).where(
+            TenantCopyOperation.source_business_id == UUID(env["source"]),
+            TenantCopyOperation.target_business_id == UUID(env["target"]),
+        )) == 1
+        actions = set(session.scalars(select(AuditEvent.action).where(
+            AuditEvent.target_id == operation_id,
+        )).all())
+        assert actions == {"tenant.copy.source_consented", "tenant.copy.configuration_applied"}
+        target = session.get(Business, UUID(env["target"]))
+        assert target.name == "Copied Workspace"
