@@ -28,7 +28,6 @@ jobs:
         run: |
           set -euo pipefail
           test "$REF" = "refs/heads/aiba/platform-tenant-identity-theme"
-          test "$(git rev-parse --is-inside-work-tree 2>/dev/null || true)" = "" || true
           printf 'Authorized branch and triggering SHA verified by workflow context.\n'
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -109,6 +108,12 @@ jobs:
         run: |
           npm run prebuild
           npx ng build
+
+      - name: Restore generated build metadata after validation
+        if: always()
+        run: |
+          set -euo pipefail
+          git restore -- frontend/src/app/build-info.ts frontend/src/app/deployment-config.ts frontend/public/runtime-config.json frontend/public/sw.js
 
       - name: Dependency audit on the candidate commit (advisory output withheld)
         working-directory: frontend
