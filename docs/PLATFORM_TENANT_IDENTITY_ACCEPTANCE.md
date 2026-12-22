@@ -100,3 +100,13 @@ Historical smoke against the base SHA recorded Pages web shell/service-worker HT
 - No public security-detail issue/comment/review.
 - Unlaunched features show designed localized «قريبًا / Coming soon», never raw errors.
 - Never claim live, merged, released, or accepted without direct evidence.
+
+
+## 2026-12-22 execution update (11:32 EET pulse)
+
+- The earlier exact-head GitHub Actions run `51022892092` completed **SUCCESS** on `18b1f3f705e6fa2e61540fb692414c0c60647ba9`; backend regression reported **1,629 passed, 2 skipped**. This result does not transfer to later commits.
+- Follow-up workspace onboarding changes initialize the default tenant identity profile in the same transaction as workspace creation, verified creator membership and the creation event. A regression test checks the defaults and a simulated commit-failure rollback.
+- Current candidate at the time of this update: `2798a92b5bc983046c653ae988b1cfc6b0439d0b`. Its new GitHub Actions run `51024505461` is **PENDING**; no current-head CI conclusion is claimed here.
+- External checks on that candidate: Semaphore **FAILURE** (root cause **UNKNOWN / UNVERIFIED**; pipeline logs/failed-step exit code were not retrievable); Vercel API and Web **FAILURE** with build-rate-limit status. No deployment retry or configuration workaround was attempted.
+- Runtime-config source review: tracked `frontend/public/runtime-config.json` contains empty placeholders only. The build helper reads only the `AIBA_RUNTIME_*` environment-variable names already listed above; no runtime values were read or copied. Stable live `/runtime-config.json` fetch remains **NOT RUN**.
+- Remaining release gates: current-head exact CI, external CI resolution, stable deployed-SHA proof, authenticated post-login demo, live Tenant A/B acceptance, 390×844 and 1440×900 screenshots, RTL/LTR rendered acceptance, live designed «قريبًا» acceptance, and Rifaat acceptance are all **NOT RUN / NOT RECEIVED**.
