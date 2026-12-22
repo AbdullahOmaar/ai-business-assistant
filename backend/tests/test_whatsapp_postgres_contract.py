@@ -727,3 +727,64 @@ def test_postgres_provider_rejection_refunds_prepaid_offer_credit(
         assert current_usage(
             session, business_id=business_id, now=fixed_now,
         )["offer"] == 1
+
+
+
+def test_postgres_concurrent_quota_reservations_are_isolated_between_tenants(
+    postgres_engine,
+):
+    """Concurrent usage in one copy must not consume another copy's quota."""
+    from threading import Barrier
+
+    fixed_now = datetime.now(UTC)
+    caps = {"alpha": 3, "beta": 5}
+    with Session(postgres_engine) as session:
+        tenants = {name: _business(session) for name in caps}
+        tenant_ids = {name: row.id for name, row in tenants.items()}
+        for name, cap in caps.items():
+            session.add(PlatformTenantLimitOverride(
+                business_id=tenant_ids[name],
+                limit_key="whatsapp.service.basic.monthly",
+                limit_value=cap, is_active=True, actor_subject=str(uuid4()),
+                reason=f"Concurrent tenant isolation {uuid4().hex}",
+            ))
+        session.commit()
+
+    total = 24
+    barrier = Barrier(total)
+
+    def reserve(item: tuple[str, int]) -> tuple[str, str | None]:
+        tenant, index = item
+        barrier.wait(timeout=20)
+        with Session(postgres_engine) as session:
+            result = reserve_message(
+                session, business_id=tenant_ids[tenant], plan_tier="basic",
+                category="service", currency_code="EGP",
+                idempotency_key=f"{tenant}-{uuid4().hex}-{index}",
+                now=fixed_now,
+            )
+            return tenant, result
+
+    workload = [
+        (tenant, index)
+        for tenant in caps
+        for index in range(total // len(caps))
+    ]
+    with ThreadPoolExecutor(max_workers=total) as pool:
+        results = list(pool.map(reserve, workload))
+
+    for tenant, cap in caps.items():
+        tenant_results = [result for name, result in results if name == tenant]
+        assert tenant_results.count("included") == cap
+        assert tenant_results.count(None) == total // len(caps) - cap
+        with Session(postgres_engine) as session:
+            usage = current_usage(
+                session, business_id=tenant_ids[tenant], now=fixed_now,
+            )
+            assert usage["service"] == cap
+            reservations = session.scalar(
+                select(func.count()).select_from(WhatsAppMessageReservation).where(
+                    WhatsAppMessageReservation.business_id == tenant_ids[tenant],
+                )
+            )
+            assert reservations == cap
