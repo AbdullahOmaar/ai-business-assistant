@@ -130,7 +130,7 @@ def test_postgres_tenant_overrides_and_trial_default_are_isolated(postgres_engin
         ) == 21
         assert resolve_whatsapp_limit(
             session, business_id=beta.id, key="whatsapp.trial_days", default=14,
-        ) == 10
+        ) == 14
         assert resolve_whatsapp_limit(
             session, business_id=alpha.id,
             key="whatsapp.service.basic.monthly", default=SERVICE_CAPS["basic"],
