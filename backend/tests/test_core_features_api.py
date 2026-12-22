@@ -1150,6 +1150,28 @@ def test_workspace_creation_rolls_back_business_owner_identity_and_audit_togethe
         assert session.scalar(select(func.count()).select_from(AuditEvent)) == 0
         assert session.scalar(select(func.count()).select_from(PlatformPlanAuditEvent)) == 0
 
+def test_workspace_creation_without_selected_default_plan_fails_closed_without_partial_rows(configured_client):
+    with app.state.session_factory() as session:
+        plan = session.scalar(select(PlatformPlan).where(
+            PlatformPlan.is_default_trial.is_(True)
+        ))
+        assert plan is not None
+        plan.is_default_trial = False
+        session.commit()
+
+    response = configured_client.post("/api/v1/businesses", json={
+        "name": "No Default Plan Workspace", "currency_code": "EGP"
+    })
+    assert response.status_code == 503, response.text
+    with app.state.session_factory() as session:
+        assert session.scalar(select(func.count()).select_from(Business)) == 0
+        assert session.scalar(select(func.count()).select_from(BusinessMembership)) == 0
+        assert session.scalar(select(func.count()).select_from(TenantIdentityProfile)) == 0
+        assert session.scalar(select(func.count()).select_from(PlatformPlanAssignment)) == 0
+        assert session.scalar(select(func.count()).select_from(AuditEvent)) == 0
+        assert session.scalar(select(func.count()).select_from(PlatformPlanAuditEvent)) == 0
+
+
 def test_workspace_creation_assigns_published_default_plan_and_exact_14_day_trial(configured_client):
     from datetime import timedelta
 
