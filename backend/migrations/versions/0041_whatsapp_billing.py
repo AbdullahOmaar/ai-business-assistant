@@ -29,6 +29,20 @@ def upgrade() -> None:
     op.create_index("ix_wa_usage_business_period", "whatsapp_usage_counters", ["business_id", "period_start"])
 
     op.create_table(
+        "whatsapp_message_reservations",
+        sa.Column("id", sa.Uuid(as_uuid=True), nullable=False),
+        sa.Column("business_id", sa.Uuid(as_uuid=True), nullable=False),
+        sa.Column("idempotency_key", sa.String(160), nullable=False),
+        sa.Column("category", sa.String(12), nullable=False),
+        sa.Column("period_start", sa.Date(), nullable=False),
+        sa.CheckConstraint("category IN ('service', 'offer')", name="ck_wa_reservation_category"),
+        sa.ForeignKeyConstraint(["business_id"], ["businesses.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("business_id", "idempotency_key", name="uq_wa_message_reservation_key"),
+    )
+    op.create_index("ix_wa_reservations_business_period", "whatsapp_message_reservations", ["business_id", "period_start"])
+
+    op.create_table(
         "whatsapp_credit_accounts",
         sa.Column("id", sa.Uuid(as_uuid=True), nullable=False),
         sa.Column("business_id", sa.Uuid(as_uuid=True), nullable=False),
@@ -62,6 +76,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.drop_index("ix_wa_reservations_business_period", table_name="whatsapp_message_reservations")
+    op.drop_table("whatsapp_message_reservations")
     op.drop_index("ix_wa_credit_events_business_created", table_name="whatsapp_credit_events")
     op.drop_table("whatsapp_credit_events")
     op.drop_table("whatsapp_credit_accounts")
