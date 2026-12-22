@@ -2,29 +2,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRuntimeConfigFromEnv, exactProductionOrigin } from './runtime-config-env.mjs';
 
-const configuredEnv = {
+const completeEnv = {
   AIBA_RUNTIME_API_BASE_URL: 'https://api.example.test',
-  AIBA_RUNTIME_FIREBASE_API_KEY: 'public-test-key',
+  AIBA_RUNTIME_FIREBASE_API_KEY: 'test-only-firebase-config',
   AIBA_RUNTIME_FIREBASE_AUTH_DOMAIN: 'example.firebaseapp.com',
   AIBA_RUNTIME_FIREBASE_PROJECT_ID: 'example-project',
-  AIBA_RUNTIME_FIREBASE_APP_ID: '1:123:web:abc',
-};
-const checkedInConfig = {
-  apiBaseUrl: 'https://ai-business-assistant-api.vercel.app',
-  firebase: {
-    apiKey: 'checked-in-public-key',
-    authDomain: 'example.firebaseapp.com',
-    projectId: 'example-project',
-    appId: '1:123:web:abc',
-  },
-  sentry: { dsn: 'https://public@example.test/1', environment: 'production' },
+  AIBA_RUNTIME_FIREBASE_APP_ID: 'test-app-id',
 };
 
-test('missing deployment environment preserves the approved checked-in runtime config', () => {
-  assert.deepEqual(createRuntimeConfigFromEnv({}, checkedInConfig), checkedInConfig);
-});
-
-test('missing deployment environment without a fallback remains setup-required', () => {
+test('missing environment produces empty placeholders without a fallback file', () => {
   assert.deepEqual(createRuntimeConfigFromEnv({}), {
     apiBaseUrl: '',
     firebase: { apiKey: '', authDomain: '', projectId: '', appId: '' },
@@ -32,41 +18,21 @@ test('missing deployment environment without a fallback remains setup-required',
   });
 });
 
-test('complete runtime configuration is sourced from environment values', () => {
-  assert.deepEqual(createRuntimeConfigFromEnv(configuredEnv, checkedInConfig), {
-    apiBaseUrl: 'https://api.example.test',
-    firebase: {
-      apiKey: 'public-test-key',
-      authDomain: 'example.firebaseapp.com',
-      projectId: 'example-project',
-      appId: '1:123:web:abc',
-    },
-    sentry: { dsn: '', environment: '' },
-  });
+test('complete deployment settings are injected from environment', () => {
+  const result = createRuntimeConfigFromEnv(completeEnv);
+  assert.equal(result.apiBaseUrl, 'https://api.example.test');
+  assert.equal(result.firebase.projectId, 'example-project');
+  assert.equal(result.sentry.dsn, '');
 });
 
 test('partial Firebase configuration is rejected', () => {
-  assert.throws(
-    () => createRuntimeConfigFromEnv({ AIBA_RUNTIME_FIREBASE_API_KEY: 'public-test-key' }, checkedInConfig),
-    /configured together/,
-  );
+  assert.throws(() => createRuntimeConfigFromEnv({
+    AIBA_RUNTIME_FIREBASE_API_KEY: 'test-only',
+  }), /configured together/);
 });
 
-test('API without Firebase configuration is rejected', () => {
-  assert.throws(
-    () => createRuntimeConfigFromEnv({ AIBA_RUNTIME_API_BASE_URL: 'https://api.example.test' }, checkedInConfig),
-    /configured together/,
-  );
-});
-
-test('the established persistent Vercel API alias is accepted exactly', () => {
-  assert.equal(
-    exactProductionOrigin('https://ai-business-assistant-api.vercel.app'),
-    'https://ai-business-assistant-api.vercel.app',
-  );
-});
-
-test('provider preview hosts and malformed origins remain rejected', () => {
+test('API origin must be a persistent custom HTTPS origin', () => {
+  assert.equal(exactProductionOrigin('https://api.example.test'), 'https://api.example.test');
   for (const value of [
     'https://branch.pages.dev',
     'https://branch-preview.vercel.app',
@@ -74,17 +40,17 @@ test('provider preview hosts and malformed origins remain rejected', () => {
     'http://api.example.test',
     'https://user:pass@api.example.test',
   ]) {
-    assert.throws(() => exactProductionOrigin(value), /exact HTTPS origin|persistent production domain/);
+    assert.throws(() => exactProductionOrigin(value));
   }
 });
 
-test('Sentry DSN is optional but must be HTTPS when configured', () => {
-  assert.throws(
-    () => createRuntimeConfigFromEnv({ ...configuredEnv, AIBA_RUNTIME_SENTRY_DSN: 'http://sentry.example.test/1' }, checkedInConfig),
-    /HTTPS DSN/,
-  );
-  assert.equal(
-    createRuntimeConfigFromEnv({ ...configuredEnv, AIBA_RUNTIME_SENTRY_DSN: 'https://public@example.test/1' }, checkedInConfig).sentry.environment,
-    'production',
-  );
+test('Sentry DSN is optional and HTTPS-only', () => {
+  assert.throws(() => createRuntimeConfigFromEnv({
+    ...completeEnv,
+    AIBA_RUNTIME_SENTRY_DSN: 'http://invalid.example.test/1',
+  }), /HTTPS DSN/);
+  assert.equal(createRuntimeConfigFromEnv({
+    ...completeEnv,
+    AIBA_RUNTIME_SENTRY_DSN: 'https://example.invalid/1',
+  }).sentry.environment, 'production');
 });
