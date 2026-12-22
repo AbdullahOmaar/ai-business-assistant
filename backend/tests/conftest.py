@@ -16,7 +16,9 @@ import pytest
 from sqlalchemy import event, select
 from sqlalchemy.orm import Session as OrmSession
 
-from app.models import Business, BusinessSetting
+from app.models import (
+    Business, BusinessSetting, PlatformPlan, PlatformPlanFeature, PlatformPlanLimit,
+)
 
 _LEGACY_CORE_FEATURES = ("invoices", "inventory", "accounting")
 _LEGACY_TEST_FILES = {
@@ -109,6 +111,51 @@ def _model_legacy_workspaces_explicitly(request):
 def _seed_legacy_core_feature_grants(session, flush_context, instances):
     if not _seed_legacy_defaults.get():
         return
+
+    # Every synthetic workspace receives an explicitly seeded test-only
+    # published trial plan. Production never gets this fixture or a default plan.
+    pending_businesses = [
+        row for row in session.new if isinstance(row, Business)
+    ]
+    if pending_businesses:
+        with session.no_autoflush:
+            default_plan = session.scalar(select(PlatformPlan).where(
+                PlatformPlan.is_default_trial.is_(True)
+            ))
+        if default_plan is None and not any(
+            isinstance(row, PlatformPlan) and row.is_default_trial for row in session.new
+        ):
+            default_plan = PlatformPlan(
+                plan_key="pytest-default-trial", version=1,
+                name_ar="خطة اختبار", name_en="Pytest Default Trial",
+                status="published", is_default_trial=True,
+                created_by_subject="pytest-platform-admin",
+                updated_by_subject="pytest-platform-admin",
+            )
+            session.add(default_plan)
+            session.flush()
+            session.add(PlatformPlanLimit(
+                plan_id=default_plan.id,
+                limit_key="whatsapp.trial_days",
+                limit_value=14,
+            ))
+        if default_plan is not None and _seed_legacy_defaults.get():
+            with session.no_autoflush:
+                existing_features = set(session.scalars(
+                    select(PlatformPlanFeature.feature_key).where(
+                        PlatformPlanFeature.plan_id == default_plan.id
+                    )
+                ).all())
+            for feature in _LEGACY_CORE_FEATURES:
+                if feature not in existing_features and not any(
+                    isinstance(row, PlatformPlanFeature)
+                    and row.plan_id == default_plan.id
+                    and row.feature_key == feature
+                    for row in session.new
+                ):
+                    session.add(PlatformPlanFeature(
+                        plan_id=default_plan.id, feature_key=feature, enabled=True,
+                    ))
 
     # A new explicit setting in the same transaction wins over the
     # compatibility fixture. This also allows tests to opt one module out.
