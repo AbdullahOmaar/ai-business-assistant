@@ -29,11 +29,28 @@ from app.models import (
 from app.plan_limits import PLAN_RATE_LIMITS, resolve_rate_limit
 from app.platform_admin_api import _require_platform_permission, _require_platform_super_admin
 from app.platform_plan_resolution import active_plan_assignment, current_plan_assignment
-from app.whatsapp_billing import TRIAL_DAYS, trial_end_at
+from app.whatsapp_billing import OFFER_CAPS, SERVICE_CAPS, TOP_UP_MESSAGES, TOP_UP_PRICES_MINOR, TRIAL_DAYS, trial_end_at
 from app.security import AuthenticatedPrincipal
 
 router = APIRouter(prefix="/api/v1/platform-admin", tags=["platform plan administration"])
-WHATSAPP_LIMIT_KEYS = frozenset([f"whatsapp.{category}.{tier}.monthly" for category in ("service", "offer") for tier in ("basic", "growth", "pro")] + ["whatsapp.topup.messages", "whatsapp.topup.egp_minor", "whatsapp.topup.sar_minor", "whatsapp.trial_days"])
+WHATSAPP_LIMIT_KEYS = frozenset(
+    [f"whatsapp.{category}.{tier}.monthly" for category in ("service", "offer") for tier in ("basic", "growth", "pro")]
+    + ["whatsapp.topup.messages", "whatsapp.topup.egp_minor", "whatsapp.topup.sar_minor", "whatsapp.trial_days"]
+)
+
+
+def _default_whatsapp_limits(plan_key: str) -> dict[str, int]:
+    tier = plan_key.strip().lower()
+    if tier not in SERVICE_CAPS:
+        tier = "basic"
+    return {
+        f"whatsapp.service.{tier}.monthly": SERVICE_CAPS[tier],
+        f"whatsapp.offer.{tier}.monthly": OFFER_CAPS[tier],
+        "whatsapp.topup.messages": TOP_UP_MESSAGES,
+        "whatsapp.topup.egp_minor": TOP_UP_PRICES_MINOR["EGP"],
+        "whatsapp.topup.sar_minor": TOP_UP_PRICES_MINOR["SAR"],
+        "whatsapp.trial_days": TRIAL_DAYS,
+    }
 LIMIT_KEYS = frozenset(PLAN_RATE_LIMITS["standard"]) | WHATSAPP_LIMIT_KEYS
 
 
@@ -201,7 +218,9 @@ def create_platform_plan(
     principal: AuthenticatedPrincipal = Depends(get_principal),
 ) -> dict:
     _require_write(request, principal)
-    _validate_maps(body.features, body.limits)
+    defaults = _default_whatsapp_limits(body.plan_key)
+    configured_limits = {**defaults, **body.limits}
+    _validate_maps(body.features, configured_limits)
     version = int(session.scalar(
         select(func.max(PlatformPlan.version)).where(PlatformPlan.plan_key == body.plan_key)
     ) or 0) + 1
@@ -219,7 +238,7 @@ def create_platform_plan(
     try:
         session.add(plan)
         session.flush()
-        _replace_plan_maps(session, plan.id, body.features, body.limits)
+        _replace_plan_maps(session, plan.id, body.features, configured_limits)
         _audit(session, actor=principal.subject, action="platform.plan.created",
                target_type="plan", target_id=str(plan.id), reason=body.reason,
                details={"plan_key": plan.plan_key, "version": version})
@@ -407,13 +426,15 @@ def get_platform_business_entitlements(
     assignment = current_plan_assignment(session, business_id=business_id)
     active = active_plan_assignment(session, business_id=business_id)
     plan = session.get(PlatformPlan, assignment.plan_id) if assignment else None
-    limits = {
-        key: resolve_rate_limit(
-            session, business_id=business_id, scope=key,
-            default_limit=PLAN_RATE_LIMITS["standard"][key],
+    limits = {}
+    for key in sorted(LIMIT_KEYS):
+        if key.startswith("whatsapp."):
+            default = _default_whatsapp_limits(plan.plan_key if plan else "basic").get(key, 1)
+        else:
+            default = PLAN_RATE_LIMITS["standard"][key]
+        limits[key] = resolve_rate_limit(
+            session, business_id=business_id, scope=key, default_limit=default,
         )
-        for key in sorted(LIMIT_KEYS)
-    }
     return {
         "business_id": str(business.id),
         "business_name": business.name,
