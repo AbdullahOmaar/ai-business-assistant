@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createPreviewRuntimeConfig } from './preview-runtime-config.mjs';
+import { createRuntimeConfigFromEnv } from './runtime-config-env.mjs';
 
 const frontendRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const packageInfo = JSON.parse(readFileSync(resolve(frontendRoot, 'package.json'), 'utf8'));
@@ -39,15 +39,14 @@ writeFileSync(
 console.log(`UI build metadata: v${buildInfo.version} (${buildInfo.commit})`);
 console.log(`Service worker cache: ${cacheName}`);
 
-const previewRuntimeConfig = createPreviewRuntimeConfig(process.env);
-if (previewRuntimeConfig) {
-  writeFileSync(
-    resolve(frontendRoot, 'public/runtime-config.json'),
-    `${JSON.stringify(previewRuntimeConfig, null, 2)}\n`,
-    'utf8',
-  );
-  console.log('Preview runtime config: explicit Preview API/Firebase override written');
-} else if (process.env.VERCEL_ENV === 'preview') {
-  console.log('Preview runtime config: keeping the current Owner-authorized development API/Firebase config');
-}
-
+const runtimeConfig = createRuntimeConfigFromEnv(process.env);
+writeFileSync(
+  resolve(frontendRoot, 'public/runtime-config.json'),
+  `${JSON.stringify(runtimeConfig, null, 2)}\\n`,
+  'utf8',
+);
+console.log(
+  runtimeConfig.apiBaseUrl
+    ? 'Runtime config: persistent API + Firebase settings loaded from deployment environment'
+    : 'Runtime config: setup required; no deployment API/Firebase values were supplied',
+);
