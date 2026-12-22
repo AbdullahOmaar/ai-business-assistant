@@ -24,6 +24,8 @@ def queue_db(isolated_test_engine):
         ids = (tenant_a.id, tenant_b.id)
     try:
         yield engine, ids
+    finally:
+        pass
 
 
 def test_enqueue_is_idempotent_and_payload_conflicts_are_rejected(queue_db):

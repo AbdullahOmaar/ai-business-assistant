@@ -22,6 +22,8 @@ def worker_db(isolated_test_engine):
         tenant_id = tenant.id
     try:
         yield engine, factory, tenant_id
+    finally:
+        pass
 
 
 def test_worker_claims_executes_and_completes_registered_job(worker_db):
