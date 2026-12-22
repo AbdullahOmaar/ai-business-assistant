@@ -27,7 +27,7 @@ from app.models import (
     AuditEvent,
     Base,
     Business,
-    BusinessSetting,
+    PlatformTenantFeatureOverride,
     BusinessMembership,
     MembershipRole,
     Product,
@@ -64,43 +64,26 @@ def inventory_environment(monkeypatch):
         created = client.post("/api/v1/businesses", json={"name": "Count test", "currency_code": "EGP"})
         assert created.status_code == 201
         business_id = created.json()["id"]
-        # Tenant A is the enabled legacy fixture; the second tenant created by
-        # the marked isolation test must remain a genuinely new tenant.
-        with app.state.session_factory() as session:
-            business = session.get(Business, UUID(business_id))
-            business.legacy_core_access = True
-            session.commit()
-        # This test opts out of the autouse legacy seed so Tenant B
-        # remains genuinely new. Seed Tenant A's legacy grants directly
-        # as Platform Admin test setup; tenant settings APIs must not
-        # mutate platform-managed core-module entitlements.
+        # The test is marked new_tenant, so legacy owner settings must
+        # remain fail-closed. Enable only Tenant A through explicit,
+        # test-only Platform Admin overrides; Tenant B receives none.
         with app.state.session_factory() as session:
             session.add_all([
-                BusinessSetting(
+                PlatformTenantFeatureOverride(
                     business_id=UUID(business_id),
-                    setting_key="catalog.enabled",
-                    setting_value="true",
+                    feature_key="catalog",
+                    enabled=True,
+                    actor_subject="pytest-platform-admin",
+                    reason="Enable Tenant A for tenant-isolation acceptance test.",
                 ),
-                BusinessSetting(
+                PlatformTenantFeatureOverride(
                     business_id=UUID(business_id),
-                    setting_key="inventory.enabled",
-                    setting_value="true",
+                    feature_key="inventory",
+                    enabled=True,
+                    actor_subject="pytest-platform-admin",
+                    reason="Enable Tenant A for tenant-isolation acceptance test.",
                 ),
             ])
-            session.flush()
-            seeded = {
-                row.setting_key: row.setting_value
-                for row in session.scalars(select(BusinessSetting).where(
-                    BusinessSetting.business_id == UUID(business_id),
-                    BusinessSetting.setting_key.in_({
-                        "catalog.enabled", "inventory.enabled",
-                    }),
-                )).all()
-            }
-            assert seeded == {
-                "catalog.enabled": "true",
-                "inventory.enabled": "true",
-            }
             session.commit()
         with app.state.session_factory() as session:
             session.add(BusinessMembership(
