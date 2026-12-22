@@ -20,6 +20,7 @@ from sqlalchemy import (
     Integer,
     String,
     UniqueConstraint,
+    Uuid,
     select,
     update,
 )
@@ -46,7 +47,7 @@ class WhatsAppUsageCounter(Base):
         Index("ix_wa_usage_business_period", "business_id", "period_start"),
     )
 
-    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
     business_id: Mapped[UUID] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False)
     period_start: Mapped[date] = mapped_column(Date, nullable=False)
     category: Mapped[str] = mapped_column(String(12), nullable=False)
@@ -61,7 +62,7 @@ class WhatsAppMessageReservation(Base):
         Index("ix_wa_reservations_business_period", "business_id", "period_start"),
     )
 
-    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
     business_id: Mapped[UUID] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String(160), nullable=False)
     category: Mapped[str] = mapped_column(String(12), nullable=False)
@@ -76,7 +77,7 @@ class WhatsAppCreditAccount(Base):
         CheckConstraint("currency_code IN ('EGP', 'SAR')", name="ck_wa_credit_currency"),
     )
 
-    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
     business_id: Mapped[UUID] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False)
     currency_code: Mapped[str] = mapped_column(String(3), nullable=False)
     balance: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -91,7 +92,7 @@ class WhatsAppCreditEvent(Base):
         Index("ix_wa_credit_events_business_created", "business_id", "created_at"),
     )
 
-    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
     business_id: Mapped[UUID] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String(160), nullable=False)
     event_type: Mapped[str] = mapped_column(String(12), nullable=False)
