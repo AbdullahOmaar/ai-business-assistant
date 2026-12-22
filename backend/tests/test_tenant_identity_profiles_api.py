@@ -149,10 +149,19 @@ def test_tenant_a_cannot_read_or_mutate_tenant_b_identity(tenant_identity_enviro
     )
     assert denied_admin.status_code == 403
 
+    # A denied cross-tenant write must not leave a target-tenant mutation
+    # or a second identity-change audit record.
     with Session(env["engine"]) as session:
         profile = session.get(TenantIdentityProfile, UUID(env["beta_id"]))
         assert profile.display_name_en == "Beta Private"
         assert profile.version == 1
+        audit_count = session.scalar(
+            select(func.count(AuditEvent.id)).where(
+                AuditEvent.business_id == UUID(env["beta_id"]),
+                AuditEvent.action == "platform.tenant_identity.updated",
+            )
+        )
+        assert audit_count == 1
 
 
 def test_only_bootstrap_platform_super_admin_can_write_identity(tenant_identity_environment):
