@@ -172,7 +172,7 @@ def test_postgres_concurrent_reservations_never_exceed_tenant_override(postgres_
             select(func.count()).select_from(WhatsAppMessageReservation).where(
                 WhatsAppMessageReservation.business_id == business_id,
             )
-        ) == 32
+        ) == cap
 
 
 @pytest.mark.parametrize("currency,amount_minor", [
