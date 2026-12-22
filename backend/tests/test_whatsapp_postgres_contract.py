@@ -99,7 +99,7 @@ def test_postgres_default_caps_are_exact_and_service_offer_counters_are_separate
             assert reserve_message(
                 session, business_id=business.id, plan_tier=tier,
                 category="offer", currency_code="EGP",
-                idempotency_key=uuid4().hex,
+                idempotency_key=uuid4().hex, now=fixed_now,
             ) is None
             usage = current_usage(session, business_id=business.id, now=fixed_now)
             assert usage == {"service": SERVICE_CAPS[tier], "offer": OFFER_CAPS[tier]}
