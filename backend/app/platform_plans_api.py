@@ -40,9 +40,11 @@ WHATSAPP_LIMIT_KEYS = frozenset(
 
 
 def _default_whatsapp_limits(plan_key: str) -> dict[str, int]:
-    tier = plan_key.strip().lower()
-    if tier not in SERVICE_CAPS:
-        tier = "basic"
+    normalized = plan_key.strip().lower()
+    tier = {
+        "starter": "basic", "standard": "basic", "basic": "basic",
+        "growth": "growth", "pro": "pro", "premium": "pro",
+    }.get(normalized, "basic")
     return {
         f"whatsapp.service.{tier}.monthly": SERVICE_CAPS[tier],
         f"whatsapp.offer.{tier}.monthly": OFFER_CAPS[tier],
@@ -290,7 +292,14 @@ def update_platform_plan(
                 .where(PlatformPlanFeature.plan_id == plan.id)
             ).all()
         }
-        _replace_plan_maps(session, plan.id, current_features, body.limits or {})
+        current_limits = {
+            key: int(value) for key, value in session.execute(
+                select(PlatformPlanLimit.limit_key, PlatformPlanLimit.limit_value)
+                .where(PlatformPlanLimit.plan_id == plan.id)
+            ).all()
+        }
+        merged_limits = {**_default_whatsapp_limits(plan.plan_key), **current_limits, **(body.limits or {})}
+        _replace_plan_maps(session, plan.id, current_features, merged_limits)
     if "price_amount" in fields:
         plan.price_amount = body.price_amount
         if body.price_amount is None:
