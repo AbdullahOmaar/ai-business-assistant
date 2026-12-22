@@ -243,3 +243,38 @@ def test_identity_and_audit_roll_back_together_when_audit_commit_fails(tenant_id
             )
         )
         assert event is None
+
+
+
+def test_workspace_provisioning_rolls_back_every_tenant_row_when_trial_plan_is_unavailable(tenant_identity_environment):
+    """A failed copy/workspace bootstrap must not leave a partial tenant behind."""
+    env = tenant_identity_environment
+    client = env["client"]
+    with Session(env["engine"]) as session:
+        before = {
+            "businesses": session.query(Business).count(),
+            "memberships": session.query(BusinessMembership).count(),
+            "identity_profiles": session.query(TenantIdentityProfile).count(),
+            "audit_events": session.query(AuditEvent).count(),
+        }
+
+    response = client.post(
+        "/api/v1/businesses",
+        json={
+            "name": "Atomic Provisioning Failure",
+            "currency_code": "EGP",
+            "locale": "ar",
+            "timezone": "Africa/Cairo",
+        },
+    )
+
+    assert response.status_code == 503
+    assert "published default trial plan" in response.json()["detail"]
+    with Session(env["engine"]) as session:
+        after = {
+            "businesses": session.query(Business).count(),
+            "memberships": session.query(BusinessMembership).count(),
+            "identity_profiles": session.query(TenantIdentityProfile).count(),
+            "audit_events": session.query(AuditEvent).count(),
+        }
+    assert after == before
