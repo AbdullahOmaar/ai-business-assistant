@@ -53,10 +53,11 @@ from app.security import (
     authorize_membership,
 )
 from app.services import _audit as _service_audit
-from app.whatsapp_billing import resolve_plan_tier, reserve_message
+from app.whatsapp_billing import compensate_failed_send, resolve_plan_tier, reserve_message
 from app.whatsapp_transport import (
     InboundMessage,
     WhatsAppProvider,
+    WhatsAppDeliveryRejected,
     WhatsAppProviderUnavailable,
     create_provider,
 )
@@ -243,8 +244,21 @@ def _send_text(
         return
     try:
         message_id = provider.send_text(to_wa_id=to_wa_id, body=body)
-    except Exception:  # noqa: BLE001 - a transport failure must not fail the webhook
-        logger.exception("WhatsApp send failed for business %s", business_id)
+    except WhatsAppDeliveryRejected:
+        # Refund only when the provider explicitly guarantees non-delivery.
+        # A generic timeout is ambiguous and keeps the reservation to avoid
+        # double delivery if the provider accepted the request.
+        try:
+            compensate_failed_send(
+                session, business_id=business_id,
+                idempotency_key=idempotency_key or "",
+            )
+        except Exception:
+            logger.exception("WhatsApp rejected-send compensation failed for business %s", business_id)
+        logger.warning("WhatsApp provider explicitly rejected delivery for business %s", business_id)
+        return
+    except Exception:  # noqa: BLE001 - outcome is ambiguous; retain reservation
+        logger.exception("WhatsApp send outcome is unknown for business %s", business_id)
         return
     linking.record_outbound(
         session,
