@@ -135,6 +135,28 @@ def record_step_result(
     return result
 
 
+
+def renew_lease(
+    session: Session, *, business_id: UUID, job_id: UUID, worker_id: str,
+    lease_seconds: int = 60, now: datetime | None = None,
+) -> datetime:
+    """Extend a live lease; stale workers cannot resurrect expired ownership."""
+    if lease_seconds < 1:
+        raise ValueError("lease_seconds must be positive")
+    current = now or datetime.now(UTC)
+    expiry = current + timedelta(seconds=lease_seconds)
+    changed = session.execute(update(DurableQueueJob).where(
+        DurableQueueJob.id == job_id,
+        DurableQueueJob.business_id == business_id,
+        DurableQueueJob.status == "leased",
+        DurableQueueJob.lease_owner == worker_id,
+        DurableQueueJob.lease_expires_at > current,
+    ).values(lease_expires_at=expiry))
+    if changed.rowcount != 1:
+        raise QueueLeaseLost("job lease is absent, expired, or belongs to another tenant/worker")
+    return expiry
+
+
 def complete_job(
     session: Session, *, business_id: UUID, job_id: UUID, worker_id: str,
     now: datetime | None = None,
