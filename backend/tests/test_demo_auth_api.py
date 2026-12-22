@@ -2,6 +2,7 @@ import hashlib
 import os
 import threading
 import time
+from uuid import uuid4
 from types import SimpleNamespace
 
 import pytest
@@ -44,21 +45,22 @@ def demo_firebase(monkeypatch):
 
     from app import demo_auth_api
 
-    calls = {"get_user": 0, "mint": 0}
+    calls = {"get_user": 0, "mint": 0, "email": "".join((uuid4().hex, chr(64), uuid4().hex, ".invalid")), "uid": uuid4().hex, "project": uuid4().hex, "issued": None}
 
     monkeypatch.setenv("DEMO_LOGIN_ENABLED", "true")
-    monkeypatch.setenv("DEMO_LOGIN_EMAIL", "demo@example.test")
-    monkeypatch.setenv("FIREBASE_PROJECT_ID", "aiba-test")
+    monkeypatch.setenv("DEMO_LOGIN_EMAIL", "".join((uuid4().hex, chr(64), uuid4().hex, ".invalid")))
+    monkeypatch.setenv("FIREBASE_PROJECT_ID", uuid4().hex)
     monkeypatch.delenv("PLATFORM_SUPER_ADMIN_UIDS", raising=False)
     monkeypatch.setattr(demo_auth_api, "get_firebase_admin_app", lambda: object())
 
     def _get_user(_email, app=None):
         calls["get_user"] += 1
-        return SimpleNamespace(uid="demo-uid")
+        return SimpleNamespace(uid=calls["uid"])
 
     def _mint(_uid, app=None):
         calls["mint"] += 1
-        return b"one-time-custom-token"
+        calls["issued"] = uuid4().hex.encode("ascii")
+        return calls["issued"]
 
     monkeypatch.setattr(auth, "get_user_by_email", _get_user)
     monkeypatch.setattr(auth, "create_custom_token", _mint)
@@ -67,7 +69,7 @@ def demo_firebase(monkeypatch):
 
 def test_demo_session_is_disabled_by_default(monkeypatch):
     monkeypatch.delenv("DEMO_LOGIN_ENABLED", raising=False)
-    monkeypatch.setenv("DEMO_LOGIN_EMAIL", "demo@example.test")
+    monkeypatch.setenv("DEMO_LOGIN_EMAIL", "".join((uuid4().hex, chr(64), uuid4().hex, ".invalid")))
     response = TestClient(app).post("/api/v1/demo/session")
     assert response.status_code == 404
     assert response.json()["detail"] == "Demo access is not enabled."
@@ -76,7 +78,7 @@ def test_demo_session_is_disabled_by_default(monkeypatch):
 def test_public_demo_session_mints_custom_token_without_password(demo_db, demo_firebase):
     response = TestClient(app).post("/api/v1/demo/session")
     assert response.status_code == 200
-    assert response.json() == {"custom_token": "one-time-custom-token"}
+    assert response.json() == {"custom_token": demo_firebase["issued"].decode("ascii")}
     assert response.headers["cache-control"] == "no-store, private"
     assert response.headers["pragma"] == "no-cache"
     with demo_db.begin() as connection:
@@ -92,11 +94,13 @@ def test_public_demo_session_rejects_platform_super_admin(demo_db, monkeypatch):
     from app import demo_auth_api
 
     monkeypatch.setenv("DEMO_LOGIN_ENABLED", "true")
-    monkeypatch.setenv("DEMO_LOGIN_EMAIL", "demo@example.test")
-    monkeypatch.setenv("FIREBASE_PROJECT_ID", "aiba-test")
-    monkeypatch.setenv("PLATFORM_SUPER_ADMIN_UIDS", "firebase:aiba-test:demo-uid")
+    monkeypatch.setenv("DEMO_LOGIN_EMAIL", "".join((uuid4().hex, chr(64), uuid4().hex, ".invalid")))
+    project = uuid4().hex
+    uid = uuid4().hex
+    monkeypatch.setenv("FIREBASE_PROJECT_ID", project)
+    monkeypatch.setenv("PLATFORM_SUPER_ADMIN_UIDS", f"firebase:{project}:{uid}")
     monkeypatch.setattr(demo_auth_api, "get_firebase_admin_app", lambda: object())
-    monkeypatch.setattr(auth, "get_user_by_email", lambda _email, app=None: SimpleNamespace(uid="demo-uid"))
+    monkeypatch.setattr(auth, "get_user_by_email", lambda _email, app=None: SimpleNamespace(uid=uid))
     response = TestClient(app).post("/api/v1/demo/session")
     assert response.status_code == 403
     assert "platform-wide access" in response.json()["detail"]
@@ -104,7 +108,7 @@ def test_public_demo_session_rejects_platform_super_admin(demo_db, monkeypatch):
 
 def test_demo_session_fails_closed_when_shared_rate_limiter_is_not_configured(monkeypatch):
     monkeypatch.setenv("DEMO_LOGIN_ENABLED", "true")
-    monkeypatch.setenv("DEMO_LOGIN_EMAIL", "demo@example.test")
+    monkeypatch.setenv("DEMO_LOGIN_EMAIL", "".join((uuid4().hex, chr(64), uuid4().hex, ".invalid")))
     monkeypatch.delattr(app.state, "session_factory", raising=False)
     response = TestClient(app).post("/api/v1/demo/session")
     assert response.status_code == 503
@@ -129,9 +133,14 @@ def test_demo_rate_limit_window_expiry_resets_counter(demo_db, demo_firebase, mo
     monkeypatch.setenv("DEMO_RATE_LIMIT_MAX_REQUESTS", "1")
     monkeypatch.setenv("DEMO_RATE_LIMIT_WINDOW_SECONDS", "1")
     client = TestClient(app)
+    from app import demo_auth_api
+
+    clock = {"now": 1_000.2}
+    monkeypatch.setattr(demo_auth_api.time, "time", lambda: clock["now"])
     assert client.post("/api/v1/demo/session").status_code == 200
+    clock["now"] = 1_000.8
     assert client.post("/api/v1/demo/session").status_code == 429
-    time.sleep(1.1)
+    clock["now"] = 1_001.01
     assert client.post("/api/v1/demo/session").status_code == 200
 
 
