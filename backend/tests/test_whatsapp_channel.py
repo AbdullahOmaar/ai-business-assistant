@@ -25,7 +25,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app import assistant_api, whatsapp_api
+from app import assistant_api, whatsapp_api, whatsapp_linking
 from app.main import app
 from app.models import (
     AssistantConversation,
@@ -160,6 +160,37 @@ def post_webhook(client, payload: dict, *, secret: str = SECRET, sign: bool = Tr
         digest = hmac.new(secret.encode("utf-8"), raw, hashlib.sha256).hexdigest()
         headers["x-hub-signature-256"] = f"sha256={digest}"
     return client.post("/api/v1/assistant/whatsapp/webhook", content=raw, headers=headers)
+
+
+def test_duplicate_provider_number_mapping_fails_closed_across_tenants(wa, business):
+    client, subject, _fake = wa
+    configure_channel(business)
+
+    subject["value"] = OWNER
+    second_response = client.post(
+        "/api/v1/businesses",
+        json={"name": "Second WhatsApp Tenant", "currency_code": "EGP"},
+    )
+    assert second_response.status_code == 201, second_response.text
+    second_business_id = second_response.json()["id"]
+    configure_channel(second_business_id)
+
+    with app.state.session_factory() as session:
+        assert whatsapp_linking.business_id_for_phone_number_id(
+            session, phone_number_id=PHONE_NUMBER_ID
+        ) is None
+
+    with app.state.session_factory() as session:
+        session.query(BusinessSetting).filter(
+            BusinessSetting.business_id == UUID(second_business_id),
+            BusinessSetting.setting_key == "whatsapp.channel.phone_number_id",
+        ).delete()
+        session.commit()
+
+    with app.state.session_factory() as session:
+        assert whatsapp_linking.business_id_for_phone_number_id(
+            session, phone_number_id=PHONE_NUMBER_ID
+        ) == UUID(business)
 
 
 def create_code(client, subject: dict, business_id: str, *, as_user: str) -> str:
