@@ -187,6 +187,15 @@ def main() -> None:
                     )
                     if result.rowcount != 1:
                         fail("Could not mark the synthetic owner workspace as legacy.")
+                    # This disposable workspace must exercise the legacy fallback,
+                    # not the newly assigned plan entitlement path.
+                    connection.execute(
+                        text(
+                            "UPDATE platform_plan_assignments SET is_current = FALSE "
+                            "WHERE business_id = :business_id AND is_current = TRUE"
+                        ),
+                        {"business_id": UUID(owner_business_id)},
+                    )
             finally:
                 engine.dispose()
 
