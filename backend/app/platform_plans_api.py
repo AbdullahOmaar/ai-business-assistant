@@ -349,7 +349,7 @@ def assign_platform_plan(
             )
         ) or TRIAL_DAYS
         fixed_trial_end = trial_end_at(starts_at, trial_days=int(configured_days))
-        if trial_ends_at is not None and trial_ends_at != fixed_trial_end:
+        if trial_ends_at is not None and abs((trial_ends_at - fixed_trial_end).total_seconds()) > 2:
             raise HTTPException(status_code=422, detail="Trial assignments use the platform-configured trial window.")
         trial_ends_at = fixed_trial_end
     if trial_ends_at is not None and trial_ends_at <= starts_at:
