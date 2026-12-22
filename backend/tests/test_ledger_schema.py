@@ -526,9 +526,11 @@ def test_migration_0040_is_the_single_head_and_preserves_0039_and_0035_chain() -
     config = Config()
     config.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
     script = ScriptDirectory.from_config(config)
-    # PLAT-02 adds 0039, then the legacy entitlement compatibility backfill
-    # advances the same single linear chain to 0040.
-    assert script.get_heads() == ["0040_legacy_core_access"]
+    # PLAT-02 adds 0039, legacy entitlement compatibility advances to
+    # 0040, and WhatsApp billing extends the same linear chain to 0041.
+    assert script.get_heads() == ["0041_whatsapp_billing"]
+    whatsapp = script.get_revision("0041_whatsapp_billing")
+    assert whatsapp.down_revision == "0040_legacy_core_access"
     compatibility = script.get_revision("0040_legacy_core_access")
     assert compatibility.down_revision == "0039_tenant_identity_profiles"
     identity = script.get_revision("0039_tenant_identity_profiles")
