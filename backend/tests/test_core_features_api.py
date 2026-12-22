@@ -101,6 +101,12 @@ def test_create_workspace_assigns_creator_as_owner(configured_client):
     profile = configured_client.get(f"/api/v1/businesses/{payload['id']}")
     assert profile.status_code == 200
     assert profile.json()["name"] == "Test Shop"
+    identity = configured_client.get(f"/api/v1/businesses/{payload['id']}/identity")
+    assert identity.status_code == 200, identity.text
+    assert identity.json()["business_id"] == payload["id"]
+    assert identity.json()["brand_mark"] == "monogram"
+    assert identity.json()["theme_preset"] == "modern-hybrid"
+    assert identity.json()["show_platform_name"] is True
 
 
 def test_workspace_profile_can_be_updated_by_owner(configured_client):
