@@ -1,3 +1,17 @@
+export const RUNTIME_CONFIG_ENV_NAMES = Object.freeze([
+  'AIBA_RUNTIME_API_BASE_URL',
+  'AIBA_RUNTIME_FIREBASE_API_KEY',
+  'AIBA_RUNTIME_FIREBASE_AUTH_DOMAIN',
+  'AIBA_RUNTIME_FIREBASE_PROJECT_ID',
+  'AIBA_RUNTIME_FIREBASE_APP_ID',
+  'AIBA_RUNTIME_SENTRY_DSN',
+  'AIBA_RUNTIME_SENTRY_ENVIRONMENT',
+]);
+
+export function serializeRuntimeConfig(config) {
+  return `${JSON.stringify(config, null, 2)}\\n`;
+}
+
 const FIREBASE_ENV = {
   apiKey: 'AIBA_RUNTIME_FIREBASE_API_KEY',
   authDomain: 'AIBA_RUNTIME_FIREBASE_AUTH_DOMAIN',
