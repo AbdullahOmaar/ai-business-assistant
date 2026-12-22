@@ -42,7 +42,7 @@ console.log(`Service worker cache: ${cacheName}`);
 const runtimeConfig = createRuntimeConfigFromEnv(process.env);
 writeFileSync(
   resolve(frontendRoot, 'public/runtime-config.json'),
-  `${JSON.stringify(runtimeConfig, null, 2)}\\n`,
+  `${JSON.stringify(runtimeConfig, null, 2)}\n`,
   'utf8',
 );
 console.log(
