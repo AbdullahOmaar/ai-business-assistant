@@ -193,7 +193,7 @@ def test_products_list_500_without_column_then_200_after_repair(api_env):
         with patch.object(migration, "op", operations):
             migration.upgrade()
     current = _alembic("current", database_url=api_env["database_url"])
-    assert "0042_default_trial_plan" in current.stdout, current.stdout
+    assert "0043_tenant_queue" in current.stdout, current.stdout
 
     listed = client.get(_products_url(api_env))
     assert listed.status_code == 200, listed.text

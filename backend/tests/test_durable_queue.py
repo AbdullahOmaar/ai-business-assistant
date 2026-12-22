@@ -41,7 +41,7 @@ def test_claim_is_tenant_scoped_and_step_replay_is_idempotent(queue_db):
     engine, (tenant_a, tenant_b) = queue_db
     now = datetime.now(UTC)
     with Session(engine) as session:
-        job = enqueue_job(session, business_id=tenant_a, job_type="report", payload={"x": 1}, idempotency_key="job-key-1234567890")
+        job = enqueue_job(session, business_id=tenant_a, job_type="report", payload={"x": 1}, idempotency_key="job-key-1234567890", run_after=now)
         other = enqueue_job(session, business_id=tenant_b, job_type="report", payload={"x": 2}, idempotency_key="job-key-1234567891")
         session.commit()
         claimed = claim_next_job(session, business_id=tenant_a, worker_id="worker-a", lease_seconds=30, now=now)
@@ -61,7 +61,7 @@ def test_expired_lease_is_redelivered_and_exhausted_job_is_failed(queue_db):
     engine, (tenant_a, _) = queue_db
     now = datetime.now(UTC)
     with Session(engine) as session:
-        job = enqueue_job(session, business_id=tenant_a, job_type="sync", payload={}, idempotency_key="job-key-2234567890", max_attempts=2)
+        job = enqueue_job(session, business_id=tenant_a, job_type="sync", payload={}, idempotency_key="job-key-2234567890", max_attempts=2, run_after=now)
         session.commit()
         first = claim_next_job(session, business_id=tenant_a, worker_id="worker-1", lease_seconds=5, now=now)
         session.commit()

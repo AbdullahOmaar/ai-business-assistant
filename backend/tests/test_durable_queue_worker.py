@@ -62,7 +62,7 @@ def test_lease_renewal_rejects_wrong_tenant_and_stale_worker(worker_db):
     other_tenant = uuid4()
     now = datetime.now(UTC)
     with Session(engine) as session:
-        job = enqueue_job(session, business_id=tenant_id, job_type="long", payload={}, idempotency_key="worker-renew-key-123456")
+        job = enqueue_job(session, business_id=tenant_id, job_type="long", payload={}, idempotency_key="worker-renew-key-123456", run_after=now)
         session.commit()
         from app.durable_queue import claim_next_job
         claimed = claim_next_job(session, business_id=tenant_id, worker_id="worker-a", lease_seconds=5, now=now)

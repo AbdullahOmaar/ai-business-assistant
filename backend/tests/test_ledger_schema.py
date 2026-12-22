@@ -519,7 +519,7 @@ def test_migration_0033_upgrade_and_downgrade_sql() -> None:
 # month, unique per business + period). Single head, on top of 0034.
 
 
-def test_migration_0042_is_the_single_head_and_preserves_0041_whatsapp_billing_chain() -> None:
+def test_migration_0043_is_the_single_head_and_preserves_0042_whatsapp_billing_chain() -> None:
     from alembic.config import Config
     from alembic.script import ScriptDirectory
 
@@ -528,8 +528,10 @@ def test_migration_0042_is_the_single_head_and_preserves_0041_whatsapp_billing_c
     script = ScriptDirectory.from_config(config)
     # PLAT-02 adds 0039, legacy entitlement compatibility advances to
     # 0040, WhatsApp billing extends to 0041, and the configurable
-    # default trial plan adds 0042 without creating a second head.
-    assert script.get_heads() == ["0042_default_trial_plan"]
+    # default trial plan adds 0042; tenant-copy/queue adds the linear 0043 head.
+    assert script.get_heads() == ["0043_tenant_queue"]
+    tenant_queue = script.get_revision("0043_tenant_queue")
+    assert tenant_queue.down_revision == "0042_default_trial_plan"
     default_trial = script.get_revision("0042_default_trial_plan")
     assert default_trial.down_revision == "0041_whatsapp_billing"
     whatsapp = script.get_revision("0041_whatsapp_billing")
