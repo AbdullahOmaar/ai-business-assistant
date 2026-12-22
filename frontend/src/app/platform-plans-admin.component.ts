@@ -92,9 +92,9 @@ import { ApiService, PlatformPlan, PlatformBusinessEntitlements } from './api.se
               <label><span>{{ t('app.platformPlans.copy.workspaceId') }}</span><input name="businessId" [(ngModel)]="businessId" required></label>
               <label><span>{{ t('app.platformPlans.copy.publishedPlanVersion') }}</span><select name="selectedPlanId" [(ngModel)]="selectedPlanId" required><option value="">{{ t('app.platformPlans.copy.selectPlan') }}</option>@for (plan of publishedPlans; track plan.id) { <option [value]="plan.id">{{ plan.plan_key }} v{{ plan.version }} · {{ language === 'ar' ? plan.name_ar : plan.name_en }}</option> }</select></label>
               <label><span>{{ t('app.platformPlans.copy.lifecycleState') }}</span><select name="assignmentStatus" [(ngModel)]="assignmentStatus"><option value="active">{{ t('app.platformPlans.copy.active') }}</option><option value="trialing">{{ t('app.platformPlans.copy.trial') }}</option><option value="paused">{{ t('app.platformPlans.copy.paused') }}</option><option value="expired">{{ t('app.platformPlans.copy.expired') }}</option></select></label>
-              @if (assignmentStatus === 'trialing') { <p class="price-note">{{ t('app.platformPlans.copy.trialDurationAutomatic') }}</p> }
+              @if (assignmentStatus === 'trialing') { <p class="price-note">{{ t('app.platformPlans.copy.trial') }}</p> }
               <label><span>{{ t('app.platformPlans.copy.assignmentReason') }}</span><textarea name="assignmentReason" [(ngModel)]="assignmentReason" maxlength="500" rows="2" required></textarea></label>
-              <button class="primary-button" type="submit" [disabled]="saving || !businessId.trim() || !selectedPlanId || !assignmentReason.trim() || (assignmentStatus === 'trialing' && !trialEndsAt)">{{ t('app.platformPlans.copy.assign') }}</button>
+              <button class="primary-button" type="submit" [disabled]="saving || !businessId.trim() || !selectedPlanId || !assignmentReason.trim()">{{ t('app.platformPlans.copy.assign') }}</button>
             </form>
           </article>
 
@@ -168,7 +168,6 @@ export class PlatformPlansAdminComponent implements OnInit {
   businessId = '';
   selectedPlanId = '';
   assignmentStatus: 'active' | 'trialing' | 'paused' | 'expired' = 'active';
-  trialEndsAt = '';
   assignmentReason = '';
   overrideBusinessId = '';
   overrideFeature = 'hr';
