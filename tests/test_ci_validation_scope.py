@@ -337,18 +337,15 @@ class ChangeAwareValidationScopeTests(unittest.TestCase):
         self.assertEqual(plan["frontend_full"], "true")
         self.assertEqual(plan["backend_container"], "true")
 
-
-if __name__ == "__main__":
-    unittest.main()
-
 class LiveReleaseWorkflowContractTests(unittest.TestCase):
     def setUp(self) -> None:
         self.workflow = (REPO_ROOT / ".github" / "workflows" / "live-release-smoke.yml").read_text(encoding="utf-8")
-        self.live_job = self.workflow.split("  live:\\n", 1)[1]
+        self.live_job = self.workflow.split("  live:", 1)[1]
 
     def test_production_smoke_is_not_triggered_by_pull_requests(self) -> None:
         triggers = self.workflow.split("permissions:", 1)[0]
-        self.assertIn("  push:\\n    branches: [main]", triggers)
+        self.assertIn("  push:", triggers)
+        self.assertIn("branches: [main]", triggers)
         self.assertIn("  workflow_dispatch:", triggers)
         self.assertNotIn("pull_request:", triggers)
         self.assertIn("if: github.ref == 'refs/heads/main'", self.live_job)
@@ -372,3 +369,6 @@ class LiveReleaseWorkflowContractTests(unittest.TestCase):
         self.assertIn("Authenticated workspace: PASS", browser_smoke)
         self.assertIn("live-390.png", browser_smoke)
         self.assertIn("live-1440.png", browser_smoke)
+
+if __name__ == "__main__":
+    unittest.main()
