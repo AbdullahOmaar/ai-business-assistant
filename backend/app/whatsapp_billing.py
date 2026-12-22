@@ -16,6 +16,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     UniqueConstraint,
@@ -42,6 +43,7 @@ class WhatsAppUsageCounter(Base):
         UniqueConstraint("business_id", "period_start", "category", name="uq_wa_usage_period_category"),
         CheckConstraint("category IN ('service', 'offer')", name="ck_wa_usage_category"),
         CheckConstraint("used >= 0", name="ck_wa_usage_nonnegative"),
+        Index("ix_wa_usage_business_period", "business_id", "period_start"),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
@@ -56,6 +58,7 @@ class WhatsAppMessageReservation(Base):
     __table_args__ = (
         UniqueConstraint("business_id", "idempotency_key", name="uq_wa_message_reservation_key"),
         CheckConstraint("category IN ('service', 'offer')", name="ck_wa_reservation_category"),
+        Index("ix_wa_reservations_business_period", "business_id", "period_start"),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
@@ -85,6 +88,7 @@ class WhatsAppCreditEvent(Base):
         UniqueConstraint("business_id", "idempotency_key", name="uq_wa_credit_event_idempotency"),
         CheckConstraint("event_type IN ('top_up', 'spend', 'refund')", name="ck_wa_credit_event_type"),
         CheckConstraint("quantity > 0", name="ck_wa_credit_event_quantity_positive"),
+        Index("ix_wa_credit_events_business_created", "business_id", "created_at"),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
