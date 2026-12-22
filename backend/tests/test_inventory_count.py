@@ -27,6 +27,7 @@ from app.models import (
     AuditEvent,
     Base,
     Business,
+    BusinessSetting,
     BusinessMembership,
     MembershipRole,
     Product,
@@ -69,16 +70,24 @@ def inventory_environment(monkeypatch):
             business = session.get(Business, UUID(business_id))
             business.legacy_core_access = True
             session.commit()
-        catalog = client.put(
-            f"/api/v1/businesses/{business_id}/settings/catalog.enabled",
-            json={"setting_value": "true"},
-        )
-        assert catalog.status_code == 200, catalog.text
-        enabled = client.put(
-            f"/api/v1/businesses/{business_id}/settings/inventory.enabled",
-            json={"setting_value": "true"},
-        )
-        assert enabled.status_code == 200, enabled.text
+        # The autouse legacy-workspace fixture seeds these historical
+        # grants directly. Core-module entitlements are Platform Admin
+        # managed, so this inventory test must not mutate them through the
+        # tenant settings API.
+        with app.state.session_factory() as session:
+            seeded = {
+                row.setting_key: row.setting_value
+                for row in session.scalars(select(BusinessSetting).where(
+                    BusinessSetting.business_id == UUID(business_id),
+                    BusinessSetting.setting_key.in_({
+                        "catalog.enabled", "inventory.enabled",
+                    }),
+                )).all()
+            }
+            assert seeded == {
+                "catalog.enabled": "true",
+                "inventory.enabled": "true",
+            }
         with app.state.session_factory() as session:
             session.add(BusinessMembership(
                 business_id=UUID(business_id),
