@@ -32,7 +32,10 @@ from sqlalchemy.pool import StaticPool
 from answer_eval import runner as chat_runner
 from answer_eval import seed
 from app.main import app
-from app.models import Base, BusinessMembership, BusinessSetting, MembershipRole
+from app.models import (
+    Base, BusinessMembership, BusinessSetting, MembershipRole,
+    PlatformPlan, PlatformPlanLimit,
+)
 from app.odoo_client import ScanReport
 from app.security import AuthenticatedPrincipal
 
@@ -316,6 +319,20 @@ def mcp_eval_client():
     app.state.session_factory = factory
     subject = {"value": seed.OWNER}
     app.state.principal_resolver = lambda request: AuthenticatedPrincipal(subject["value"])
+    # The MCP eval database explicitly configures its own published 14-day trial plan.
+    with factory() as session:
+        plan = PlatformPlan(
+            plan_key="mcp-eval-default-trial", version=1,
+            name_ar="خطة تقييم MCP", name_en="MCP Eval Trial",
+            status="published", is_default_trial=True,
+            created_by_subject="mcp-eval-admin", updated_by_subject="mcp-eval-admin",
+        )
+        session.add(plan)
+        session.flush()
+        session.add(PlatformPlanLimit(
+            plan_id=plan.id, limit_key="whatsapp.trial_days", limit_value=14,
+        ))
+        session.commit()
     fake = FakeMcpOdoo(*demo_rows())
     app.state.mcp_client_factory = lambda session, business_id: fake
     client = TestClient(app)
