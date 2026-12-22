@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.models import Base, Business
 from app.whatsapp_billing import (
     OFFER_CAPS, SERVICE_CAPS, TOP_UP_MESSAGES, TOP_UP_PRICES_MINOR, TRIAL_DAYS,
-    WhatsAppCreditAccount, WhatsAppCreditEvent, current_usage,
+    WhatsAppCreditAccount, WhatsAppCreditEvent, WhatsAppMessageReservation, current_usage, trial_end_at,
     apply_verified_top_up, reserve_message,
 )
 
@@ -30,7 +30,7 @@ def test_fixed_whatsapp_allowance_contract():
     assert OFFER_CAPS == {"basic": 10, "growth": 30, "pro": 60}
     assert TOP_UP_MESSAGES == 100
     assert TOP_UP_PRICES_MINOR == {"EGP": 49_000, "SAR": 3_000}
-    assert TRIAL_DAYS == 10
+    assert TRIAL_DAYS == 14
 
 
 @pytest.mark.parametrize(("tier", "cap"), [("basic", 300), ("growth", 1_000), ("pro", 2_000)])
@@ -91,3 +91,19 @@ def test_offer_uses_prepaid_credit_after_included_allowance(db):
                            currency_code="SAR", idempotency_key="paid-1", now=now) == "credit"
     account = session.scalar(select(WhatsAppCreditAccount).where(WhatsAppCreditAccount.business_id == business_id))
     assert account.balance == 99
+
+
+def test_message_reservation_is_idempotent_and_does_not_consume_twice(db):
+    session, business_id = db
+    now = datetime(2026, 12, 22, tzinfo=UTC)
+    assert reserve_message(session, business_id=business_id, plan_tier="basic", category="service",
+                           currency_code="EGP", idempotency_key="same-send", now=now) == "included"
+    assert reserve_message(session, business_id=business_id, plan_tier="basic", category="service",
+                           currency_code="EGP", idempotency_key="same-send", now=now) == "duplicate"
+    assert current_usage(session, business_id=business_id, now=now)["service"] == 1
+    assert session.query(WhatsAppMessageReservation).count() == 1
+
+
+def test_fourteen_day_trial_window_is_default():
+    start = datetime(2026, 12, 22, tzinfo=UTC)
+    assert (trial_end_at(start) - start).days == 14
