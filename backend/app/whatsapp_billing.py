@@ -123,7 +123,10 @@ def resolve_plan_tier(session: Session, *, business_id: UUID) -> str:
     assignment = active_plan_assignment(session, business_id=business_id)
     plan = session.get(PlatformPlan, assignment.plan_id) if assignment is not None else None
     key = (plan.plan_key if plan is not None else "").strip().lower()
-    return key if key in SERVICE_CAPS else "basic"
+    return {
+        "starter": "basic", "standard": "basic", "basic": "basic",
+        "growth": "growth", "pro": "pro", "premium": "pro",
+    }.get(key, "basic")
 
 
 def trial_end_at(starts_at: datetime, *, trial_days: int = TRIAL_DAYS) -> datetime:
