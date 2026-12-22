@@ -29,6 +29,7 @@ from app.models import (
 from app.plan_limits import PLAN_RATE_LIMITS, resolve_rate_limit
 from app.platform_admin_api import _require_platform_permission, _require_platform_super_admin
 from app.platform_plan_resolution import active_plan_assignment, current_plan_assignment
+from app.whatsapp_billing import TRIAL_DAYS, trial_end_at
 from app.security import AuthenticatedPrincipal
 
 router = APIRouter(prefix="/api/v1/platform-admin", tags=["platform plan administration"])
@@ -339,8 +340,17 @@ def assign_platform_plan(
         trial_ends_at = trial_ends_at.replace(tzinfo=UTC)
     if ends_at is not None and ends_at <= starts_at:
         raise HTTPException(status_code=422, detail="The assignment end must be later than its start.")
-    if body.status == "trialing" and (trial_ends_at is None or trial_ends_at <= starts_at):
-        raise HTTPException(status_code=422, detail="A trial assignment requires a future trial end.")
+    if body.status == "trialing":
+        configured_days = session.scalar(
+            select(PlatformPlanLimit.limit_value).where(
+                PlatformPlanLimit.plan_id == plan.id,
+                PlatformPlanLimit.limit_key == "whatsapp.trial_days",
+            )
+        ) or TRIAL_DAYS
+        fixed_trial_end = trial_end_at(starts_at, trial_days=int(configured_days))
+        if trial_ends_at is not None and trial_ends_at != fixed_trial_end:
+            raise HTTPException(status_code=422, detail="Trial assignments use the platform-configured trial window.")
+        trial_ends_at = fixed_trial_end
     if trial_ends_at is not None and trial_ends_at <= starts_at:
         raise HTTPException(status_code=422, detail="The trial end must be later than the assignment start.")
     if trial_ends_at is not None and ends_at is not None and trial_ends_at > ends_at:
