@@ -118,9 +118,12 @@ def resolve_whatsapp_limit(session: Session, *, business_id: UUID, key: str, def
 
 def resolve_plan_tier(session: Session, *, business_id: UUID) -> str:
     from app.models.platform_plans import PlatformPlan
-    from app.platform_plan_resolution import active_plan_assignment
+    from app.platform_plan_resolution import active_plan_assignment, current_plan_assignment
 
+    current = current_plan_assignment(session, business_id=business_id)
     assignment = active_plan_assignment(session, business_id=business_id)
+    if current is not None and assignment is None:
+        raise ValueError("WhatsApp sending is disabled for an inactive platform plan assignment.")
     plan = session.get(PlatformPlan, assignment.plan_id) if assignment is not None else None
     key = (plan.plan_key if plan is not None else "").strip().lower()
     return {
