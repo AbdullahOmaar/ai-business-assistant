@@ -398,7 +398,7 @@ def confirm_order(business_id: UUID, customer_order_id: UUID,
                   principal: AuthenticatedPrincipal = Depends(get_principal)):
     def operation():
         _owner(session, principal, business_id)
-        order = _get_order(session, business_id, customer_order_id)
+        order = _get_order(session, business_id, customer_order_id, for_update=True)
         if order.status != "draft":
             raise HTTPException(
                 status_code=409, detail="Only a draft order can be confirmed.",
