@@ -296,7 +296,16 @@ def run_live(
 ) -> SmokeResult:
     """Run the 11 live smoke flows against the production deployments."""
     result = SmokeResult()
+    try:
+        api_base = validate_origin(api_base, "API")
+        web_base = validate_origin(web_base, "Web")
+    except ValueError as exc:
+        result.flows.append(Flow("origin-config", False, 0.0, str(exc)))
+        return result
     web_access_headers, web_access_note = _live_access_headers()
+    if web_access_note.startswith("incomplete:"):
+        result.flows.append(Flow("web-access-config", False, 0.0, web_access_note))
+        return result
 
     def record(name: str, ok: bool, seconds: float, detail: str) -> None:
         result.flows.append(Flow(name, ok, seconds, detail))
@@ -568,6 +577,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.repo_only:
         print(f"RESULT: {'PASS' if repo else 'FAIL'} — repo chain {'consistent' if repo else 'inconsistent'}")
         return 0 if repo else 1
+    if not args.api or not args.web:
+        parser.error("AIBA_LIVE_API_URL and AIBA_LIVE_WEB_URL must be configured; no preview or legacy fallback is permitted.")
 
     result = run_live(args.api, args.web, timeout=args.timeout, skip_write=args.skip_write)
     print("--- live smoke flows ---")
