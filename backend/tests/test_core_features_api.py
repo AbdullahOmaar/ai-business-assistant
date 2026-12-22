@@ -1,5 +1,5 @@
 import pytest
-from uuid import uuid4
+from uuid import UUID, uuid4
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select, func
 from sqlalchemy.orm import Session, sessionmaker
@@ -1129,7 +1129,8 @@ def test_workspace_creation_rolls_back_business_owner_identity_and_audit_togethe
 
     def fail_workspace_creation_commit(session):
         if any(
-            isinstance(row, AuditEvent) and row.action == "business.created"
+            isinstance(row, PlatformPlanAuditEvent)
+            and row.action == "platform.tenant_plan.assigned"
             for row in session.new
         ):
             raise RuntimeError("simulated workspace creation commit failure")
