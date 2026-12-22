@@ -27,7 +27,6 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from app.models.base import Base
-from app.platform_plan_resolution import assigned_plan_limit, tenant_limit_override
 
 SERVICE_CAPS = {"basic": 300, "growth": 1_000, "pro": 2_000}
 OFFER_CAPS = {"basic": 10, "growth": 30, "pro": 60}
@@ -100,6 +99,8 @@ class WhatsAppCreditEvent(Base):
 
 def resolve_whatsapp_limit(session: Session, *, business_id: UUID, key: str, default: int) -> int:
     """Resolve an audited tenant override, then published plan value, then product default."""
+    from app.platform_plan_resolution import assigned_plan_limit, tenant_limit_override
+
     override = tenant_limit_override(session, business_id=business_id, limit_key=key)
     configured = override if override is not None else assigned_plan_limit(
         session, business_id=business_id, limit_key=key
@@ -108,6 +109,16 @@ def resolve_whatsapp_limit(session: Session, *, business_id: UUID, key: str, def
     if value < 1:
         raise ValueError("Invalid platform WhatsApp limit: " + key)
     return value
+
+
+def resolve_plan_tier(session: Session, *, business_id: UUID) -> str:
+    from app.models.platform_plans import PlatformPlan
+    from app.platform_plan_resolution import active_plan_assignment
+
+    assignment = active_plan_assignment(session, business_id=business_id)
+    plan = session.get(PlatformPlan, assignment.plan_id) if assignment is not None else None
+    key = (plan.plan_key if plan is not None else "").strip().lower()
+    return key if key in SERVICE_CAPS else "basic"
 
 
 def trial_end_at(starts_at: datetime, *, trial_days: int = TRIAL_DAYS) -> datetime:
