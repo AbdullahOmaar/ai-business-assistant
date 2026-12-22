@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createRuntimeConfigFromEnv, exactProductionOrigin } from './runtime-config-env.mjs';
+import { createRuntimeConfigFromEnv, exactProductionOrigin, RUNTIME_CONFIG_ENV_NAMES, serializeRuntimeConfig } from './runtime-config-env.mjs';
 
 const completeEnv = {
   AIBA_RUNTIME_API_BASE_URL: 'https://api.example.test',
@@ -53,4 +53,27 @@ test('Sentry DSN is optional and HTTPS-only', () => {
     ...completeEnv,
     AIBA_RUNTIME_SENTRY_DSN: 'https://example.invalid/1',
   }).sentry.environment, 'production');
+});
+
+test('documents only the approved deployment environment variable names', () => {
+  assert.deepEqual(RUNTIME_CONFIG_ENV_NAMES, [
+    'AIBA_RUNTIME_API_BASE_URL',
+    'AIBA_RUNTIME_FIREBASE_API_KEY',
+    'AIBA_RUNTIME_FIREBASE_AUTH_DOMAIN',
+    'AIBA_RUNTIME_FIREBASE_PROJECT_ID',
+    'AIBA_RUNTIME_FIREBASE_APP_ID',
+    'AIBA_RUNTIME_SENTRY_DSN',
+    'AIBA_RUNTIME_SENTRY_ENVIRONMENT',
+  ]);
+});
+
+test('serializes the empty runtime configuration as placeholder-only JSON', () => {
+  const serialized = serializeRuntimeConfig(createRuntimeConfigFromEnv({}));
+  assert.deepEqual(JSON.parse(serialized), {
+    apiBaseUrl: '',
+    firebase: { apiKey: '', authDomain: '', projectId: '', appId: '' },
+    sentry: { dsn: '', environment: '' },
+  });
+  assert.equal(serialized.endsWith('\\n'), true);
+  for (const envName of RUNTIME_CONFIG_ENV_NAMES) assert.equal(serialized.includes(envName), false);
 });
