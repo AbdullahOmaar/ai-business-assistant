@@ -29,8 +29,8 @@ writeFileSync(resolve(frontendRoot, 'src/app/build-info.ts'), buildInfoSource, '
 // already consumes. Never commit generated deployment values.
 const runtimeConfig = createRuntimeConfigFromEnv(process.env);
 const runtimeConfigSource =
-  `// Generated at build time; do not edit or commit deployment values.\\n` +
-  `export const DEPLOYMENT_RUNTIME_CONFIG = ${JSON.stringify(runtimeConfig)} as const;\\n`;
+  `// Generated at build time; do not edit or commit deployment values.\n` +
+  `export const DEPLOYMENT_RUNTIME_CONFIG = ${JSON.stringify(runtimeConfig)} as const;\n`;
 writeFileSync(resolve(frontendRoot, 'src/app/deployment-config.ts'), runtimeConfigSource, 'utf8');
 writeFileSync(
   resolve(frontendRoot, 'public/runtime-config.json'),
