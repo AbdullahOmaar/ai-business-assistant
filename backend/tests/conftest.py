@@ -126,6 +126,7 @@ def _seed_legacy_core_feature_grants(session, flush_context, instances):
             isinstance(row, PlatformPlan) and row.is_default_trial for row in session.new
         ):
             default_plan = PlatformPlan(
+                id=uuid4(),
                 plan_key="pytest-default-trial", version=1,
                 name_ar="خطة اختبار", name_en="Pytest Default Trial",
                 status="published", is_default_trial=True,
@@ -133,8 +134,8 @@ def _seed_legacy_core_feature_grants(session, flush_context, instances):
                 updated_by_subject="pytest-platform-admin",
             )
             session.add(default_plan)
-            session.flush()
             session.add(PlatformPlanLimit(
+                id=uuid4(),
                 plan_id=default_plan.id,
                 limit_key="whatsapp.trial_days",
                 limit_value=14,
