@@ -684,8 +684,8 @@ def _assign_default_trial_plan(session: Session, *, business_id: UUID, actor_sub
             PlatformPlanLimit.limit_key == "whatsapp.trial_days",
         )
     )
-    if trial_days is None or int(trial_days) != 14:
-        raise HTTPException(status_code=503, detail="The selected default trial plan must have an administrator-configured 14-day trial.")
+    if trial_days is None or int(trial_days) < 1:
+        raise HTTPException(status_code=503, detail="The selected default trial plan must have a positive administrator-configured trial duration.")
     starts_at = datetime.now(UTC)
     assignment = PlatformPlanAssignment(
         business_id=business_id, plan_id=plan.id, status="trialing",
