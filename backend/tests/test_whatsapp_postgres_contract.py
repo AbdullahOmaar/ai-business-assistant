@@ -54,7 +54,8 @@ def _business(session: Session, currency: str = "EGP") -> Business:
 
 
 def test_postgres_default_caps_are_exact_and_service_offer_counters_are_separate(postgres_engine):
-    period = date.today().replace(day=1)
+    fixed_now = datetime(2026, 6, 15, 12, 0, tzinfo=UTC)
+    period = fixed_now.date().replace(day=1)
     with Session(postgres_engine) as session:
         businesses = {tier: _business(session) for tier in SERVICE_CAPS}
         for tier, business in businesses.items():
@@ -82,24 +83,24 @@ def test_postgres_default_caps_are_exact_and_service_offer_counters_are_separate
             assert reserve_message(
                 session, business_id=business.id, plan_tier=tier,
                 category="service", currency_code="EGP",
-                idempotency_key=service_key,
+                idempotency_key=service_key, now=fixed_now,
             ) == "included"
             assert reserve_message(
                 session, business_id=business.id, plan_tier=tier,
                 category="offer", currency_code="EGP",
-                idempotency_key=offer_key,
+                idempotency_key=offer_key, now=fixed_now,
             ) == "included"
             assert reserve_message(
                 session, business_id=business.id, plan_tier=tier,
                 category="service", currency_code="EGP",
-                idempotency_key=uuid4().hex,
+                idempotency_key=uuid4().hex, now=fixed_now,
             ) is None
             assert reserve_message(
                 session, business_id=business.id, plan_tier=tier,
                 category="offer", currency_code="EGP",
                 idempotency_key=uuid4().hex,
             ) is None
-            usage = current_usage(session, business_id=business.id)
+            usage = current_usage(session, business_id=business.id, now=fixed_now)
             assert usage == {"service": SERVICE_CAPS[tier], "offer": OFFER_CAPS[tier]}
 
 
