@@ -363,13 +363,13 @@ def test_trial_assignment_requires_a_future_end_and_expires_from_entitlements(pl
     assert bad.status_code == 422
     good = client.post(f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan", json={
         "plan_id": plan["id"], "status": "trialing",
-        "reason": "Start a controlled fourteen day trial",
+        "reason": "Start a controlled trial",
     })
     assert good.status_code == 200
     assert good.json()["status"] == "trialing"
     starts_at = datetime.fromisoformat(good.json()["starts_at"])
     trial_ends_at = datetime.fromisoformat(good.json()["trial_ends_at"])
-    assert (trial_ends_at - starts_at).days == 14
+    assert (trial_ends_at - starts_at).days == 10
 
     # The manager can configure a different trial duration on a published plan version.
     custom = client.post("/api/v1/platform-admin/plans", json={
