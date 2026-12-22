@@ -211,3 +211,35 @@ def test_identity_uses_optimistic_version_and_reset_falls_back_to_defaults(tenan
     assert reset.json()["display_name_en"] is None
     assert reset.json()["theme_preset"] == "modern-hybrid"
     assert reset.json()["version"] == 2
+
+def test_identity_and_audit_roll_back_together_when_audit_commit_fails(tenant_identity_environment, monkeypatch):
+    """A tenant identity write must never persist without its required audit row."""
+    env = tenant_identity_environment
+    original_commit = Session.commit
+
+    def fail_identity_audit_commit(session):
+        if any(
+            isinstance(item, AuditEvent)
+            and item.action == "platform.tenant_identity.updated"
+            for item in session.new
+        ):
+            raise RuntimeError("simulated tenant identity audit commit failure")
+        return original_commit(session)
+
+    monkeypatch.setattr(Session, "commit", fail_identity_audit_commit)
+    client = TestClient(app, raise_server_exceptions=False)
+    response = client.patch(
+        f"/api/v1/platform-admin/businesses/{env['alpha_id']}/identity",
+        json=_identity_payload(),
+    )
+    assert response.status_code == 500
+
+    with Session(env["engine"]) as session:
+        assert session.get(TenantIdentityProfile, UUID(env["alpha_id"])) is None
+        event = session.scalar(
+            select(AuditEvent).where(
+                AuditEvent.business_id == UUID(env["alpha_id"]),
+                AuditEvent.action == "platform.tenant_identity.updated",
+            )
+        )
+        assert event is None
