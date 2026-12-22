@@ -7,7 +7,11 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.main import app
-from app.models import AuditEvent, Base, Business, BusinessMembership, MembershipRole, TenantIdentityProfile
+from app.models import (
+    AuditEvent, Base, Business, BusinessMembership, MembershipRole,
+    PlatformTenantFeatureOverride, PlatformTenantLimitOverride, TenantIdentityProfile,
+)
+from app.platform_plan_resolution import tenant_feature_override, tenant_limit_override
 from app.security import AuthenticatedPrincipal
 
 ADMIN_SUBJECT = "firebase:test-project:tenant-identity-admin"
@@ -278,3 +282,65 @@ def test_workspace_provisioning_rolls_back_every_tenant_row_when_trial_plan_is_u
             "audit_events": session.query(AuditEvent).count(),
         }
     assert after == before
+
+
+
+def test_tenant_a_platform_overrides_do_not_leak_into_tenant_b(tenant_identity_environment):
+    """Per-copy feature and limit overrides resolve only inside their tenant boundary."""
+    env = tenant_identity_environment
+    alpha_id = UUID(env["alpha_id"])
+    beta_id = UUID(env["beta_id"])
+    with Session(env["engine"]) as session:
+        session.add_all([
+            PlatformTenantFeatureOverride(
+                business_id=alpha_id,
+                feature_key="hr",
+                enabled=True,
+                is_active=True,
+                actor_subject=ADMIN_SUBJECT,
+                reason="Synthetic tenant-isolation regression",
+            ),
+            PlatformTenantLimitOverride(
+                business_id=alpha_id,
+                limit_key="ASSISTANT_CHAT",
+                limit_value=300,
+                is_active=True,
+                actor_subject=ADMIN_SUBJECT,
+                reason="Synthetic tenant-isolation regression",
+            ),
+        ])
+        session.commit()
+
+    with Session(env["engine"]) as session:
+        assert tenant_feature_override(session, business_id=alpha_id, feature_key="hr") is True
+        assert tenant_limit_override(session, business_id=alpha_id, limit_key="ASSISTANT_CHAT") == 300
+        assert tenant_feature_override(session, business_id=beta_id, feature_key="hr") is None
+        assert tenant_limit_override(session, business_id=beta_id, limit_key="ASSISTANT_CHAT") is None
+
+        # Tenant B may receive its own independently configured values without
+        # mutating or inheriting Tenant A's rows.
+        session.add_all([
+            PlatformTenantFeatureOverride(
+                business_id=beta_id,
+                feature_key="hr",
+                enabled=False,
+                is_active=True,
+                actor_subject=ADMIN_SUBJECT,
+                reason="Independent synthetic tenant configuration",
+            ),
+            PlatformTenantLimitOverride(
+                business_id=beta_id,
+                limit_key="ASSISTANT_CHAT",
+                limit_value=1000,
+                is_active=True,
+                actor_subject=ADMIN_SUBJECT,
+                reason="Independent synthetic tenant configuration",
+            ),
+        ])
+        session.commit()
+
+    with Session(env["engine"]) as session:
+        assert tenant_feature_override(session, business_id=alpha_id, feature_key="hr") is True
+        assert tenant_limit_override(session, business_id=alpha_id, limit_key="ASSISTANT_CHAT") == 300
+        assert tenant_feature_override(session, business_id=beta_id, feature_key="hr") is False
+        assert tenant_limit_override(session, business_id=beta_id, limit_key="ASSISTANT_CHAT") == 1000
