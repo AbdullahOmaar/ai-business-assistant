@@ -1,12 +1,12 @@
 import pytest
 from uuid import uuid4
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy import create_engine, select, func
+from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.main import app
-from app.models import Base, InvoiceLine
+from app.models import AuditEvent, Base, Business, BusinessMembership, InvoiceLine, TenantIdentityProfile
 from app.security import AuthenticatedPrincipal
 
 
@@ -1102,3 +1102,30 @@ def test_workspace_owner_is_bound_to_verified_principal_not_request_payload(conf
         item["id"] == business_id and item["role"] == "owner"
         for item in listed.json()
     )
+
+
+def test_workspace_creation_rolls_back_business_owner_identity_and_audit_together(
+    configured_client, monkeypatch,
+):
+    original_commit = Session.commit
+
+    def fail_workspace_creation_commit(session):
+        if any(
+            isinstance(row, AuditEvent) and row.action == "business.created"
+            for row in session.new
+        ):
+            raise RuntimeError("simulated workspace creation commit failure")
+        return original_commit(session)
+
+    monkeypatch.setattr(Session, "commit", fail_workspace_creation_commit)
+    with pytest.raises(RuntimeError, match="simulated workspace creation commit failure"):
+        configured_client.post("/api/v1/businesses", json={
+            "name": "Atomic Workspace Rollback", "currency_code": "EGP"
+        })
+
+    factory = app.state.session_factory
+    with factory() as session:
+        assert session.scalar(select(func.count()).select_from(Business)) == 0
+        assert session.scalar(select(func.count()).select_from(BusinessMembership)) == 0
+        assert session.scalar(select(func.count()).select_from(TenantIdentityProfile)) == 0
+        assert session.scalar(select(func.count()).select_from(AuditEvent)) == 0
