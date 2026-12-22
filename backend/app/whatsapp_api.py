@@ -53,6 +53,7 @@ from app.security import (
     authorize_membership,
 )
 from app.services import _audit as _service_audit
+from app.whatsapp_billing import resolve_plan_tier, reserve_message
 from app.whatsapp_transport import (
     InboundMessage,
     WhatsAppProvider,
@@ -216,10 +217,30 @@ def _send_text(
     kind: str = "text",
     conversation_id: UUID | None = None,
     proposal_id: UUID | None = None,
+    category: str = "service",
+    idempotency_key: str | None = None,
 ) -> None:
     """Send one text and record it in the ledger. A send failure is
     logged, never raised — the webhook still answers 200 so the
     provider does not retry a message we already claimed."""
+    if category not in {"service", "offer"}:
+        logger.error("WhatsApp send rejected for unsupported category")
+        return
+    try:
+        reservation = reserve_message(
+            session,
+            business_id=business_id,
+            plan_tier=resolve_plan_tier(session, business_id=business_id),
+            category=category,
+            currency_code=(session.get(Business, business_id).currency_code or "EGP").upper(),
+            idempotency_key=idempotency_key or f"whatsapp-outbound:{uuid4().hex}",
+        )
+    except Exception:
+        logger.exception("WhatsApp allowance reservation failed for business %s", business_id)
+        return
+    if reservation not in {"included", "credit"}:
+        logger.info("WhatsApp message not sent: allowance unavailable or duplicate (business %s)", business_id)
+        return
     try:
         message_id = provider.send_text(to_wa_id=to_wa_id, body=body)
     except Exception:  # noqa: BLE001 - a transport failure must not fail the webhook
