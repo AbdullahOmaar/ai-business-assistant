@@ -326,3 +326,105 @@ def test_postgres_concurrent_replay_of_same_top_up_event_credits_once(
             WhatsAppCreditEvent.provider_event_id == event_id,
         )).all()
         assert len(events) == 1
+
+
+def test_postgres_http_webhook_signature_and_same_wamid_replay(postgres_engine, monkeypatch):
+    import hashlib
+    import hmac
+    import json
+
+    from fastapi.testclient import TestClient
+    from sqlalchemy.orm import sessionmaker
+    from app.dependencies import get_session
+    from app.main import app
+    from app.whatsapp_api import webhook_router
+    from app.whatsapp_transport import FakeWhatsAppProvider
+
+    with Session(postgres_engine) as session:
+        business = _business(session)
+        business_id = business.id
+
+    secret = uuid4().hex
+    provider = FakeWhatsAppProvider(secret=secret)
+    phone_number_id = uuid4().hex
+    wamid = uuid4().hex
+    wa_id = uuid4().hex
+    payload = {
+        "entry": [{
+            "changes": [{
+                "value": {
+                    "metadata": {"phone_number_id": phone_number_id},
+                    "messages": [{
+                        "id": wamid,
+                        "from": wa_id,
+                        "type": "text",
+                        "text": {"body": "synthetic webhook replay"},
+                    }],
+                },
+            }],
+        }],
+    }
+    raw_body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    signature = "sha256=" + hmac.new(
+        secret.encode("utf-8"), raw_body, hashlib.sha256,
+    ).hexdigest()
+
+    from app import whatsapp_api
+    monkeypatch.setattr(whatsapp_api, "create_provider", lambda: provider)
+    monkeypatch.setattr(
+        whatsapp_api.linking, "business_id_for_phone_number_id",
+        lambda _session, phone_number_id: business_id,
+    )
+    monkeypatch.setattr(
+        whatsapp_api.linking, "channel_enabled",
+        lambda _session, business_id: True,
+    )
+    monkeypatch.setattr(
+        whatsapp_api.linking, "find_active_link",
+        lambda _session, business_id, wa_id: None,
+    )
+    monkeypatch.setattr(
+        whatsapp_api.linking, "intro_already_sent",
+        lambda _session, business_id, wa_id: False,
+    )
+    monkeypatch.setattr(whatsapp_api, "_business_name", lambda _session, _id: "Synthetic tenant")
+    monkeypatch.setattr(
+        app.state, "session_factory",
+        __import__("sqlalchemy.orm", fromlist=["sessionmaker"]).sessionmaker(
+            bind=postgres_engine, expire_on_commit=False,
+        ),
+        raising=False,
+    )
+    assert webhook_router is not None
+    client = TestClient(app)
+
+    rejected = client.post(
+        "/api/v1/assistant/whatsapp/webhook",
+        content=raw_body,
+        headers={"content-type": "application/json", "x-hub-signature-256": "sha256=" + uuid4().hex},
+    )
+    assert rejected.status_code == 403
+    assert provider.outbox == []
+
+    accepted = client.post(
+        "/api/v1/assistant/whatsapp/webhook",
+        content=raw_body,
+        headers={"content-type": "application/json", "x-hub-signature-256": signature},
+    )
+    replay = client.post(
+        "/api/v1/assistant/whatsapp/webhook",
+        content=raw_body,
+        headers={"content-type": "application/json", "x-hub-signature-256": signature},
+    )
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["processed"] == 1
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["duplicate"] == 1
+    assert len(provider.outbox) == 1
+
+    with Session(postgres_engine) as session:
+        rows = session.scalars(select(WhatsAppMessageReservation).where(
+            WhatsAppMessageReservation.business_id == business_id,
+            WhatsAppMessageReservation.idempotency_key == f"whatsapp:{wamid}:intro",
+        )).all()
+        assert len(rows) == 1
