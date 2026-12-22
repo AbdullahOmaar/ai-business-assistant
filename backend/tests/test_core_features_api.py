@@ -1150,6 +1150,7 @@ def test_workspace_creation_rolls_back_business_owner_identity_and_audit_togethe
         assert session.scalar(select(func.count()).select_from(AuditEvent)) == 0
         assert session.scalar(select(func.count()).select_from(PlatformPlanAuditEvent)) == 0
 
+@pytest.mark.no_default_trial_plan
 def test_workspace_creation_without_selected_default_plan_fails_closed_without_partial_rows(configured_client):
     with app.state.session_factory() as session:
         plan = session.scalar(select(PlatformPlan).where(
