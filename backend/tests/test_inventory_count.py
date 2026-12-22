@@ -346,6 +346,21 @@ def test_inventory_feature_gate_blocks_reads_and_writes_without_side_effects(inv
     )
     assert disabled.status_code == 200, disabled.text
 
+    # This fixture grants inventory through a Platform Admin override.
+    # New-tenant legacy settings cannot supersede that entitlement, so
+    # disable the authoritative override for this gate-off acceptance case.
+    with app.state.session_factory() as session:
+        inventory_override = session.scalar(select(PlatformTenantFeatureOverride).where(
+            PlatformTenantFeatureOverride.business_id == UUID(env["business_id"]),
+            PlatformTenantFeatureOverride.feature_key == "inventory",
+            PlatformTenantFeatureOverride.is_active.is_(True),
+        ))
+        assert inventory_override is not None
+        inventory_override.enabled = False
+        inventory_override.actor_subject = "pytest-platform-admin"
+        inventory_override.reason = "Disable Tenant A for inventory gate-off acceptance test."
+        session.commit()
+
     with env["engine"].connect() as connection:
         before = {
             "movements": connection.execute(select(func.count()).select_from(StockMovement)).scalar_one(),
