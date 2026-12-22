@@ -1,0 +1,108 @@
+name: Prepare frontend lockfile candidate
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: frontend-lockfile-candidate-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    if: github.ref == 'refs/heads/aiba/platform-tenant-identity-theme'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Verify authorized branch
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          test "$REF" = "refs/heads/aiba/platform-tenant-identity-theme"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: aiba/platform-tenant-identity-theme
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Pin npm 10 and apply scoped dependency overrides
+        working-directory: frontend
+        run: |
+          npm install --global npm@10.9.9
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const path = 'package.json';
+          const pkg = JSON.parse(fs.readFileSync(path, 'utf8'));
+          pkg.overrides ??= {};
+          pkg.overrides.hono = '^4.13.26';
+          pkg.overrides['@angular/cli'] = {
+            ...(typeof pkg.overrides['@angular/cli'] === 'object' ? pkg.overrides['@angular/cli'] : {}),
+            semver: '^7.8.6'
+          };
+          pkg.overrides.beasties = {
+            ...(typeof pkg.overrides.beasties === 'object' ? pkg.overrides.beasties : {}),
+            htmlparser2: '^12.0.0',
+            'css-select': '^7.0.0'
+          };
+          fs.writeFileSync(path, JSON.stringify(pkg, null, 2) + '\n');
+          NODE
+          node --version
+          npm --version
+
+      - name: Regenerate lockfile with npm
+        working-directory: frontend
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+
+      - name: Verify clean install
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund
+
+      - name: Run frontend tests, production build, and audit
+        id: validation
+        working-directory: frontend
+        shell: bash
+        run: |
+          set +e
+          npm test
+          test_status=$?
+          npm run prebuild && npx ng build
+          build_status=$?
+          npm audit --audit-level=high
+          audit_status=$?
+          npm audit --json > npm-audit.json
+          audit_json_status=$?
+          {
+            echo "node=$(node --version)"
+            echo "npm=$(npm --version)"
+            echo "npm_test_exit=$test_status"
+            echo "production_build_exit=$build_status"
+            echo "npm_audit_exit=$audit_status"
+            echo "npm_audit_json_exit=$audit_json_status"
+          } > lockfile-validation.txt
+          cat lockfile-validation.txt
+          if [ "$test_status" -ne 0 ] || [ "$build_status" -ne 0 ]; then
+            exit 1
+          fi
+          if [ "$audit_status" -ne 0 ]; then
+            exit 1
+          fi
+
+      - name: Upload generated candidate (manual review and branch application required)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: frontend-lockfile-candidate
+          path: |
+            frontend/package.json
+            frontend/package-lock.json
+            frontend/npm-audit.json
+            frontend/lockfile-validation.txt
+          if-no-files-found: error
+          retention-days: 7
