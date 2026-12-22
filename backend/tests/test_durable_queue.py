@@ -22,10 +22,7 @@ def queue_db(isolated_test_engine):
         session.add_all([tenant_a, tenant_b])
         session.commit()
         ids = (tenant_a.id, tenant_b.id)
-    try:
-        yield engine, ids
-    finally:
-        pass
+    yield engine, ids
 
 
 def test_enqueue_is_idempotent_and_payload_conflicts_are_rejected(queue_db):

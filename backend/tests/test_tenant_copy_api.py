@@ -8,7 +8,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.main import app
 from app.models import (
-    AuditEvent, Base, Business, BusinessMembership, MembershipRole,
+    AuditEvent, Base, Business, BusinessMembership, Customer, MembershipRole,
     PlatformTenantFeatureOverride, PlatformTenantLimitOverride,
     TenantCopyOperation, TenantIdentityProfile,
 )
@@ -152,3 +152,27 @@ def test_provision_from_template_requires_source_owner(env):
     url = f"/api/v1/businesses/{env['source']}/provision-from-template"
     response = env["client"].post(url, json=_body())
     assert response.status_code == 403
+
+
+
+def test_tenant_copy_refuses_target_with_operational_customer_data(env):
+    with Session(env["engine"]) as session:
+        session.add(Customer(
+            business_id=UUID(env["target"]),
+            name="Existing target customer",
+        ))
+        session.commit()
+
+    response = env["client"].post(
+        f"/api/v1/businesses/{env['source']}/copy-to/{env['target']}",
+        json=_body(idempotency_key="tenant-copy-dirty-target-001"),
+    )
+    assert response.status_code == 409
+    with Session(env["engine"]) as session:
+        target = session.get(Business, UUID(env["target"]))
+        assert target.name == "Blank"
+        assert session.scalar(select(func.count(TenantCopyOperation.id))) == 0
+        customer = session.scalar(select(Customer).where(
+            Customer.business_id == UUID(env["target"]),
+        ))
+        assert customer is not None and customer.name == "Existing target customer"
