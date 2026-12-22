@@ -171,7 +171,11 @@ def test_only_bootstrap_platform_super_admin_can_write_identity(tenant_identity_
     "overrides",
     [
         {"brand_mark": "https://attacker.example/logo.svg"},
+        {"brand_mark": "unapproved-mark"},
         {"theme_preset": "javascript:alert(1)"},
+        {"theme_preset": "unapproved-theme"},
+        {"display_name_ar": "ع" * 121},
+        {"display_name_en": "A" * 121},
         {"logo_url": "https://attacker.example/logo.svg"},
         {"custom_css": "body{display:none}"},
     ],
