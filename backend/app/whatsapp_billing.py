@@ -35,7 +35,7 @@ SERVICE_CAPS = {"basic": 300, "growth": 1_000, "pro": 2_000}
 OFFER_CAPS = {"basic": 10, "growth": 30, "pro": 60}
 TOP_UP_MESSAGES = 100
 TOP_UP_PRICES_MINOR = {"EGP": 49_000, "SAR": 3_000}
-TRIAL_DAYS = 10
+TRIAL_DAYS = 14
 CATEGORIES = frozenset({"service", "offer"})
 
 
