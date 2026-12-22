@@ -472,3 +472,70 @@ def test_invoice_inventory_and_accounting_plan_entitlements_are_tenant_scoped(pl
     assert entitlements.status_code == 200, entitlements.text
     for feature in ("invoices", "inventory", "accounting"):
         assert entitlements.json()["features"][feature]["enabled"] is True
+
+
+def test_whatsapp_admin_limits_are_dynamic_and_isolated_per_copy(plan_admin_environment):
+    from app.whatsapp_billing import (
+        OFFER_CAPS, SERVICE_CAPS, TOP_UP_MESSAGES, TOP_UP_PRICES_MINOR,
+        TRIAL_DAYS, resolve_whatsapp_limit,
+    )
+
+    env = plan_admin_environment
+    client = env["client"]
+    alpha_id = env["alpha_id"]
+    beta_id = env["beta_id"]
+    changes = {
+        "whatsapp.trial_days": 19,
+        "whatsapp.service.basic.monthly": 350,
+        "whatsapp.service.growth.monthly": 1_050,
+        "whatsapp.service.pro.monthly": 2_100,
+        "whatsapp.offer.basic.monthly": 12,
+        "whatsapp.offer.growth.monthly": 32,
+        "whatsapp.offer.pro.monthly": 65,
+        "whatsapp.topup.messages": 100,
+        "whatsapp.topup.egp_minor": 49_000,
+        "whatsapp.topup.sar_minor": 3_000,
+    }
+    for key, value in changes.items():
+        response = client.put(
+            f"/api/v1/platform-admin/businesses/{alpha_id}/limit-overrides/{key}",
+            json={"value": value, "reason": f"Synthetic per-copy setting {uuid4().hex}"},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["active"] is True
+        assert response.json()["value"] == value
+
+    defaults = {
+        "whatsapp.trial_days": TRIAL_DAYS,
+        **{f"whatsapp.service.{tier}.monthly": cap for tier, cap in SERVICE_CAPS.items()},
+        **{f"whatsapp.offer.{tier}.monthly": cap for tier, cap in OFFER_CAPS.items()},
+        "whatsapp.topup.messages": TOP_UP_MESSAGES,
+        "whatsapp.topup.egp_minor": TOP_UP_PRICES_MINOR["EGP"],
+        "whatsapp.topup.sar_minor": TOP_UP_PRICES_MINOR["SAR"],
+    }
+    with env["factory"]() as session:
+        for key, default in defaults.items():
+            assert resolve_whatsapp_limit(
+                session, business_id=UUID(alpha_id), key=key, default=default,
+            ) == changes[key]
+            assert resolve_whatsapp_limit(
+                session, business_id=UUID(beta_id), key=key, default=default,
+            ) == default
+
+        audit = session.scalars(select(PlatformPlanAuditEvent).where(
+            PlatformPlanAuditEvent.action == "platform.tenant_limit_override.set",
+            PlatformPlanAuditEvent.target_id == alpha_id,
+        )).all()
+        assert len(audit) == len(changes)
+        assert all(event.actor_subject == env["subject"]["value"] for event in audit)
+
+    denied = client.put(
+        f"/api/v1/platform-admin/businesses/{beta_id}/limit-overrides/whatsapp.trial_days",
+        json={"value": 22, "reason": "Synthetic owner must not mutate platform limits"},
+    )
+    env["subject"]["value"] = env["owner_subject"]
+    denied = client.put(
+        f"/api/v1/platform-admin/businesses/{beta_id}/limit-overrides/whatsapp.trial_days",
+        json={"value": 22, "reason": "Synthetic non-admin mutation attempt"},
+    )
+    assert denied.status_code == 403
