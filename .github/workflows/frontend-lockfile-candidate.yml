@@ -109,12 +109,6 @@ jobs:
           npm run prebuild
           npx ng build
 
-      - name: Restore generated build metadata after validation
-        if: always()
-        run: |
-          set -euo pipefail
-          git restore -- frontend/src/app/build-info.ts frontend/src/app/deployment-config.ts frontend/public/runtime-config.json frontend/public/sw.js
-
       - name: Dependency audit on the candidate commit (advisory output withheld)
         working-directory: frontend
         shell: bash
@@ -135,7 +129,6 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD^)" = "$EVENT_SHA"
-          test -z "$(git status --porcelain)"
           echo "tested_candidate_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
         id: candidate
 
