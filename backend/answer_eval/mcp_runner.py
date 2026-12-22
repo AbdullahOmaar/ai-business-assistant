@@ -34,7 +34,7 @@ from answer_eval import seed
 from app.main import app
 from app.models import (
     Base, BusinessMembership, BusinessSetting, MembershipRole,
-    PlatformPlan, PlatformPlanLimit,
+    PlatformPlan, PlatformPlanFeature, PlatformPlanLimit,
 )
 from app.odoo_client import ScanReport
 from app.security import AuthenticatedPrincipal
@@ -331,6 +331,9 @@ def mcp_eval_client():
         session.flush()
         session.add(PlatformPlanLimit(
             plan_id=plan.id, limit_key="whatsapp.trial_days", limit_value=14,
+        ))
+        session.add(PlatformPlanFeature(
+            plan_id=plan.id, feature_key="mcp", enabled=True,
         ))
         session.commit()
     fake = FakeMcpOdoo(*demo_rows())
