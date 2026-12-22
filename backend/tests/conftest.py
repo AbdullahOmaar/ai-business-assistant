@@ -78,6 +78,9 @@ _LEGACY_TEST_FILES = {
 _seed_legacy_defaults: ContextVar[bool] = ContextVar(
     "aiba_seed_legacy_core_feature_defaults", default=False
 )
+_seed_default_trial_plan: ContextVar[bool] = ContextVar(
+    "aiba_seed_default_trial_plan", default=True
+)
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -101,10 +104,14 @@ def _model_legacy_workspaces_explicitly(request):
         and request.node.get_closest_marker("new_tenant") is None
     )
     token = _seed_legacy_defaults.set(enabled)
+    plan_token = _seed_default_trial_plan.set(
+        request.node.get_closest_marker("no_default_trial_plan") is None
+    )
     try:
         yield
     finally:
         _seed_legacy_defaults.reset(token)
+        _seed_default_trial_plan.reset(plan_token)
 
 
 @event.listens_for(OrmSession, "before_flush")
@@ -117,7 +124,7 @@ def _seed_legacy_core_feature_grants(session, flush_context, instances):
     pending_businesses = [
         row for row in session.new if isinstance(row, Business)
     ]
-    if pending_businesses:
+    if pending_businesses and _seed_default_trial_plan.get():
         with session.no_autoflush:
             default_plan = session.scalar(select(PlatformPlan).where(
                 PlatformPlan.is_default_trial.is_(True)
