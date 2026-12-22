@@ -20,6 +20,7 @@ jobs:
     timeout-minutes: 25
     env:
       AIBA_LIVE_WEB_URL: ${{ vars.AIBA_LIVE_WEB_URL }}
+      AIBA_LIVE_API_URL: ${{ vars.AIBA_LIVE_API_URL }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,14 +30,16 @@ jobs:
       - name: Require the approved persistent production web origin
         env:
           LIVE_WEB_URL: ${{ vars.AIBA_LIVE_WEB_URL }}
+          LIVE_API_URL: ${{ vars.AIBA_LIVE_API_URL }}
         run: |
           python - <<'PY'
           import os
           from urllib.parse import urlsplit
 
           value = os.environ.get("LIVE_WEB_URL", "").strip()
-          if not value:
-              raise SystemExit("AIBA_LIVE_WEB_URL repository variable is required; refusing preview or fallback routing.")
+          api_value = os.environ.get("LIVE_API_URL", "").strip()
+          if not value or not api_value:
+              raise SystemExit("AIBA_LIVE_WEB_URL and AIBA_LIVE_API_URL repository variables are required; refusing preview or fallback routing.")
           parsed = urlsplit(value)
           if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
               raise SystemExit("AIBA_LIVE_WEB_URL must be an HTTPS origin without credentials, query, or fragment.")
@@ -45,7 +48,14 @@ jobs:
           host = parsed.hostname.lower().rstrip(".")
           if host.endswith(".ai-business-assistant-web.pages.dev"):
               raise SystemExit("Cloudflare PR preview aliases are forbidden for live acceptance.")
+          api = urlsplit(api_value)
+          if api.scheme != "https" or not api.hostname or api.username or api.password or api.query or api.fragment or api.path not in ("", "/"):
+              raise SystemExit("AIBA_LIVE_API_URL must be an HTTPS API origin without credentials, query, or path.")
+          api_host = api.hostname.lower().rstrip(".")
+          if api_host.endswith((".vercel.app", ".pages.dev")):
+              raise SystemExit("Legacy Vercel and Pages preview API hosts are forbidden for live acceptance.")
           print(f"Using configured persistent web origin: https://{host}")
+          print(f"Using configured persistent API origin: https://{api_host}")
           PY
       - name: Wait for the exact production frontend commit
         run: |
@@ -60,7 +70,7 @@ jobs:
             sleep 15
           done
           test "$matched" = "$expected"
-          python scripts/production_smoke.py --skip-write --web "$AIBA_LIVE_WEB_URL"
+          python scripts/production_smoke.py --skip-write --api "$AIBA_LIVE_API_URL" --web "$AIBA_LIVE_WEB_URL"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6.1.0
         with:
           node-version: "22"
