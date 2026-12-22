@@ -219,3 +219,44 @@ def test_postgres_inbound_wamid_replay_is_claimed_once(postgres_engine):
         )
         assert first is not None
         assert replay is None
+
+def test_postgres_message_processing_replay_with_same_wamid_sends_one_reply(postgres_engine, monkeypatch):
+    import asyncio
+    from app import whatsapp_api
+    from app.whatsapp_transport import InboundMessage
+
+    with Session(postgres_engine) as session:
+        business = _business(session)
+        business_id = business.id
+        sent = []
+        monkeypatch.setattr(
+            whatsapp_api.linking, "business_id_for_phone_number_id",
+            lambda _session, phone_number_id: business_id,
+        )
+        monkeypatch.setattr(
+            whatsapp_api.linking, "channel_enabled",
+            lambda _session, business_id: True,
+        )
+        monkeypatch.setattr(whatsapp_api, "_business_name", lambda _session, _id: "Synthetic tenant")
+        monkeypatch.setattr(
+            whatsapp_api.linking, "find_active_link",
+            lambda _session, business_id, wa_id: None,
+        )
+        monkeypatch.setattr(
+            whatsapp_api.linking, "intro_already_sent",
+            lambda _session, business_id, wa_id: False,
+        )
+        monkeypatch.setattr(
+            whatsapp_api, "_send_text",
+            lambda *_args, **kwargs: sent.append(kwargs["idempotency_key"]),
+        )
+        message = InboundMessage(
+            wamid=uuid4().hex, wa_id=uuid4().hex, kind="text",
+            text="synthetic inbound", recipient_phone_number_id=uuid4().hex,
+        )
+        first = asyncio.run(whatsapp_api._process_message(session, object(), message))
+        replay = asyncio.run(whatsapp_api._process_message(session, object(), message))
+
+        assert first == "processed"
+        assert replay == "duplicate"
+        assert sent == [f"whatsapp:{message.wamid}:intro"]
