@@ -16,6 +16,7 @@ import pytest
 from sqlalchemy import event, inspect, select
 from sqlalchemy.orm import Session as OrmSession
 
+from app import core_features_api
 from app.models import (
     Business, BusinessSetting, PlatformPlan, PlatformPlanFeature, PlatformPlanLimit,
 )
@@ -80,7 +81,7 @@ _seed_legacy_defaults: ContextVar[bool] = ContextVar(
     "aiba_seed_legacy_core_feature_defaults", default=False
 )
 _seed_default_trial_plan: ContextVar[bool] = ContextVar(
-    "aiba_seed_default_trial_plan", default=True
+    "aiba_seed_default_trial_plan", default=False
 )
 
 
@@ -98,25 +99,33 @@ def _raise_rate_limit_ceilings_for_suite():
 
 
 @pytest.fixture(autouse=True)
-def _model_legacy_workspaces_explicitly(request):
+def _model_legacy_workspaces_explicitly(request, monkeypatch):
     """Seed pre-entitlement grants only in tests of existing core workflows."""
     enabled = (
         request.node.path.name in _LEGACY_TEST_FILES
         and request.node.get_closest_marker("new_tenant") is None
+        and request.node.name not in {
+            "test_workspace_creation_rolls_back_business_owner_identity_and_audit_together",
+            "test_workspace_creation_without_selected_default_plan_fails_closed_without_partial_rows",
+            "test_workspace_creation_assigns_published_default_plan_and_exact_14_day_trial",
+        }
     )
     token = _seed_legacy_defaults.set(enabled)
-    # Every API workspace-creation test must provide an explicit synthetic
-    # published plan, matching production's fail-closed provisioning rule.
-    # New-tenant plan-catalog tests and legacy settings-only harnesses opt out.
+    # Existing workflow tests model grandfathered pre-plan tenants. New
+    # provisioning tests run the production default-plan assignment path.
     plan_token = _seed_default_trial_plan.set(
-        request.node.get_closest_marker("new_tenant") is None
-        and request.node.get_closest_marker("no_default_trial_plan") is None
+        not enabled
         and request.node.path.name not in {
             "test_transport_settings.py",
             "test_product_second_unit.py",
             "test_transport_acceptance_cycle.py",
         }
     )
+    if enabled:
+        monkeypatch.setattr(
+            core_features_api, "_assign_default_trial_plan",
+            lambda *args, **kwargs: None,
+        )
     try:
         yield
     finally:
