@@ -80,6 +80,10 @@ class PlanPublishInput(BaseModel):
     reason: str = Field(min_length=3, max_length=500)
 
 
+class DefaultTrialPlanInput(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+
+
 class PlanAssignmentInput(BaseModel):
     plan_id: UUID
     status: Literal["trialing", "active", "paused", "expired"]
@@ -165,6 +169,7 @@ def _plan_payload(session: Session, plan: PlatformPlan) -> dict:
         "name_ar": plan.name_ar,
         "name_en": plan.name_en,
         "status": plan.status,
+        "is_default_trial": bool(plan.is_default_trial),
         "price_amount": str(plan.price_amount) if plan.price_amount is not None else None,
         "currency_code": plan.currency_code,
         "features": {key: bool(enabled) for key, enabled in features},
@@ -344,6 +349,38 @@ def publish_platform_plan(
     _commit(session)
     return _plan_payload(session, plan)
 
+
+@router.post("/plans/{plan_id}/default-trial")
+def set_default_trial_plan(
+    plan_id: UUID,
+    body: DefaultTrialPlanInput,
+    request: Request,
+    session: Session = Depends(get_session),
+    principal: AuthenticatedPrincipal = Depends(get_principal),
+) -> dict:
+    """Select the published plan used for new workspace trials."""
+    _require_write(request, principal)
+    plan = session.scalar(
+        select(PlatformPlan).where(PlatformPlan.id == plan_id).with_for_update()
+    )
+    if plan is None:
+        raise HTTPException(status_code=404, detail="Plan not found.")
+    if plan.status != "published":
+        raise HTTPException(status_code=409, detail="Only a published plan can be the default trial plan.")
+    current_defaults = session.scalars(
+        select(PlatformPlan).where(PlatformPlan.is_default_trial.is_(True)).with_for_update()
+    ).all()
+    for current in current_defaults:
+        current.is_default_trial = False
+    plan.is_default_trial = True
+    plan.updated_by_subject = principal.subject
+    _audit(
+        session, actor=principal.subject, action="platform.default_trial_plan.selected",
+        target_type="plan", target_id=str(plan.id), reason=body.reason,
+        details={"plan_key": plan.plan_key, "version": plan.version},
+    )
+    _commit(session)
+    return _plan_payload(session, plan)
 
 @router.post("/businesses/{business_id}/plan")
 def assign_platform_plan(
