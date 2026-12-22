@@ -1762,7 +1762,7 @@ def test_owner_positive_matrix():
                 ("PATCH", "/api/v1/platform-admin/businesses/{business_id}/identity"): {
                     "display_name_ar": "مصفوفة", "display_name_en": "Matrix",
                     "brand_mark": "monogram", "theme_preset": "modern-hybrid",
-                    "show_platform_name": True, "expected_version": 0,
+                    "show_platform_name": True, "expected_version": 1,
                     "reason": "Positive owner route matrix test",
                 },
                 ("PATCH", "/api/v1/platform-admin/businesses/{business_id}/status"): {
