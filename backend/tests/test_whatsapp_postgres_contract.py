@@ -644,6 +644,7 @@ def test_postgres_provider_rejection_compensates_included_service_quota(
     from app import whatsapp_api
     from app.whatsapp_transport import WhatsAppDeliveryRejected
 
+    fixed_now = datetime.now(UTC)
     with Session(postgres_engine) as session:
         business = _business(session)
         business_id = business.id
@@ -668,8 +669,7 @@ def test_postgres_provider_rejection_compensates_included_service_quota(
 
     with Session(postgres_engine) as session:
         assert current_usage(
-            session, business_id=business_id,
-            now=datetime(2026, 6, 15, 12, 0, tzinfo=UTC),
+            session, business_id=business_id, now=fixed_now,
         )["service"] == 0
 
 
@@ -679,7 +679,7 @@ def test_postgres_provider_rejection_refunds_prepaid_offer_credit(
     from app import whatsapp_api
     from app.whatsapp_transport import WhatsAppDeliveryRejected
 
-    fixed_now = datetime(2026, 6, 15, 12, 0, tzinfo=UTC)
+    fixed_now = datetime.now(UTC)
     with Session(postgres_engine) as session:
         business = _business(session, "EGP")
         business_id = business.id
