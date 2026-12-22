@@ -135,12 +135,40 @@ def test_stable_first_party_cloudflare_origin_is_exact_and_not_a_wildcard(monkey
 
 
 def test_operator_exact_origins_are_merged_without_duplicates(monkeypatch) -> None:
+    stable_demo = "https://ai-business-assistant-web.pages.dev"
+    operator_preview = "https://aiba-platform-tenant-identit.ai-business-assistant-web.pages.dev"
     monkeypatch.setenv(
         "CORS_ALLOWED_ORIGINS",
-        "https://ai-business-assistant-web.pages.dev,https://tenant.example",
+        f"{stable_demo},https://tenant.example,{operator_preview}",
     )
     origins = cors_settings()
 
-    assert origins.count("https://ai-business-assistant-web.pages.dev") == 1
-    assert "https://aiba-platform-tenant-identit.ai-business-assistant-web.pages.dev" in origins
+    assert origins.count(stable_demo) == 1
+    # A branch-preview origin is accepted only when the operator explicitly
+    # configures that exact origin; it is never admitted by a default rule.
+    assert operator_preview in origins
+    assert "https://another-branch.ai-business-assistant-web.pages.dev" not in origins
     assert "https://tenant.example" in origins
+
+    client = _client(origins)
+    allowed = client.options(
+        "/health",
+        headers={
+            "Origin": operator_preview,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type",
+        },
+    )
+    assert allowed.status_code == 200
+    assert allowed.headers["access-control-allow-origin"] == operator_preview
+
+    refused = client.options(
+        "/health",
+        headers={
+            "Origin": "https://another-branch.ai-business-assistant-web.pages.dev",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type",
+        },
+    )
+    assert refused.status_code == 400
+    assert "access-control-allow-origin" not in refused.headers
