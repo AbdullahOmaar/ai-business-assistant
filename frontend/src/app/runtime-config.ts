@@ -24,6 +24,23 @@ function optionalString(value: unknown): string {
   return value.trim();
 }
 
+function validatedApiBaseUrl(value: unknown): string {
+  const baseUrl = optionalString(value);
+  if (!baseUrl) return '';
+
+  let parsed: URL;
+  try {
+    parsed = new URL(baseUrl);
+  } catch {
+    throw new Error('Runtime configuration is invalid.');
+  }
+  if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') ||
+      !parsed.hostname || parsed.username || parsed.password) {
+    throw new Error('Runtime configuration is invalid.');
+  }
+  return baseUrl;
+}
+
 /**
  * Validate untrusted JSON before it reaches Firebase initialization or API clients.
  * Missing/null public settings normalize to empty strings so the UI can show its
@@ -48,7 +65,7 @@ export function validateRuntimeConfig(value: unknown): RuntimeConfig {
   const sentry = isRecord(rawSentry) ? rawSentry : {};
 
   return {
-    apiBaseUrl: optionalString(value['apiBaseUrl']),
+    apiBaseUrl: validatedApiBaseUrl(value['apiBaseUrl']),
     firebase: {
       apiKey: optionalString(firebase['apiKey']),
       authDomain: optionalString(firebase['authDomain']),
