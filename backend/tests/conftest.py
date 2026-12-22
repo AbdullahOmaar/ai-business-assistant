@@ -125,8 +125,7 @@ def _model_legacy_workspaces_explicitly(request, monkeypatch):
     # Existing workflow tests model grandfathered pre-plan tenants. New
     # provisioning tests run the production default-plan assignment path.
     plan_token = _seed_default_trial_plan.set(
-        not enabled
-        and request.node.name != "test_workspace_creation_without_selected_default_plan_fails_closed_without_partial_rows"
+        request.node.name != "test_workspace_creation_without_selected_default_plan_fails_closed_without_partial_rows"
         and request.node.path.name not in {
             "test_transport_settings.py",
             "test_product_second_unit.py",
