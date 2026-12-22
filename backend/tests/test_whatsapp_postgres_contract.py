@@ -28,6 +28,7 @@ from app.whatsapp_billing import (
     WhatsAppUsageCounter,
     apply_verified_top_up,
     current_usage,
+    compensate_failed_send,
     reserve_message,
     resolve_whatsapp_limit,
     trial_end_at,
@@ -125,11 +126,11 @@ def test_postgres_tenant_overrides_and_trial_default_are_isolated(postgres_engin
         session.commit()
 
         assert resolve_whatsapp_limit(
-            session, business_id=alpha.id, key="whatsapp.trial_days", default=14,
+            session, business_id=alpha.id, key="whatsapp.trial_days", default=10,
         ) == 21
         assert resolve_whatsapp_limit(
             session, business_id=beta.id, key="whatsapp.trial_days", default=14,
-        ) == 14
+        ) == 10
         assert resolve_whatsapp_limit(
             session, business_id=alpha.id,
             key="whatsapp.service.basic.monthly", default=SERVICE_CAPS["basic"],
@@ -265,11 +266,11 @@ def test_postgres_message_processing_replay_with_same_wamid_sends_one_reply(post
         assert replay == "duplicate"
         assert sent == [f"whatsapp:{message.wamid}:intro"]
 
-def test_trial_duration_defaults_to_fourteen_days_and_is_tenant_configurable(postgres_engine):
+def test_trial_duration_defaults_to_ten_days_and_is_tenant_configurable(postgres_engine):
     from datetime import timedelta
 
     started = datetime(2026, 6, 1, 9, 30, tzinfo=UTC)
-    assert trial_end_at(started) == started + timedelta(days=14)
+    assert trial_end_at(started) == started + timedelta(days=10)
     with Session(postgres_engine) as session:
         alpha = _business(session)
         beta = _business(session)
@@ -288,7 +289,7 @@ def test_trial_duration_defaults_to_fourteen_days_and_is_tenant_configurable(pos
         assert alpha_days == 28
         assert beta_days == 14
         assert trial_end_at(started, trial_days=alpha_days) == started + timedelta(days=28)
-        assert trial_end_at(started, trial_days=beta_days) == started + timedelta(days=14)
+        assert trial_end_at(started, trial_days=beta_days) == started + timedelta(days=10)
 
 
 @pytest.mark.parametrize("currency,amount_minor", [
@@ -429,3 +430,92 @@ def test_postgres_http_webhook_signature_and_same_wamid_replay(postgres_engine, 
             WhatsAppMessageReservation.idempotency_key == f"whatsapp:{wamid}:intro",
         )).all()
         assert len(rows) == 1
+
+
+
+def test_postgres_compensates_explicitly_rejected_included_send_once(postgres_engine):
+    fixed_now = datetime(2026, 6, 15, 12, 0, tzinfo=UTC)
+    with Session(postgres_engine) as session:
+        business = _business(session)
+        session.add(PlatformTenantLimitOverride(
+            business_id=business.id,
+            limit_key="whatsapp.service.basic.monthly",
+            limit_value=1, is_active=True, actor_subject=str(uuid4()),
+            reason=f"Compensation boundary {uuid4().hex}",
+        ))
+        session.commit()
+        business_id = business.id
+
+    reservation_key = uuid4().hex
+    with Session(postgres_engine) as session:
+        assert reserve_message(
+            session, business_id=business_id, plan_tier="basic",
+            category="service", currency_code="EGP",
+            idempotency_key=reservation_key, now=fixed_now,
+        ) == "included"
+
+    with Session(postgres_engine) as session:
+        assert compensate_failed_send(
+            session, business_id=business_id, idempotency_key=reservation_key,
+        ) is True
+    with Session(postgres_engine) as session:
+        assert compensate_failed_send(
+            session, business_id=business_id, idempotency_key=reservation_key,
+        ) is False
+        assert current_usage(session, business_id=business_id, now=fixed_now)["service"] == 0
+
+
+@pytest.mark.parametrize("currency,amount_minor", [
+    ("EGP", TOP_UP_PRICES_MINOR["EGP"]),
+    ("SAR", TOP_UP_PRICES_MINOR["SAR"]),
+])
+def test_postgres_compensates_prepaid_offer_credit_once(postgres_engine, currency, amount_minor):
+    fixed_now = datetime(2026, 6, 15, 12, 0, tzinfo=UTC)
+    with Session(postgres_engine) as session:
+        business = _business(session, currency)
+        business_id = business.id
+        session.add(PlatformTenantLimitOverride(
+            business_id=business_id,
+            limit_key="whatsapp.offer.basic.monthly",
+            limit_value=1, is_active=True, actor_subject=str(uuid4()),
+            reason=f"Prepaid compensation boundary {uuid4().hex}",
+        ))
+        session.commit()
+        assert apply_verified_top_up(
+            session, business_id=business_id, provider_event_id=uuid4().hex,
+            quantity=TOP_UP_MESSAGES, amount_minor=amount_minor,
+            currency_code=currency, signature_verified=True,
+        ) is True
+
+    with Session(postgres_engine) as session:
+        assert reserve_message(
+            session, business_id=business_id, plan_tier="basic",
+            category="offer", currency_code=currency,
+            idempotency_key=uuid4().hex, now=fixed_now,
+        ) == "included"
+    credit_key = uuid4().hex
+    with Session(postgres_engine) as session:
+        assert reserve_message(
+            session, business_id=business_id, plan_tier="basic",
+            category="offer", currency_code=currency,
+            idempotency_key=credit_key, now=fixed_now,
+        ) == "credit"
+
+    with Session(postgres_engine) as session:
+        assert compensate_failed_send(
+            session, business_id=business_id, idempotency_key=credit_key,
+        ) is True
+    with Session(postgres_engine) as session:
+        assert compensate_failed_send(
+            session, business_id=business_id, idempotency_key=credit_key,
+        ) is False
+        account = session.scalar(select(WhatsAppCreditAccount).where(
+            WhatsAppCreditAccount.business_id == business_id,
+            WhatsAppCreditAccount.currency_code == currency,
+        ))
+        assert account is not None and account.balance == TOP_UP_MESSAGES
+        refunds = session.scalars(select(WhatsAppCreditEvent).where(
+            WhatsAppCreditEvent.business_id == business_id,
+            WhatsAppCreditEvent.event_type == "refund",
+        )).all()
+        assert len(refunds) == 1
