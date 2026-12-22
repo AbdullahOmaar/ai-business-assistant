@@ -74,6 +74,6 @@ test('serializes the empty runtime configuration as placeholder-only JSON', () =
     firebase: { apiKey: '', authDomain: '', projectId: '', appId: '' },
     sentry: { dsn: '', environment: '' },
   });
-  assert.equal(serialized.endsWith('\\n'), true);
+  assert.equal(serialized.endsWith('\n'), true);
   for (const envName of RUNTIME_CONFIG_ENV_NAMES) assert.equal(serialized.includes(envName), false);
 });
