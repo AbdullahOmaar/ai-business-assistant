@@ -15,6 +15,7 @@ from app.models import (
     BusinessMembership,
     BusinessSetting,
     MembershipRole,
+    PlatformPlan,
     PlatformPlanAssignment,
     PlatformPlanAuditEvent,
 )
@@ -91,6 +92,38 @@ def _create_published_plan(client: TestClient, *, key: str = "growth", hr: bool 
     )
     assert published.status_code == 200, published.text
     return published.json()
+
+
+def test_default_trial_plan_selection_requires_published_plan_and_is_audited(plan_admin_environment):
+    env = plan_admin_environment
+    client = env["client"]
+    first = _create_published_plan(client, key="default-trial-first")
+    second = _create_published_plan(client, key="default-trial-second")
+
+    selected = client.post(
+        f"/api/v1/platform-admin/plans/{first['id']}/default-trial",
+        json={"reason": "Select first published trial plan"},
+    )
+    assert selected.status_code == 200, selected.text
+    assert selected.json()["is_default_trial"] is True
+
+    replaced = client.post(
+        f"/api/v1/platform-admin/plans/{second['id']}/default-trial",
+        json={"reason": "Replace default trial plan"},
+    )
+    assert replaced.status_code == 200, replaced.text
+    assert replaced.json()["is_default_trial"] is True
+
+    with env["factory"]() as session:
+        defaults = session.scalars(select(PlatformPlan).where(
+            PlatformPlan.is_default_trial.is_(True)
+        )).all()
+        assert [row.id for row in defaults] == [UUID(second["id"])]
+        audit = session.scalars(select(PlatformPlanAuditEvent).where(
+            PlatformPlanAuditEvent.action == "platform.default_trial_plan.selected",
+        )).all()
+        assert len(audit) == 2
+        assert all(row.actor_subject == env["subject"]["value"] for row in audit)
 
 
 def test_platform_plan_catalog_is_draft_first_versioned_and_unpriced(plan_admin_environment):
