@@ -1,3 +1,5 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -73,3 +75,49 @@ def test_expired_lease_is_redelivered_and_exhausted_job_is_failed(queue_db):
         assert session.get(DurableQueueJob, job.id).status == "failed"
         with pytest.raises(QueueLeaseLost):
             complete_job(session, business_id=tenant_a, job_id=job.id, worker_id="worker-2", now=now + timedelta(seconds=13))
+
+
+
+def test_postgres_concurrent_enqueue_retries_return_one_idempotent_job(queue_db):
+    engine, (tenant_a, _) = queue_db
+    if engine.dialect.name != "postgresql":
+        pytest.skip("PostgreSQL is required to exercise concurrent queue insert conflicts.")
+
+    key = "postgres-concurrent-enqueue-key"
+    worker_count = 12
+    barrier = Barrier(worker_count)
+
+    def enqueue_once(_index):
+        barrier.wait(timeout=15)
+        with Session(engine) as session:
+            job = enqueue_job(
+                session,
+                business_id=tenant_a,
+                job_type="concurrent-notify",
+                payload={"message": "same request"},
+                idempotency_key=key,
+            )
+            job_id = job.id
+            session.commit()
+            return job_id
+
+    with ThreadPoolExecutor(max_workers=worker_count) as pool:
+        job_ids = list(pool.map(enqueue_once, range(worker_count)))
+
+    assert len(set(job_ids)) == 1
+    with Session(engine) as session:
+        rows = session.scalars(select(DurableQueueJob).where(
+            DurableQueueJob.business_id == tenant_a,
+            DurableQueueJob.job_type == "concurrent-notify",
+            DurableQueueJob.idempotency_key == key,
+        )).all()
+        assert len(rows) == 1
+        assert rows[0].id == job_ids[0]
+        with pytest.raises(QueueIdempotencyConflict):
+            enqueue_job(
+                session,
+                business_id=tenant_a,
+                job_type="concurrent-notify",
+                payload={"message": "different request"},
+                idempotency_key=key,
+            )

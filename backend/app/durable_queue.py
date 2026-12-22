@@ -8,9 +8,11 @@ still require their own idempotency key/outbox contract.
 import hashlib
 import json
 from datetime import UTC, datetime, timedelta
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import or_, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from app.models import DurableQueueJob, DurableQueueStep
@@ -37,23 +39,46 @@ def enqueue_job(
     if max_attempts < 1:
         raise ValueError("max_attempts must be positive")
     payload_hash = _hash(payload)
+    table = DurableQueueJob.__table__
+    values = {
+        "id": uuid4(),
+        "business_id": business_id,
+        "job_type": job_type,
+        "payload": payload,
+        "payload_hash": payload_hash,
+        "idempotency_key": idempotency_key,
+        "max_attempts": max_attempts,
+        "run_after": run_after or datetime.now(UTC),
+    }
+    dialect = session.get_bind().dialect.name
+    if dialect == "postgresql":
+        statement = pg_insert(table).values(**values)
+    elif dialect == "sqlite":
+        statement = sqlite_insert(table).values(**values)
+    else:
+        raise RuntimeError("Durable queue idempotency requires PostgreSQL or SQLite.")
+    inserted_id = session.execute(
+        statement.on_conflict_do_nothing(
+            index_elements=[
+                table.c.business_id, table.c.job_type, table.c.idempotency_key,
+            ]
+        ).returning(table.c.id)
+    ).scalar_one_or_none()
+    if inserted_id is not None:
+        return session.get(DurableQueueJob, inserted_id)
+
+    # INSERT .. ON CONFLICT serializes concurrent first writers. Under
+    # PostgreSQL READ COMMITTED, this follow-up statement sees the winner.
     existing = session.scalar(select(DurableQueueJob).where(
         DurableQueueJob.business_id == business_id,
         DurableQueueJob.job_type == job_type,
         DurableQueueJob.idempotency_key == idempotency_key,
     ).with_for_update())
-    if existing is not None:
-        if existing.payload_hash != payload_hash:
-            raise QueueIdempotencyConflict("idempotency key was already used with a different payload")
-        return existing
-    row = DurableQueueJob(
-        business_id=business_id, job_type=job_type, payload=payload,
-        payload_hash=payload_hash, idempotency_key=idempotency_key,
-        max_attempts=max_attempts, run_after=run_after or datetime.now(UTC),
-    )
-    session.add(row)
-    session.flush()
-    return row
+    if existing is None:
+        raise RuntimeError("Queue idempotency conflict row was not visible after insert.")
+    if existing.payload_hash != payload_hash:
+        raise QueueIdempotencyConflict("idempotency key was already used with a different payload")
+    return existing
 
 
 def recover_expired_jobs(

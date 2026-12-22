@@ -1,3 +1,5 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from uuid import UUID
 
 import pytest
@@ -176,3 +178,40 @@ def test_tenant_copy_refuses_target_with_operational_customer_data(env):
             Customer.business_id == UUID(env["target"]),
         ))
         assert customer is not None and customer.name == "Existing target customer"
+
+
+
+def test_postgres_concurrent_template_provision_retries_create_one_tenant(env):
+    engine = env["engine"]
+    if engine.dialect.name != "postgresql":
+        pytest.skip("PostgreSQL is required to verify concurrent row-lock serialization.")
+
+    url = f"/api/v1/businesses/{env['source']}/provision-from-template"
+    worker_count = 2
+    barrier = Barrier(worker_count)
+
+    def provision_once(_index):
+        barrier.wait(timeout=15)
+        response = env["client"].post(url, json=_body())
+        return response.status_code, response.json()
+
+    with ThreadPoolExecutor(max_workers=worker_count) as pool:
+        results = list(pool.map(provision_once, range(worker_count)))
+
+    assert [status for status, _body_result in results] == [201, 201]
+    target_ids = {body["target_business_id"] for _status, body in results}
+    assert len(target_ids) == 1
+    assert sorted(body["idempotent_replay"] for _status, body in results) == [False, True]
+
+    target_id = UUID(next(iter(target_ids)))
+    with Session(engine) as session:
+        assert session.scalar(select(func.count(Business.id)).where(
+            Business.id == target_id,
+        )) == 1
+        assert session.scalar(select(func.count(TenantCopyOperation.id)).where(
+            TenantCopyOperation.target_business_id == target_id,
+        )) == 1
+        assert session.scalar(select(func.count(AuditEvent.id)).where(
+            AuditEvent.business_id == target_id,
+            AuditEvent.action == "business.created_from_template",
+        )) == 1
