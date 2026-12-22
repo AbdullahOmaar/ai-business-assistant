@@ -13,14 +13,14 @@ from contextvars import ContextVar
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import event, select
+from sqlalchemy import event, inspect, select
 from sqlalchemy.orm import Session as OrmSession
 
 from app.models import (
     Business, BusinessSetting, PlatformPlan, PlatformPlanFeature, PlatformPlanLimit,
 )
 
-_LEGACY_CORE_FEATURES = ("invoices", "inventory", "accounting")
+_LEGACY_CORE_FEATURES = ("invoices", "inventory", "accounting", "catalog")
 _LEGACY_TEST_FILES = {
     "test_api.py",
     "test_assistant_execution.py",
@@ -51,6 +51,7 @@ _LEGACY_TEST_FILES = {
     "test_stock_movement_retry_reproduction.py",
     "test_t39_purchase_order_workflow_api.py",
     "test_transport_acceptance_cycle.py",
+    "test_transport_settings.py",
     "test_business_tenant_boundaries.py",
     "test_business_timezone_reporting.py",
     "test_cashbox.py",
@@ -122,7 +123,15 @@ def _seed_legacy_core_feature_grants(session, flush_context, instances):
     pending_businesses = [
         row for row in session.new if isinstance(row, Business)
     ]
-    if pending_businesses and _seed_default_trial_plan.get():
+    # A number of isolated legacy SQLite harnesses intentionally create
+    # only their domain tables. The global Session hook must not query a
+    # Platform Plan table those harnesses did not create.
+    has_platform_plan_table = (
+        bool(pending_businesses)
+        and _seed_default_trial_plan.get()
+        and inspect(session.connection()).has_table("platform_plans")
+    )
+    if has_platform_plan_table:
         with session.no_autoflush:
             default_plan = session.scalar(select(PlatformPlan).where(
                 PlatformPlan.is_default_trial.is_(True)
