@@ -39,7 +39,7 @@ def test_published_plan_and_tenant_override_control_whatsapp_allowances():
 
             assert resolve_plan_tier(session, business_id=business.id) == "growth"
             assert resolve_whatsapp_limit(
-                session, business_id=business.id, key="whatsapp.trial_days", default=10,
+                session, business_id=business.id, key="whatsapp.trial_days", default=14,
             ) == 21
             assert reserve_message(
                 session, business_id=business.id, plan_tier="growth", category="service",
