@@ -572,3 +572,39 @@ def test_revoked_number_is_treated_as_unlinked(wa, business, monkeypatch):
     # First contact as an unlinked number: the one polite intro.
     assert len(fake.outbox) == 1
     assert fake.outbox[0]["body"].startswith("أنا حسو")
+
+
+def test_outbound_send_reserves_allowance_before_provider_send():
+    from unittest.mock import MagicMock, patch
+    from uuid import uuid4
+    from app.whatsapp_api import _send_text
+
+    session = MagicMock()
+    business_id = uuid4()
+    business = MagicMock(currency_code="EGP")
+    session.get.return_value = business
+    provider = MagicMock()
+    with patch("app.whatsapp_api.resolve_plan_tier", return_value="basic"), patch(
+        "app.whatsapp_api.reserve_message", return_value="included"
+    ) as reserve:
+        _send_text(session, provider, business_id=business_id, to_wa_id="201000000000",
+                   body="hello", idempotency_key="inbound:wamid.1:reply")
+    reserve.assert_called_once()
+    provider.send_text.assert_called_once()
+    assert reserve.call_args.kwargs["category"] == "service"
+    assert reserve.call_args.kwargs["idempotency_key"] == "inbound:wamid.1:reply"
+
+
+def test_outbound_send_fails_closed_when_allowance_is_exhausted():
+    from unittest.mock import MagicMock, patch
+    from uuid import uuid4
+    from app.whatsapp_api import _send_text
+
+    session = MagicMock()
+    session.get.return_value = MagicMock(currency_code="EGP")
+    provider = MagicMock()
+    with patch("app.whatsapp_api.resolve_plan_tier", return_value="basic"), patch(
+        "app.whatsapp_api.reserve_message", return_value=None
+    ):
+        _send_text(session, provider, business_id=uuid4(), to_wa_id="201000000000", body="hello")
+    provider.send_text.assert_not_called()
