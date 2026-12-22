@@ -633,3 +633,95 @@ def test_postgres_concurrent_http_webhook_replay_same_wamid_processes_once(
             WhatsAppMessageReservation.idempotency_key == f"whatsapp:{wamid}:intro",
         )).all()
         assert len(reservations) == 1
+
+
+
+def test_postgres_provider_rejection_compensates_included_service_quota(
+    postgres_engine, monkeypatch,
+):
+    from app import whatsapp_api
+    from app.whatsapp_transport import WhatsAppDeliveryRejected
+
+    with Session(postgres_engine) as session:
+        business = _business(session)
+        business_id = business.id
+        session.add(PlatformTenantLimitOverride(
+            business_id=business_id,
+            limit_key="whatsapp.service.basic.monthly",
+            limit_value=1, is_active=True, actor_subject=str(uuid4()),
+            reason=f"Provider rejection service quota {uuid4().hex}",
+        ))
+        session.commit()
+
+    class RejectingProvider:
+        def send_text(self, **_kwargs):
+            raise WhatsAppDeliveryRejected("synthetic provider rejection")
+
+    with Session(postgres_engine) as session:
+        whatsapp_api._send_text(
+            session, RejectingProvider(), business_id=business_id,
+            to_wa_id=uuid4().hex, body="synthetic rejected service message",
+            idempotency_key=uuid4().hex,
+        )
+
+    with Session(postgres_engine) as session:
+        assert current_usage(
+            session, business_id=business_id,
+            now=datetime(2026, 6, 15, 12, 0, tzinfo=UTC),
+        )["service"] == 0
+
+
+def test_postgres_provider_rejection_refunds_prepaid_offer_credit(
+    postgres_engine,
+):
+    from app import whatsapp_api
+    from app.whatsapp_transport import WhatsAppDeliveryRejected
+
+    fixed_now = datetime(2026, 6, 15, 12, 0, tzinfo=UTC)
+    with Session(postgres_engine) as session:
+        business = _business(session, "EGP")
+        business_id = business.id
+        session.add(PlatformTenantLimitOverride(
+            business_id=business_id,
+            limit_key="whatsapp.offer.basic.monthly",
+            limit_value=1, is_active=True, actor_subject=str(uuid4()),
+            reason=f"Provider rejection offer credit {uuid4().hex}",
+        ))
+        session.commit()
+        assert apply_verified_top_up(
+            session, business_id=business_id, provider_event_id=uuid4().hex,
+            quantity=TOP_UP_MESSAGES, amount_minor=TOP_UP_PRICES_MINOR["EGP"],
+            currency_code="EGP", signature_verified=True,
+        ) is True
+        assert reserve_message(
+            session, business_id=business_id, plan_tier="basic",
+            category="offer", currency_code="EGP",
+            idempotency_key=uuid4().hex, now=fixed_now,
+        ) == "included"
+
+    class RejectingProvider:
+        def send_text(self, **_kwargs):
+            raise WhatsAppDeliveryRejected("synthetic provider rejection")
+
+    rejected_key = uuid4().hex
+    with Session(postgres_engine) as session:
+        whatsapp_api._send_text(
+            session, RejectingProvider(), business_id=business_id,
+            to_wa_id=uuid4().hex, body="synthetic rejected prepaid offer",
+            category="offer", idempotency_key=rejected_key,
+        )
+
+    with Session(postgres_engine) as session:
+        account = session.scalar(select(WhatsAppCreditAccount).where(
+            WhatsAppCreditAccount.business_id == business_id,
+            WhatsAppCreditAccount.currency_code == "EGP",
+        ))
+        assert account is not None and account.balance == TOP_UP_MESSAGES
+        refunds = session.scalars(select(WhatsAppCreditEvent).where(
+            WhatsAppCreditEvent.business_id == business_id,
+            WhatsAppCreditEvent.event_type == "refund",
+        )).all()
+        assert len(refunds) == 1
+        assert current_usage(
+            session, business_id=business_id, now=fixed_now,
+        )["offer"] == 1
