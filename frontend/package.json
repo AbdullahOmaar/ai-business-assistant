@@ -7,7 +7,7 @@
     "prebuild": "node scripts/write-build-info.mjs",
     "pretest": "node scripts/write-build-info.mjs",
     "build": "npm test && ng build",
-    "test": "node --experimental-strip-types --test src/app/*.spec.ts functions/lib/*.spec.mjs"
+    "test": "node --experimental-strip-types --test src/app/*.spec.ts scripts/*.spec.mjs"
   },
   "dependencies": {
     "@angular/common": "^20.0.0",
