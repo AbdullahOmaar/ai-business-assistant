@@ -81,6 +81,7 @@ from app.models.sales import (
     SalesReturnLine,
 )
 from app.models.tenant_identity import TenantIdentityProfile
+from app.whatsapp_billing import WhatsAppCreditAccount, WhatsAppCreditEvent, WhatsAppMessageReservation, WhatsAppUsageCounter
 from app.models.system import (
     AuditEvent,
     BusinessSetting,
@@ -161,6 +162,10 @@ __all__ = [
     "Supplier",
     "Team",
     "TenantIdentityProfile",
+    "WhatsAppCreditAccount",
+    "WhatsAppCreditEvent",
+    "WhatsAppMessageReservation",
+    "WhatsAppUsageCounter",
     "WhatsAppLink",
     "WhatsAppLinkCode",
     "WhatsAppMessage",
