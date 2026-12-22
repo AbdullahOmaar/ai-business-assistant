@@ -30,7 +30,7 @@ def test_fixed_whatsapp_allowance_contract():
     assert OFFER_CAPS == {"basic": 10, "growth": 30, "pro": 60}
     assert TOP_UP_MESSAGES == 100
     assert TOP_UP_PRICES_MINOR == {"EGP": 49_000, "SAR": 3_000}
-    assert TRIAL_DAYS == 14
+    assert TRIAL_DAYS == 10
 
 
 @pytest.mark.parametrize(("tier", "cap"), [("basic", 300), ("growth", 1_000), ("pro", 2_000)])
@@ -104,9 +104,9 @@ def test_message_reservation_is_idempotent_and_does_not_consume_twice(db):
     assert session.query(WhatsAppMessageReservation).count() == 1
 
 
-def test_fourteen_day_trial_window_is_default():
+def test_ten_day_trial_window_is_default():
     start = datetime(2026, 12, 22, tzinfo=UTC)
-    assert (trial_end_at(start) - start).days == 14
+    assert (trial_end_at(start) - start).days == 10
 
 
 def test_resolve_plan_tier_fails_to_basic_without_assignment(db):
