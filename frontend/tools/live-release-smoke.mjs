@@ -1,7 +1,14 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 
-const origin = (process.env.AIBA_LIVE_WEB_URL || 'https://ai-business-assistant-web-three.vercel.app').replace(/\/$/, '');
+const origin = (process.env.AIBA_LIVE_WEB_URL || '').replace(/\/$/, '');
+const apiBaseUrl = (process.env.AIBA_LIVE_API_URL || '').replace(/\/$/, '');
+if (!origin || !apiBaseUrl) throw new Error('AIBA_LIVE_WEB_URL and AIBA_LIVE_API_URL must be configured; no preview or legacy fallback is permitted.');
+for (const [name, value] of [['web', origin], ['API', apiBaseUrl]]) {
+  const parsed = new URL(value);
+  if (parsed.protocol !== 'https:' || parsed.origin !== value || parsed.username || parsed.password || parsed.search || parsed.hash || parsed.pathname !== '/') throw new Error(`AIBA live ${name} URL must be an exact HTTPS origin.`);
+  if (name === 'API' && /\.(?:vercel\.app|pages\.dev)$/i.test(parsed.hostname)) throw new Error('Legacy Vercel and Pages preview API hosts are forbidden.');
+}
 const expectedCommit = (process.env.AIBA_EXPECTED_COMMIT || process.env.GITHUB_SHA || '').slice(0, 12);
 if (!/^[a-f0-9]{12}$/.test(expectedCommit)) throw new Error('AIBA_EXPECTED_COMMIT is missing or invalid');
 
@@ -25,14 +32,17 @@ try {
   // Force a real browser preflight from the deployed frontend origin to both
   // API surfaces. GET is deliberately read-only; the custom header triggers
   // OPTIONS without minting a demo token or consuming the demo rate limit.
-  const apiBase = '/__aiba';
+  const runtimeResponse = await page.request.get(new URL('/runtime-config.json', origin).toString());
+  if (!runtimeResponse.ok()) throw new Error(`Runtime config returned HTTP ${runtimeResponse.status()}`);
+  const runtimeConfig = await runtimeResponse.json();
+  if (runtimeConfig.apiBaseUrl !== apiBaseUrl) throw new Error('Deployed runtime API origin does not exactly match AIBA_LIVE_API_URL.');
   const apiCorsChecks = await page.evaluate(async (base) => {
     const results = [];
     for (const path of ['/version', '/api/v1/demo/session']) {
       try {
         const response = await fetch(base + path, {
           method: 'GET',
-          headers: { 'Accept': 'application/json' },
+          headers: { 'Accept': 'application/json', 'X-AIBA-Live-Probe': '1' },
           cache: 'no-store',
         });
         results.push({ path, status: response.status, cors: 'PASS' });
@@ -41,11 +51,10 @@ try {
       }
     }
     return results;
-  }, apiBase);
+  }, apiBaseUrl);
   await writeFile('artifacts/live-cors-probe.json', JSON.stringify({
     frontendOrigin: origin,
-    apiOrigin: new URL(apiBase, origin).origin,
-    proxyPath: apiBase,
+    apiOrigin: apiBaseUrl,
     checks: apiCorsChecks,
   }, null, 2), 'utf8');
 
