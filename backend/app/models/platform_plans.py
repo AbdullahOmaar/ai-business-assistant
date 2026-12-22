@@ -24,6 +24,11 @@ class PlatformPlan(Base):
         CheckConstraint("status IN ('draft', 'published', 'retired')", name="ck_platform_plans_status"),
         CheckConstraint("price_amount IS NULL OR price_amount >= 0", name="ck_platform_plans_price_nonnegative"),
         CheckConstraint("currency_code IS NULL OR length(currency_code) = 3", name="ck_platform_plans_currency_length"),
+        Index(
+            "uq_platform_plans_default_trial", "is_default_trial", unique=True,
+            sqlite_where=text("is_default_trial = 1"),
+            postgresql_where=text("is_default_trial = true"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
