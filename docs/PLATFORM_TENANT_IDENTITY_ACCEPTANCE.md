@@ -3,7 +3,7 @@
 Snapshot: 2026-12-22 10:55 EET  
 Repository: `AbdullahOmaar/ai-business-assistant`  
 PR: `#563` — `aiba/platform-tenant-identity-theme` → `main`  
-Candidate before this documentation refresh: `b6c6d0a93cc5d3fafc99f3421babf23f5f2d2652` (new documentation commit will require its own exact-head verification)
+Current branch head at this snapshot: `4e064124b16d999b00342a442f67db7fa012871d` (new documentation commit will require its own exact-head verification)
 
 ## Written check and plan
 
@@ -16,7 +16,7 @@ Candidate before this documentation refresh: `b6c6d0a93cc5d3fafc99f3421babf23f5f
 
 ## Exact-candidate CI evidence
 
-GitHub Actions run `51013933982` (workflow run #4583) completed `success` on `b3f7a1fc73e337e74296bde0740313aee1db650c`. All selected jobs and `all-checks-passed` succeeded. The follow-on WhatsApp policy test commit `b6c6d0a93cc5d3fafc99f3421babf23f5f2d2652` was created after that run and is NOT covered by it.
+GitHub Actions run `51013933982` (workflow run #4583) completed `success` on `b3f7a1fc73e337e74296bde0740313aee1db650c`. All selected jobs and `all-checks-passed` succeeded. The WhatsApp policy test commit and acceptance-pack refresh are later commits and are NOT covered by that run. Run `51015466290` (#4584) on the later branch head was cancelled during rapid successive pushes; it is not a pass.
 
 Selected jobs, all successful:
 - `detect-changes`
@@ -108,7 +108,15 @@ Trial duration is 14 days by default and Platform Admin configurable per tenant/
 - Any unreleased capability must show a designed localized «قريبًا / Coming soon» state, never a raw error.
 - Do not claim live, merged, released, or accepted without direct evidence.
 
-## Current code-review findings\n\n- Tenant identity API regression tests include synthetic Alpha/Beta tenants, foreign-tenant read/write denial, platform-super-admin denial, audit reason, optimistic version conflicts, and reset-to-default behavior. Backend-wide suite passed on b3f7a1f; this is CI/API evidence, not authenticated live two-tenant browser proof.\n- WhatsApp billing implementation defines exact defaults: service 300 / 1,000 / 2,000; offers 10 / 30 / 60; top-up 100; EGP 49,000 minor units / SAR 3,000 minor units. Counters are distinct, reservations idempotent, and plan/tenant overrides resolve dynamically. Existing tests exercise caps and PostgreSQL isolation/concurrency. A follow-on test was added to assert the owner defaults and that tenant overrides do not leak to a second tenant; it has NOT RUN on CI yet.\n- Feature gating uses the existing feature registry and plan resolver. `docs/FEATURE_GATING_ACCEPTANCE.md` and `docs/PLATFORM_FEATURE_ENTITLEMENT_MATRIX.md` specify designed localized «قريبًا / Coming soon» for disabled navigation/direct routes and no raw API/deferred-chunk error. Frontend source/tests assert those states; authenticated rendered acceptance remains NOT RUN.\n- Platform Admin currently exposes business directory/detail/status, identity editing, plan catalogue/assignment and overrides. No verified one-click atomic tenant-copy provisioning workflow was found in the reviewed route inventory. Treat that requested provisioning UX/API as a missing feature, not as delivered.\n- The deployment runbook specifies exact CORS origins (no wildcard) and a container backend with PostgreSQL. Do not revive preview/CORS patching or modify paused Vercel team configuration.\n\n## Next independent review order
+## Current code-review findings
+
+- Tenant identity API regression tests include synthetic Alpha/Beta tenants, foreign-tenant read/write denial, platform-super-admin denial, audit reason, optimistic version conflicts, and reset-to-default behavior. Backend-wide suite passed on b3f7a1f; this is CI/API evidence, not authenticated live two-tenant browser proof.
+- WhatsApp billing implementation defines exact defaults: service 300 / 1,000 / 2,000; offers 10 / 30 / 60; top-up 100; EGP 49,000 minor units / SAR 3,000 minor units. Counters are distinct, reservations idempotent, and plan/tenant overrides resolve dynamically. Existing tests exercise caps and PostgreSQL isolation/concurrency. A follow-on test was added to assert the owner defaults and that tenant overrides do not leak to a second tenant; it has NOT RUN on CI yet.
+- Feature gating uses the existing feature registry and plan resolver. `docs/FEATURE_GATING_ACCEPTANCE.md` and `docs/PLATFORM_FEATURE_ENTITLEMENT_MATRIX.md` specify designed localized «قريبًا / Coming soon» for disabled navigation/direct routes and no raw API/deferred-chunk error. Frontend source/tests assert those states; authenticated rendered acceptance remains NOT RUN.
+- Platform Admin currently exposes business directory/detail/status, identity editing, plan catalogue/assignment and overrides. No verified one-click atomic tenant-copy provisioning workflow was found in the reviewed route inventory. Treat that requested provisioning UX/API as a missing feature, not as delivered.
+- The deployment runbook specifies exact CORS origins (no wildcard) and a container backend with PostgreSQL. Do not revive preview/CORS patching or modify paused Vercel team configuration.
+
+## Next independent review order
 
 1. Tenant isolation and server-side authorization/audit invariants.
 2. Runtime configuration and deployment provenance (private review; do not publish sensitive configuration details).
