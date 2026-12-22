@@ -9,7 +9,7 @@ export const RUNTIME_CONFIG_ENV_NAMES = Object.freeze([
 ]);
 
 export function serializeRuntimeConfig(config) {
-  return `${JSON.stringify(config, null, 2)}\\n`;
+  return `${JSON.stringify(config, null, 2)}\n`;
 }
 
 const FIREBASE_ENV = {
