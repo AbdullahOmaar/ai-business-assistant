@@ -107,3 +107,9 @@ def test_message_reservation_is_idempotent_and_does_not_consume_twice(db):
 def test_fourteen_day_trial_window_is_default():
     start = datetime(2026, 12, 22, tzinfo=UTC)
     assert (trial_end_at(start) - start).days == 14
+
+
+def test_resolve_plan_tier_fails_to_basic_without_assignment(db):
+    from app.whatsapp_billing import resolve_plan_tier
+    session, business_id = db
+    assert resolve_plan_tier(session, business_id=business_id) == "basic"
