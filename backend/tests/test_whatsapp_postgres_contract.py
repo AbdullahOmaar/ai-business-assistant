@@ -812,6 +812,9 @@ def test_postgres_concurrent_customer_order_conversion_creates_one_invoice(
     with Session(postgres_engine) as session:
         business = _business(session)
         business_id = business.id
+        # Exercise the documented legacy-core settings path: new tenants
+        # correctly cannot self-enable invoices through generic settings.
+        business.legacy_core_access = True
         session.add(BusinessMembership(
             business_id=business_id, user_subject=owner, role=MembershipRole.OWNER,
         ))
