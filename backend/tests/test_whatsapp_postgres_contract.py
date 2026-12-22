@@ -141,6 +141,7 @@ def test_postgres_tenant_overrides_and_trial_default_are_isolated(postgres_engin
 
 
 def test_postgres_concurrent_reservations_never_exceed_tenant_override(postgres_engine):
+    fixed_now = datetime(2026, 6, 15, 12, 0, tzinfo=UTC)
     cap = 7
     with Session(postgres_engine) as session:
         business = _business(session)
@@ -167,7 +168,7 @@ def test_postgres_concurrent_reservations_never_exceed_tenant_override(postgres_
     assert results.count("included") == cap
     assert results.count(None) == 32 - cap
     with Session(postgres_engine) as session:
-        usage = current_usage(session, business_id=business_id)
+        usage = current_usage(session, business_id=business_id, now=fixed_now)
         assert usage["service"] == cap
         assert session.scalar(
             select(func.count()).select_from(WhatsAppMessageReservation).where(
