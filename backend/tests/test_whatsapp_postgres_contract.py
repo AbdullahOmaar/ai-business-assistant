@@ -126,7 +126,7 @@ def test_postgres_tenant_overrides_and_trial_default_are_isolated(postgres_engin
         session.commit()
 
         assert resolve_whatsapp_limit(
-            session, business_id=alpha.id, key="whatsapp.trial_days", default=10,
+            session, business_id=alpha.id, key="whatsapp.trial_days", default=14,
         ) == 21
         assert resolve_whatsapp_limit(
             session, business_id=beta.id, key="whatsapp.trial_days", default=14,
@@ -266,11 +266,11 @@ def test_postgres_message_processing_replay_with_same_wamid_sends_one_reply(post
         assert replay == "duplicate"
         assert sent == [f"whatsapp:{message.wamid}:intro"]
 
-def test_trial_duration_defaults_to_ten_days_and_is_tenant_configurable(postgres_engine):
+def test_trial_duration_defaults_to_fourteen_days_and_is_tenant_configurable(postgres_engine):
     from datetime import timedelta
 
     started = datetime(2026, 6, 1, 9, 30, tzinfo=UTC)
-    assert trial_end_at(started) == started + timedelta(days=10)
+    assert trial_end_at(started) == started + timedelta(days=14)
     with Session(postgres_engine) as session:
         alpha = _business(session)
         beta = _business(session)
@@ -289,7 +289,7 @@ def test_trial_duration_defaults_to_ten_days_and_is_tenant_configurable(postgres
         assert alpha_days == 28
         assert beta_days == 14
         assert trial_end_at(started, trial_days=alpha_days) == started + timedelta(days=28)
-        assert trial_end_at(started, trial_days=beta_days) == started + timedelta(days=10)
+        assert trial_end_at(started, trial_days=beta_days) == started + timedelta(days=14)
 
 
 @pytest.mark.parametrize("currency,amount_minor", [
