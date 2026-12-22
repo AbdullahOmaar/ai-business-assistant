@@ -28,7 +28,7 @@ from app.models import (
 )
 from app.plan_limits import PLAN_RATE_LIMITS, resolve_rate_limit
 from app.platform_admin_api import _require_platform_permission, _require_platform_super_admin
-from app.platform_plan_resolution import active_plan_assignment, current_plan_assignment
+from app.platform_plan_resolution import active_plan_assignment, current_plan_assignment, tenant_limit_override
 from app.whatsapp_billing import OFFER_CAPS, SERVICE_CAPS, TOP_UP_MESSAGES, TOP_UP_PRICES_MINOR, TRIAL_DAYS, trial_end_at
 from app.security import AuthenticatedPrincipal
 
@@ -361,7 +361,10 @@ def assign_platform_plan(
     if ends_at is not None and ends_at <= starts_at:
         raise HTTPException(status_code=422, detail="The assignment end must be later than its start.")
     if body.status == "trialing":
-        configured_days = session.scalar(
+        tenant_trial_days = tenant_limit_override(
+            session, business_id=business_id, limit_key="whatsapp.trial_days"
+        )
+        configured_days = tenant_trial_days or session.scalar(
             select(PlatformPlanLimit.limit_value).where(
                 PlatformPlanLimit.plan_id == plan.id,
                 PlatformPlanLimit.limit_key == "whatsapp.trial_days",
