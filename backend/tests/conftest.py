@@ -105,12 +105,17 @@ def _model_legacy_workspaces_explicitly(request):
         and request.node.get_closest_marker("new_tenant") is None
     )
     token = _seed_legacy_defaults.set(enabled)
-    # Only the workspace-provisioning suite needs the synthetic published
-    # default plan. Other legacy modules intentionally exercise their
-    # pre-plan behavior and must not inherit a plan that overrides settings.
+    # Every API workspace-creation test must provide an explicit synthetic
+    # published plan, matching production's fail-closed provisioning rule.
+    # New-tenant plan-catalog tests and legacy settings-only harnesses opt out.
     plan_token = _seed_default_trial_plan.set(
-        request.node.path.name == "test_core_features_api.py"
+        request.node.get_closest_marker("new_tenant") is None
         and request.node.get_closest_marker("no_default_trial_plan") is None
+        and request.node.path.name not in {
+            "test_transport_settings.py",
+            "test_product_second_unit.py",
+            "test_transport_acceptance_cycle.py",
+        }
     )
     try:
         yield
