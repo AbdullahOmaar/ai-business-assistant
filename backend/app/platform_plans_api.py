@@ -40,14 +40,15 @@ WHATSAPP_LIMIT_KEYS = frozenset(
 
 
 def _default_whatsapp_limits(plan_key: str) -> dict[str, int]:
-    normalized = plan_key.strip().lower()
-    tier = {
-        "starter": "basic", "standard": "basic", "basic": "basic",
-        "growth": "growth", "pro": "pro", "premium": "pro",
-    }.get(normalized, "basic")
+    # Keep every commercial tier visible/editable in each plan version.
+    # The assigned plan key selects the active tier at reservation time.
     return {
-        f"whatsapp.service.{tier}.monthly": SERVICE_CAPS[tier],
-        f"whatsapp.offer.{tier}.monthly": OFFER_CAPS[tier],
+        "whatsapp.service.basic.monthly": SERVICE_CAPS["basic"],
+        "whatsapp.service.growth.monthly": SERVICE_CAPS["growth"],
+        "whatsapp.service.pro.monthly": SERVICE_CAPS["pro"],
+        "whatsapp.offer.basic.monthly": OFFER_CAPS["basic"],
+        "whatsapp.offer.growth.monthly": OFFER_CAPS["growth"],
+        "whatsapp.offer.pro.monthly": OFFER_CAPS["pro"],
         "whatsapp.topup.messages": TOP_UP_MESSAGES,
         "whatsapp.topup.egp_minor": TOP_UP_PRICES_MINOR["EGP"],
         "whatsapp.topup.sar_minor": TOP_UP_PRICES_MINOR["SAR"],
