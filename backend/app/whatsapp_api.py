@@ -36,7 +36,7 @@ from __future__ import annotations
 import json
 import logging
 from typing import Callable
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
@@ -298,7 +298,8 @@ async def _run_pipeline(
             "WhatsApp pipeline failed for business %s (HTTP %s)", business_id, exc.status_code
         )
         _send_text(session, provider, business_id=business_id,
-                   to_wa_id=message.wa_id, body=_PIPELINE_ERROR)
+                   to_wa_id=message.wa_id, body=_PIPELINE_ERROR,
+                   idempotency_key=f"whatsapp:{message.wamid}:pipeline-error")
         return
     except Exception:  # noqa: BLE001 - one bad turn must not fail the webhook
         logger.exception("WhatsApp pipeline crashed for business %s", business_id)
@@ -341,6 +342,7 @@ async def _run_pipeline(
         _send_text(
             session, provider, business_id=business_id, to_wa_id=message.wa_id,
             body=sent_body, conversation_id=conversation_id, proposal_id=proposal_id,
+            idempotency_key=f"whatsapp:{message.wamid}:assistant-reply",
         )
 
 
@@ -397,7 +399,8 @@ async def _run_voice_pipeline(
     )
     if not outcome.understood or not outcome.text:
         _send_text(session, provider, business_id=business_id,
-                   to_wa_id=message.wa_id, body=_VOICE_NOT_UNDERSTOOD)
+                   to_wa_id=message.wa_id, body=_VOICE_NOT_UNDERSTOOD,
+                   idempotency_key=f"whatsapp:{message.wamid}:voice-fallback")
         return True
     await _run_pipeline(
         session, provider, business_id=business_id,
@@ -455,20 +458,24 @@ async def _process_message(
         session.commit()
         if outcome == "linked":
             _send_text(session, provider, business_id=business_id,
-                       to_wa_id=message.wa_id, body=_WELCOME.format(name=name))
+                       to_wa_id=message.wa_id, body=_WELCOME.format(name=name),
+                       idempotency_key=f"whatsapp:{message.wamid}:welcome")
         elif outcome == "number_taken":
             _send_text(session, provider, business_id=business_id,
-                       to_wa_id=message.wa_id, body=_NUMBER_TAKEN.format(name=name))
+                       to_wa_id=message.wa_id, body=_NUMBER_TAKEN.format(name=name),
+                       idempotency_key=f"whatsapp:{message.wamid}:number-taken")
         else:  # user_has_other
             _send_text(session, provider, business_id=business_id,
-                       to_wa_id=message.wa_id, body=_USER_HAS_OTHER.format(name=name))
+                       to_wa_id=message.wa_id, body=_USER_HAS_OTHER.format(name=name),
+                       idempotency_key=f"whatsapp:{message.wamid}:other-link")
         return "processed"
 
     link = linking.find_active_link(session, business_id=business_id, wa_id=message.wa_id)
     if link is None:
         if not linking.intro_already_sent(session, business_id=business_id, wa_id=message.wa_id):
             _send_text(session, provider, business_id=business_id,
-                       to_wa_id=message.wa_id, body=_INTRO.format(name=name), kind="intro")
+                       to_wa_id=message.wa_id, body=_INTRO.format(name=name), kind="intro",
+                       idempotency_key=f"whatsapp:{message.wamid}:intro")
         return "processed"
     if message.kind == "audio":
         # Voice (phase ص): transcribed only when media bytes AND a
@@ -484,7 +491,8 @@ async def _process_message(
         # a polite text-only answer, never a silent drop and never
         # a guess.
         _send_text(session, provider, business_id=business_id,
-                   to_wa_id=message.wa_id, body=_TEXT_ONLY)
+                   to_wa_id=message.wa_id, body=_TEXT_ONLY,
+                   idempotency_key=f"whatsapp:{message.wamid}:text-only")
         return "processed"
     await _run_pipeline(
         session, provider, business_id=business_id,
