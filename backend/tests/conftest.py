@@ -116,11 +116,9 @@ def _model_legacy_workspaces_explicitly(request):
 
 @event.listens_for(OrmSession, "before_flush")
 def _seed_legacy_core_feature_grants(session, flush_context, instances):
-    if not _seed_legacy_defaults.get():
-        return
-
     # Every synthetic workspace receives an explicitly seeded test-only
-    # published trial plan. Production never gets this fixture or a default plan.
+    # published trial plan, independently of legacy core-feature compatibility.
+    # Production never gets this fixture or a default plan.
     pending_businesses = [
         row for row in session.new if isinstance(row, Business)
     ]
@@ -164,6 +162,10 @@ def _seed_legacy_core_feature_grants(session, flush_context, instances):
                     session.add(PlatformPlanFeature(
                         plan_id=default_plan.id, feature_key=feature, enabled=True,
                     ))
+
+    # Legacy entitlement compatibility is separately scoped to older tests.
+    if not _seed_legacy_defaults.get():
+        return
 
     # A new explicit setting in the same transaction wins over the
     # compatibility fixture. This also allows tests to opt one module out.
