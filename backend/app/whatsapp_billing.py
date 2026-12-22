@@ -13,6 +13,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import (
     CheckConstraint,
+    delete,
     Date,
     DateTime,
     ForeignKey,
@@ -305,6 +306,78 @@ def reserve_message(
         return None
     session.commit()
     return "credit"
+
+
+
+def compensate_failed_send(
+    session: Session,
+    *,
+    business_id: UUID,
+    idempotency_key: str,
+) -> bool:
+    """Release a reservation only after a provider explicitly rejects delivery.
+
+    The reservation row is the once-only compensation claim. Included
+    allowance is decremented; prepaid credit is refunded through a unique
+    ledger event. Ambiguous transport failures must not call this function.
+    """
+    reservation_table = WhatsAppMessageReservation.__table__
+    reservation = session.execute(
+        delete(reservation_table).where(
+            reservation_table.c.business_id == business_id,
+            reservation_table.c.idempotency_key == idempotency_key,
+        ).returning(
+            reservation_table.c.period_start,
+            reservation_table.c.category,
+        )
+    ).first()
+    if reservation is None:
+        session.rollback()
+        return False
+
+    spend = session.scalar(select(WhatsAppCreditEvent).where(
+        WhatsAppCreditEvent.business_id == business_id,
+        WhatsAppCreditEvent.idempotency_key == f"spend:{idempotency_key}",
+        WhatsAppCreditEvent.event_type == "spend",
+    ))
+    if spend is not None:
+        session.add(WhatsAppCreditEvent(
+            business_id=business_id,
+            idempotency_key=f"refund:{idempotency_key}",
+            event_type="refund",
+            quantity=spend.quantity,
+            currency_code=spend.currency_code,
+        ))
+        account = session.execute(
+            update(WhatsAppCreditAccount)
+            .where(
+                WhatsAppCreditAccount.business_id == business_id,
+                WhatsAppCreditAccount.currency_code == spend.currency_code,
+            )
+            .values(balance=WhatsAppCreditAccount.balance + spend.quantity)
+            .returning(WhatsAppCreditAccount.id)
+        ).scalar_one_or_none()
+        if account is None:
+            session.rollback()
+            raise RuntimeError("WhatsApp prepaid credit account missing during compensation.")
+    else:
+        counter = session.execute(
+            update(WhatsAppUsageCounter)
+            .where(
+                WhatsAppUsageCounter.business_id == business_id,
+                WhatsAppUsageCounter.period_start == reservation.period_start,
+                WhatsAppUsageCounter.category == reservation.category,
+                WhatsAppUsageCounter.used > 0,
+            )
+            .values(used=WhatsAppUsageCounter.used - 1)
+            .returning(WhatsAppUsageCounter.id)
+        ).scalar_one_or_none()
+        if counter is None:
+            session.rollback()
+            raise RuntimeError("WhatsApp allowance counter missing during compensation.")
+
+    session.commit()
+    return True
 
 
 def current_usage(session: Session, *, business_id: UUID, now: datetime | None = None) -> dict[str, int]:
