@@ -6,7 +6,11 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.main import app
-from app.models import AuditEvent, Base, Business, BusinessMembership, InvoiceLine, TenantIdentityProfile
+from app.models import (
+    AuditEvent, Base, Business, BusinessMembership, InvoiceLine,
+    PlatformPlan, PlatformPlanAssignment, PlatformPlanAuditEvent, PlatformPlanLimit,
+    TenantIdentityProfile,
+)
 from app.security import AuthenticatedPrincipal
 
 
@@ -18,6 +22,20 @@ def configured_client():
     previous_resolver = getattr(app.state, "principal_resolver", None)
     app.state.session_factory = sessionmaker(bind=engine, expire_on_commit=False)
     app.state.principal_resolver = lambda request: AuthenticatedPrincipal("workspace-owner")
+    # Explicit Platform Admin configuration for the onboarding contract tests.
+    with app.state.session_factory() as seed:
+        plan = PlatformPlan(
+            plan_key="test-default-trial", version=1,
+            name_ar="خطة تجريبية", name_en="Test Trial Plan",
+            status="published", is_default_trial=True,
+            created_by_subject="platform-admin", updated_by_subject="platform-admin",
+        )
+        seed.add(plan)
+        seed.flush()
+        seed.add(PlatformPlanLimit(
+            plan_id=plan.id, limit_key="whatsapp.trial_days", limit_value=14,
+        ))
+        seed.commit()
     try:
         yield TestClient(app)
     finally:
@@ -1128,4 +1146,39 @@ def test_workspace_creation_rolls_back_business_owner_identity_and_audit_togethe
         assert session.scalar(select(func.count()).select_from(Business)) == 0
         assert session.scalar(select(func.count()).select_from(BusinessMembership)) == 0
         assert session.scalar(select(func.count()).select_from(TenantIdentityProfile)) == 0
+        assert session.scalar(select(func.count()).select_from(PlatformPlanAssignment)) == 0
         assert session.scalar(select(func.count()).select_from(AuditEvent)) == 0
+        assert session.scalar(select(func.count()).select_from(PlatformPlanAuditEvent)) == 0
+
+def test_workspace_creation_assigns_published_default_plan_and_exact_14_day_trial(configured_client):
+    from datetime import timedelta
+
+    response = configured_client.post("/api/v1/businesses", json={
+        "name": "Trial Provisioned Workspace", "currency_code": "EGP"
+    })
+    assert response.status_code == 201, response.text
+    business_id = UUID(response.json()["id"])
+    with app.state.session_factory() as session:
+        assignment = session.scalar(select(PlatformPlanAssignment).where(
+            PlatformPlanAssignment.business_id == business_id,
+            PlatformPlanAssignment.is_current.is_(True),
+        ))
+        assert assignment is not None
+        assert assignment.status == "trialing"
+        assert assignment.trial_ends_at is not None
+        assert assignment.trial_ends_at - assignment.starts_at == timedelta(days=14)
+        assert assignment.assigned_by_subject == "workspace-owner"
+        assert session.scalar(select(func.count()).select_from(PlatformPlanAuditEvent).where(
+            PlatformPlanAuditEvent.action == "platform.tenant_plan.assigned",
+            PlatformPlanAuditEvent.target_id == str(business_id),
+        )) == 1
+        assert session.scalar(select(func.count()).select_from(AuditEvent).where(
+            AuditEvent.business_id == business_id,
+            AuditEvent.action == "business.created",
+        )) == 1
+        assert session.get(TenantIdentityProfile, business_id) is not None
+        assert session.scalar(select(func.count()).select_from(BusinessMembership).where(
+            BusinessMembership.business_id == business_id,
+            BusinessMembership.user_subject == "workspace-owner",
+        )) == 1
+
