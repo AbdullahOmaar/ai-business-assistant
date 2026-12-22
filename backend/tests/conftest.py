@@ -240,7 +240,7 @@ def _seed_legacy_core_feature_grants(session, flush_context, instances):
                     ))
 
     # Legacy entitlement compatibility is separately scoped to older tests.
-    if not _seed_legacy_defaults.get():
+    if not _seed_legacy_defaults:
         return
 
     # A new explicit setting in the same transaction wins over the
