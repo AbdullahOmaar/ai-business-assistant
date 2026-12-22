@@ -366,7 +366,8 @@ class LiveReleaseWorkflowContractTests(unittest.TestCase):
         self.assertIn("node tools/live-release-smoke.mjs", self.live_job)
         browser_smoke = (REPO_ROOT / "frontend" / "tools" / "live-release-smoke.mjs").read_text(encoding="utf-8")
         self.assertIn(".demo-login-button:visible", browser_smoke)
-        self.assertIn("Authenticated workspace: PASS", browser_smoke)
+        self.assertIn("'Authenticated workspace: ' + (authenticated ? 'PASS' : 'NOT AVAILABLE')", browser_smoke)
+        self.assertIn("'Authenticated workspace: FAIL'", browser_smoke)
         self.assertIn("live-390.png", browser_smoke)
         self.assertIn("live-1440.png", browser_smoke)
 
