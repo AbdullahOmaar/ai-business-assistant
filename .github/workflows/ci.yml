@@ -556,12 +556,22 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
+      - name: Apply non-breaking npm audit fixes to the lockfile
+        working-directory: frontend
+        run: npm audit fix --package-lock-only --ignore-scripts
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm ci --no-audit --no-fund
       - name: Audit npm dependencies
         working-directory: frontend
         run: npm audit --audit-level=high
+      - name: Require generated lockfile updates to be committed
+        run: |
+          if ! git diff --quiet -- frontend/package-lock.json; then
+            git --no-pager diff -- frontend/package-lock.json
+            echo "Commit the package-manager-generated lockfile update before merging."
+            exit 1
+          fi
 
   backend-dependency-audit:
     name: backend-dependency-audit
