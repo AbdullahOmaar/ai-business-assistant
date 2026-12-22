@@ -795,10 +795,11 @@ def test_postgres_concurrent_customer_order_conversion_creates_one_invoice(
     postgres_engine, monkeypatch,
 ):
     """Competing ERP conversion requests must serialize and issue one invoice."""
+    import asyncio
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
 
-    from fastapi.testclient import TestClient
+    import httpx
     from sqlalchemy.orm import sessionmaker
 
     from app.main import app
@@ -823,30 +824,42 @@ def test_postgres_concurrent_customer_order_conversion_creates_one_invoice(
     previous_resolver = getattr(app.state, "principal_resolver", None)
     app.state.session_factory = sessionmaker(bind=postgres_engine, expire_on_commit=False)
     app.state.principal_resolver = lambda request: AuthenticatedPrincipal(owner)
+
+    def request(method: str, path: str, body: dict) -> tuple[int, dict]:
+        async def send():
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(
+                transport=transport, base_url="http://test",
+            ) as client:
+                response = await client.request(method, path, json=body)
+                return response.status_code, response.json()
+        return asyncio.run(send())
+
     try:
-        with TestClient(app) as client:
-            created = client.post(
-                f"/api/v1/businesses/{business_id}/orders",
-                json={
-                    "order_number": f"ERP-RACE-{uuid4().hex[:10]}",
-                    "currency_code": "EGP",
-                    "lines": [{"description": "Synthetic delivery item", "quantity": "1", "unit_price": "25.00"}],
-                },
-            )
-            assert created.status_code == 201, created.text
-            order_id = created.json()["id"]
+        created_status, created = request(
+            "POST",
+            f"/api/v1/businesses/{business_id}/orders",
+            {
+                "order_number": f"ERP-RACE-{uuid4().hex[:10]}",
+                "currency_code": "EGP",
+                "lines": [{
+                    "description": "Synthetic delivery item",
+                    "quantity": "1",
+                    "unit_price": "25.00",
+                }],
+            },
+        )
+        assert created_status == 201, created
+        order_id = created["id"]
 
         request_count = 2
         barrier = Barrier(request_count)
 
         def convert_once(_index: int) -> tuple[int, dict]:
             barrier.wait(timeout=15)
-            with TestClient(app) as client:
-                response = client.post(
-                    f"/api/v1/businesses/{business_id}/orders/{order_id}/convert",
-                    json={},
-                )
-                return response.status_code, response.json()
+            return request(
+                "POST", f"/api/v1/businesses/{business_id}/orders/{order_id}/convert", {},
+            )
 
         with ThreadPoolExecutor(max_workers=request_count) as pool:
             results = list(pool.map(convert_once, range(request_count)))
@@ -864,5 +877,13 @@ def test_postgres_concurrent_customer_order_conversion_creates_one_invoice(
                 )
             ) == 1
     finally:
-        app.state.session_factory = previous_factory
-        app.state.principal_resolver = previous_resolver
+        if previous_factory is None:
+            if hasattr(app.state, "session_factory"):
+                delattr(app.state, "session_factory")
+        else:
+            app.state.session_factory = previous_factory
+        if previous_resolver is None:
+            if hasattr(app.state, "principal_resolver"):
+                delattr(app.state, "principal_resolver")
+        else:
+            app.state.principal_resolver = previous_resolver
