@@ -28,6 +28,11 @@ import { ApiService, PlatformPlan, PlatformBusinessEntitlements } from './api.se
             } @else {
               <p class="price-note">{{ t('app.platformPlans.copy.priceUnset') }}</p>
             }
+            @if (plan.is_default_trial) {
+              <p class="price-note" role="status">{{ t('app.platformPlans.copy.defaultTrialSelected') }}</p>
+            } @else if (canManage && plan.status === 'published') {
+              <button class="outline-button" type="button" [disabled]="saving || !reason.trim()" (click)="setDefaultTrialPlan(plan)">{{ t('app.platformPlans.copy.setDefaultTrial') }}</button>
+            }
             <div class="feature-list">
               @for (key of featureKeys; track key) {
                 <span [class.enabled]="plan.features[key] === true">{{ featureLabel(key) }} · {{ plan.features[key] === true ? t('app.platformPlans.copy.on') : t('app.platformPlans.copy.off') }}</span>
@@ -294,6 +299,17 @@ export class PlatformPlansAdminComponent implements OnInit {
       this.success = this.t('app.platformPlans.copy.published');
       this.reason = ''; await this.load();
     } catch { this.error = this.t('app.platformPlans.copy.publishFailed'); }
+    finally { this.saving = false; }
+  }
+
+  async setDefaultTrialPlan(plan: PlatformPlan): Promise<void> {
+    if (plan.status !== 'published' || !this.reason.trim()) return;
+    this.saving = true; this.error = ''; this.success = '';
+    try {
+      await this.api.platformSetDefaultTrialPlan(plan.id, this.reason.trim());
+      this.success = this.t('app.platformPlans.copy.defaultTrialSaved');
+      this.reason = ''; await this.load();
+    } catch { this.error = this.t('app.platformPlans.copy.defaultTrialFailed'); }
     finally { this.saving = false; }
   }
 
