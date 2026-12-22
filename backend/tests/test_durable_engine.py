@@ -593,3 +593,30 @@ def test_lifecycle_policy_is_versioned(env):
         # No audit event is ever deleted by the engine: the trail only
         # grows (started/approved/published/cost + the seeded writes).
         assert len(rows) > 0
+
+
+
+def test_postgres_workflow_mode_never_falls_back_to_local_sqlite(monkeypatch):
+    """A selected PostgreSQL workflow store must fail closed if unavailable."""
+    from app import durable_engine
+
+    monkeypatch.setattr(
+        durable_engine.durable_env,
+        "durable_database_url",
+        lambda: "postgresql+psycopg://workflow-test.invalid/aiba",
+    )
+    calls = []
+
+    def unavailable_postgres_engine():
+        calls.append("postgres")
+        raise RuntimeError("PostgreSQL workflow database unavailable")
+
+    monkeypatch.setattr(
+        durable_engine, "create_database_engine", unavailable_postgres_engine
+    )
+
+    with pytest.raises(RuntimeError, match="PostgreSQL workflow database unavailable"):
+        with durable_engine._step_session():
+            pass
+
+    assert calls == ["postgres"]
