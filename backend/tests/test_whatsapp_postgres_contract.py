@@ -23,6 +23,7 @@ from app.whatsapp_billing import (
     TOP_UP_MESSAGES,
     TOP_UP_PRICES_MINOR,
     WhatsAppCreditAccount,
+    WhatsAppCreditEvent,
     WhatsAppMessageReservation,
     WhatsAppUsageCounter,
     apply_verified_top_up,
@@ -287,3 +288,41 @@ def test_trial_duration_defaults_to_fourteen_days_and_is_tenant_configurable(pos
         assert beta_days == 14
         assert trial_end_at(started, trial_days=alpha_days) == started + timedelta(days=28)
         assert trial_end_at(started, trial_days=beta_days) == started + timedelta(days=14)
+
+
+@pytest.mark.parametrize("currency,amount_minor", [
+    ("EGP", TOP_UP_PRICES_MINOR["EGP"]),
+    ("SAR", TOP_UP_PRICES_MINOR["SAR"]),
+])
+def test_postgres_concurrent_replay_of_same_top_up_event_credits_once(
+    postgres_engine, currency, amount_minor,
+):
+    with Session(postgres_engine) as session:
+        business = _business(session, currency)
+        business_id = business.id
+        event_id = uuid4().hex
+
+    def apply(_: int) -> bool:
+        with Session(postgres_engine) as session:
+            return apply_verified_top_up(
+                session, business_id=business_id, provider_event_id=event_id,
+                quantity=TOP_UP_MESSAGES, amount_minor=amount_minor,
+                currency_code=currency, signature_verified=True,
+            )
+
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        outcomes = list(pool.map(apply, range(32)))
+
+    assert outcomes.count(True) == 1
+    assert outcomes.count(False) == 31
+    with Session(postgres_engine) as session:
+        account = session.scalar(select(WhatsAppCreditAccount).where(
+            WhatsAppCreditAccount.business_id == business_id,
+            WhatsAppCreditAccount.currency_code == currency,
+        ))
+        assert account is not None and account.balance == TOP_UP_MESSAGES
+        events = session.scalars(select(WhatsAppCreditEvent).where(
+            WhatsAppCreditEvent.business_id == business_id,
+            WhatsAppCreditEvent.provider_event_id == event_id,
+        )).all()
+        assert len(events) == 1
