@@ -519,3 +519,117 @@ def test_postgres_compensates_prepaid_offer_credit_once(postgres_engine, currenc
             WhatsAppCreditEvent.event_type == "refund",
         )).all()
         assert len(refunds) == 1
+
+
+
+def test_postgres_concurrent_http_webhook_replay_same_wamid_processes_once(
+    postgres_engine, monkeypatch,
+):
+    """Concurrent provider retries for one wamid claim and reply exactly once."""
+    import asyncio
+    import hashlib
+    import hmac
+    import json
+
+    import httpx
+    from sqlalchemy.orm import sessionmaker
+    from app.main import app
+    from app.whatsapp_transport import FakeWhatsAppProvider
+
+    with Session(postgres_engine) as session:
+        business = _business(session)
+        business_id = business.id
+
+    secret = uuid4().hex
+    provider = FakeWhatsAppProvider(secret=secret)
+    phone_number_id = uuid4().hex
+    wamid = uuid4().hex
+    wa_id = uuid4().hex
+    payload = {
+        "entry": [{
+            "changes": [{
+                "value": {
+                    "metadata": {"phone_number_id": phone_number_id},
+                    "messages": [{
+                        "id": wamid,
+                        "from": wa_id,
+                        "type": "text",
+                        "text": {"body": "synthetic concurrent webhook replay"},
+                    }],
+                },
+            }],
+        }],
+    }
+    raw_body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    signature = "sha256=" + hmac.new(
+        secret.encode("utf-8"), raw_body, hashlib.sha256,
+    ).hexdigest()
+
+    from app import whatsapp_api
+    monkeypatch.setattr(whatsapp_api, "create_provider", lambda: provider)
+    monkeypatch.setattr(
+        whatsapp_api.linking, "business_id_for_phone_number_id",
+        lambda _session, phone_number_id: business_id,
+    )
+    monkeypatch.setattr(
+        whatsapp_api.linking, "channel_enabled",
+        lambda _session, business_id: True,
+    )
+    monkeypatch.setattr(
+        whatsapp_api.linking, "find_active_link",
+        lambda _session, business_id, wa_id: None,
+    )
+    monkeypatch.setattr(
+        whatsapp_api, "_business_name",
+        lambda _session, _id: "Synthetic tenant",
+    )
+    monkeypatch.setattr(
+        app.state, "session_factory",
+        sessionmaker(bind=postgres_engine, expire_on_commit=False),
+        raising=False,
+    )
+
+    async def send_concurrently():
+        request_count = 16
+        ready = 0
+        ready_lock = asyncio.Lock()
+        start = asyncio.Event()
+
+        async def post_once():
+            nonlocal ready
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(
+                transport=transport, base_url="http://test",
+            ) as client:
+                async with ready_lock:
+                    ready += 1
+                    if ready == request_count:
+                        start.set()
+                await start.wait()
+                return await client.post(
+                    "/api/v1/assistant/whatsapp/webhook",
+                    content=raw_body,
+                    headers={
+                        "content-type": "application/json",
+                        "x-hub-signature-256": signature,
+                    },
+                )
+
+        return await asyncio.gather(*(post_once() for _ in range(request_count)))
+
+    responses = asyncio.run(send_concurrently())
+    assert all(response.status_code == 200 for response in responses), [
+        response.text for response in responses if response.status_code != 200
+    ]
+    bodies = [response.json() for response in responses]
+    assert sum(body["processed"] for body in bodies) == 1
+    assert sum(body["duplicate"] for body in bodies) == 15
+    assert sum(body["ignored"] for body in bodies) == 0
+    assert len(provider.outbox) == 1
+
+    with Session(postgres_engine) as session:
+        reservations = session.scalars(select(WhatsAppMessageReservation).where(
+            WhatsAppMessageReservation.business_id == business_id,
+            WhatsAppMessageReservation.idempotency_key == f"whatsapp:{wamid}:intro",
+        )).all()
+        assert len(reservations) == 1
