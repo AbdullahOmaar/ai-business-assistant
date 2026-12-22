@@ -620,3 +620,55 @@ def test_postgres_workflow_mode_never_falls_back_to_local_sqlite(monkeypatch):
             pass
 
     assert calls == ["postgres"]
+
+
+
+def test_postgres_step_session_uses_shared_engine_and_closes_resources(monkeypatch):
+    """PostgreSQL steps use the shared DB factory and release per-step resources."""
+    from app import durable_engine
+
+    class FakeSession:
+        closed = False
+
+        def close(self):
+            self.closed = True
+
+    class FakeEngine:
+        disposed = False
+
+        def dispose(self):
+            self.disposed = True
+
+    engine = FakeEngine()
+    session = FakeSession()
+    observed = {}
+
+    monkeypatch.setattr(
+        durable_engine.durable_env,
+        "durable_database_url",
+        lambda: "postgresql+psycopg://workflow-test.invalid/aiba",
+    )
+    monkeypatch.setattr(
+        durable_engine,
+        "create_database_engine",
+        lambda: engine,
+    )
+
+    def forbid_sqlite_engine(*args, **kwargs):
+        raise AssertionError("PostgreSQL mode must not construct a SQLite engine")
+
+    monkeypatch.setattr(durable_engine, "create_engine", forbid_sqlite_engine)
+
+    def fake_sessionmaker(*, bind, expire_on_commit):
+        observed["bind"] = bind
+        observed["expire_on_commit"] = expire_on_commit
+        return lambda: session
+
+    monkeypatch.setattr(durable_engine, "sessionmaker", fake_sessionmaker)
+
+    with durable_engine._step_session() as yielded:
+        assert yielded is session
+
+    assert observed == {"bind": engine, "expire_on_commit": False}
+    assert session.closed is True
+    assert engine.disposed is True
