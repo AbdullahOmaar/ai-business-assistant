@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createRuntimeConfigFromEnv } from './runtime-config-env.mjs';
+import { createRuntimeConfigFromEnv, serializeRuntimeConfig } from './runtime-config-env.mjs';
 
 const frontendRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const packageInfo = JSON.parse(readFileSync(resolve(frontendRoot, 'package.json'), 'utf8'));
@@ -34,7 +34,7 @@ const runtimeConfigSource =
 writeFileSync(resolve(frontendRoot, 'src/app/deployment-config.ts'), runtimeConfigSource, 'utf8');
 writeFileSync(
   resolve(frontendRoot, 'public/runtime-config.json'),
-  `${JSON.stringify(runtimeConfig, null, 2)}\\n`,
+  serializeRuntimeConfig(runtimeConfig),
   'utf8',
 );
 
