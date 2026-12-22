@@ -109,3 +109,48 @@ def test_tenant_copy_rejects_target_with_additional_membership(env):
         session.commit()
     response = env["client"].post(f"/api/v1/businesses/{env['source']}/copy-to/{env['target']}", json=_body())
     assert response.status_code == 409
+
+
+def test_provision_from_template_creates_clean_owner_workspace_atomically(env):
+    url = f"/api/v1/businesses/{env['source']}/provision-from-template"
+    response = env["client"].post(url, json=_body())
+    assert response.status_code == 201, response.text
+    result = response.json()
+    target_id = UUID(result["target_business_id"])
+    with Session(env["engine"]) as session:
+        target = session.get(Business, target_id)
+        assert target is not None
+        assert target.name == "Copied Workspace"
+        assert target.contact_email is None and target.phone is None and target.address is None
+        owner = session.scalar(select(BusinessMembership).where(
+            BusinessMembership.business_id == target_id,
+            BusinessMembership.user_subject == OWNER,
+        ))
+        assert owner is not None and owner.role == MembershipRole.OWNER
+        assert session.scalar(select(func.count(TenantCopyOperation.id)).where(
+            TenantCopyOperation.target_business_id == target_id,
+        )) == 1
+        actions = set(session.scalars(select(AuditEvent.action).where(
+            AuditEvent.business_id == target_id,
+            AuditEvent.target_id == str(target_id),
+        )).all())
+        assert "business.created_from_template" in actions
+    replay = env["client"].post(url, json=_body())
+    assert replay.status_code == 201
+    assert replay.json()["target_business_id"] == result["target_business_id"]
+    assert replay.json()["idempotent_replay"] is True
+
+
+def test_provision_from_template_rejects_changed_request_for_same_key(env):
+    url = f"/api/v1/businesses/{env['source']}/provision-from-template"
+    first = env["client"].post(url, json=_body())
+    assert first.status_code == 201, first.text
+    changed = env["client"].post(url, json=_body(new_name="Different Workspace"))
+    assert changed.status_code == 409
+
+
+def test_provision_from_template_requires_source_owner(env):
+    env["subject"]["value"] = OTHER
+    url = f"/api/v1/businesses/{env['source']}/provision-from-template"
+    response = env["client"].post(url, json=_body())
+    assert response.status_code == 403

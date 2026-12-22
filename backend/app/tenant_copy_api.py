@@ -3,7 +3,7 @@ import hashlib
 import json
 from datetime import UTC, datetime
 from typing import Literal
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
@@ -243,6 +243,93 @@ def copy_tenant_configuration(
         ])
         session.commit()
         return result
+    except HTTPException:
+        session.rollback()
+        raise
+    except Exception:
+        session.rollback()
+        raise
+
+
+@router.post("/{source_business_id}/provision-from-template", status_code=201)
+def provision_workspace_from_template(
+    source_business_id: UUID,
+    body: TenantCopyInput,
+    session: Session = Depends(get_session),
+    principal: AuthenticatedPrincipal = Depends(get_principal),
+) -> dict:
+    """Create an owner-only clean workspace, then atomically apply template config.
+
+    The source owner is the authenticated creator and becomes the new target
+    owner. This deliberately does not impersonate or approve for a different
+    target owner; a separate-owner invitation/acceptance flow is still distinct.
+    """
+    if not principal.subject.strip():
+        raise HTTPException(status_code=401, detail="Authentication required.")
+    try:
+        source = session.scalar(select(Business).where(
+            Business.id == source_business_id,
+            Business.is_active.is_(True),
+        ).with_for_update())
+        if source is None:
+            raise HTTPException(status_code=404, detail="Source workspace was not found.")
+        _require_owner(session, source_business_id, principal.subject)
+
+        # Deterministic target identity makes retries safe before the ledger row
+        # exists, while the ledger still validates request-fingerprint reuse.
+        target_id = uuid5(
+            NAMESPACE_URL,
+            f"aiba:tenant-template:{source_business_id}:{body.idempotency_key}",
+        )
+        target = session.get(Business, target_id)
+        if target is None:
+            target = Business(
+                id=target_id,
+                name=body.new_name.strip(),
+                currency_code=source.currency_code,
+                locale=source.locale,
+                timezone=source.timezone,
+                contact_email=None,
+                phone=None,
+                address=None,
+            )
+            session.add(target)
+            session.flush()
+            session.add(BusinessMembership(
+                business_id=target_id,
+                user_subject=principal.subject,
+                role=MembershipRole.OWNER,
+            ))
+            session.add(AuditEvent(
+                business_id=target_id,
+                actor_subject=principal.subject,
+                action="business.created_from_template",
+                target_type="business",
+                target_id=str(target_id),
+                change_summary="New owner-only workspace provisioned from an approved template.",
+            ))
+            session.flush()
+        else:
+            prior = session.scalar(select(TenantCopyOperation).where(
+                TenantCopyOperation.source_business_id == source_business_id,
+                TenantCopyOperation.target_business_id == target_id,
+                TenantCopyOperation.idempotency_key == body.idempotency_key,
+            ))
+            if prior is None:
+                raise HTTPException(
+                    status_code=409,
+                    detail="A workspace already occupies this provisioning key without a completed copy record.",
+                )
+
+        # Reuse the same owner checks, clean-target guard, allowlist, audit,
+        # transaction and idempotency fingerprint as the existing copy route.
+        return copy_tenant_configuration(
+            source_business_id=source_business_id,
+            target_business_id=target_id,
+            body=body,
+            session=session,
+            principal=principal,
+        )
     except HTTPException:
         session.rollback()
         raise
