@@ -81,6 +81,8 @@ from app.models.sales import (
     SalesReturnLine,
 )
 from app.models.tenant_identity import TenantIdentityProfile
+from app.models.tenant_copy import TenantCopyOperation
+from app.models.durable_queue import DurableQueueJob, DurableQueueStep
 from app.whatsapp_billing import WhatsAppCreditAccount, WhatsAppCreditEvent, WhatsAppMessageReservation, WhatsAppUsageCounter
 from app.models.system import (
     AuditEvent,
@@ -162,6 +164,9 @@ __all__ = [
     "Supplier",
     "Team",
     "TenantIdentityProfile",
+    "TenantCopyOperation",
+    "DurableQueueJob",
+    "DurableQueueStep",
     "WhatsAppCreditAccount",
     "WhatsAppCreditEvent",
     "WhatsAppMessageReservation",
