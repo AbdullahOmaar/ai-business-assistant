@@ -1,0 +1,221 @@
+"""PostgreSQL contract tests for tenant-scoped WhatsApp billing.
+
+These tests deliberately use runtime-generated tenant, provider, and
+idempotency identities. They require the disposable PostgreSQL service
+provided by CI and never depend on fixed personal/authentication fixtures.
+"""
+from __future__ import annotations
+
+import os
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, date, datetime
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import create_engine, func, select
+from sqlalchemy.orm import Session
+
+from app.models import Base, Business
+from app.models.platform_plans import PlatformTenantLimitOverride
+from app.whatsapp_billing import (
+    OFFER_CAPS,
+    SERVICE_CAPS,
+    TOP_UP_MESSAGES,
+    TOP_UP_PRICES_MINOR,
+    WhatsAppCreditAccount,
+    WhatsAppMessageReservation,
+    WhatsAppUsageCounter,
+    apply_verified_top_up,
+    current_usage,
+    reserve_message,
+    resolve_whatsapp_limit,
+)
+from app import whatsapp_linking
+
+
+@pytest.fixture
+def postgres_engine():
+    url = os.getenv("TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("TEST_DATABASE_URL is required for PostgreSQL WhatsApp contracts.")
+    engine = create_engine(url, pool_pre_ping=True)
+    Base.metadata.create_all(engine)
+    try:
+        yield engine
+    finally:
+        engine.dispose()
+
+
+def _business(session: Session, currency: str = "EGP") -> Business:
+    row = Business(name=f"WA contract {uuid4().hex}", currency_code=currency)
+    session.add(row)
+    session.commit()
+    return row
+
+
+def test_postgres_default_caps_are_exact_and_service_offer_counters_are_separate(postgres_engine):
+    period = date.today().replace(day=1)
+    with Session(postgres_engine) as session:
+        businesses = {tier: _business(session) for tier in SERVICE_CAPS}
+        for tier, business in businesses.items():
+            assert resolve_whatsapp_limit(
+                session, business_id=business.id,
+                key=f"whatsapp.service.{tier}.monthly", default=SERVICE_CAPS[tier],
+            ) == SERVICE_CAPS[tier]
+            assert resolve_whatsapp_limit(
+                session, business_id=business.id,
+                key=f"whatsapp.offer.{tier}.monthly", default=OFFER_CAPS[tier],
+            ) == OFFER_CAPS[tier]
+
+            for category, cap in (
+                ("service", SERVICE_CAPS[tier]),
+                ("offer", OFFER_CAPS[tier]),
+            ):
+                session.add(WhatsAppUsageCounter(
+                    business_id=business.id, period_start=period,
+                    category=category, used=cap - 1,
+                ))
+            session.commit()
+
+            service_key = uuid4().hex
+            offer_key = uuid4().hex
+            assert reserve_message(
+                session, business_id=business.id, plan_tier=tier,
+                category="service", currency_code="EGP",
+                idempotency_key=service_key,
+            ) == "included"
+            assert reserve_message(
+                session, business_id=business.id, plan_tier=tier,
+                category="offer", currency_code="EGP",
+                idempotency_key=offer_key,
+            ) == "included"
+            assert reserve_message(
+                session, business_id=business.id, plan_tier=tier,
+                category="service", currency_code="EGP",
+                idempotency_key=uuid4().hex,
+            ) is None
+            assert reserve_message(
+                session, business_id=business.id, plan_tier=tier,
+                category="offer", currency_code="EGP",
+                idempotency_key=uuid4().hex,
+            ) is None
+            usage = current_usage(session, business_id=business.id)
+            assert usage == {"service": SERVICE_CAPS[tier], "offer": OFFER_CAPS[tier]}
+
+
+def test_postgres_tenant_overrides_and_trial_default_are_isolated(postgres_engine):
+    with Session(postgres_engine) as session:
+        alpha = _business(session)
+        beta = _business(session)
+        session.add_all([
+            PlatformTenantLimitOverride(
+                business_id=alpha.id, limit_key="whatsapp.trial_days",
+                limit_value=21, is_active=True, actor_subject=str(uuid4()),
+                reason=f"Per-copy trial setting {uuid4().hex}",
+            ),
+            PlatformTenantLimitOverride(
+                business_id=alpha.id, limit_key="whatsapp.service.basic.monthly",
+                limit_value=425, is_active=True, actor_subject=str(uuid4()),
+                reason=f"Per-copy service setting {uuid4().hex}",
+            ),
+        ])
+        session.commit()
+
+        assert resolve_whatsapp_limit(
+            session, business_id=alpha.id, key="whatsapp.trial_days", default=14,
+        ) == 21
+        assert resolve_whatsapp_limit(
+            session, business_id=beta.id, key="whatsapp.trial_days", default=14,
+        ) == 14
+        assert resolve_whatsapp_limit(
+            session, business_id=alpha.id,
+            key="whatsapp.service.basic.monthly", default=SERVICE_CAPS["basic"],
+        ) == 425
+        assert resolve_whatsapp_limit(
+            session, business_id=beta.id,
+            key="whatsapp.service.basic.monthly", default=SERVICE_CAPS["basic"],
+        ) == SERVICE_CAPS["basic"]
+
+
+def test_postgres_concurrent_reservations_never_exceed_tenant_override(postgres_engine):
+    cap = 7
+    with Session(postgres_engine) as session:
+        business = _business(session)
+        session.add(PlatformTenantLimitOverride(
+            business_id=business.id,
+            limit_key="whatsapp.service.basic.monthly",
+            limit_value=cap, is_active=True, actor_subject=str(uuid4()),
+            reason=f"Concurrency boundary {uuid4().hex}",
+        ))
+        session.commit()
+        business_id = business.id
+
+    def reserve(_: int) -> str | None:
+        with Session(postgres_engine) as session:
+            return reserve_message(
+                session, business_id=business_id, plan_tier="basic",
+                category="service", currency_code="EGP",
+                idempotency_key=uuid4().hex,
+            )
+
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        results = list(pool.map(reserve, range(32)))
+
+    assert results.count("included") == cap
+    assert results.count(None) == 32 - cap
+    with Session(postgres_engine) as session:
+        usage = current_usage(session, business_id=business_id)
+        assert usage["service"] == cap
+        assert session.scalar(
+            select(func.count()).select_from(WhatsAppMessageReservation).where(
+                WhatsAppMessageReservation.business_id == business_id,
+            )
+        ) == 32
+
+
+@pytest.mark.parametrize("currency,amount_minor", [
+    ("EGP", TOP_UP_PRICES_MINOR["EGP"]),
+    ("SAR", TOP_UP_PRICES_MINOR["SAR"]),
+])
+def test_postgres_top_up_is_exactly_once_for_each_currency(postgres_engine, currency, amount_minor):
+    with Session(postgres_engine) as session:
+        business = _business(session, currency)
+        business_id = business.id
+        provider_event_id = uuid4().hex
+        kwargs = dict(
+            business_id=business_id, provider_event_id=provider_event_id,
+            quantity=TOP_UP_MESSAGES, amount_minor=amount_minor,
+            currency_code=currency, signature_verified=True,
+        )
+        assert apply_verified_top_up(session, **kwargs) is True
+        assert apply_verified_top_up(session, **kwargs) is False
+        account = session.scalar(select(WhatsAppCreditAccount).where(
+            WhatsAppCreditAccount.business_id == business_id,
+            WhatsAppCreditAccount.currency_code == currency,
+        ))
+        assert account is not None and account.balance == TOP_UP_MESSAGES
+
+        with pytest.raises(ValueError):
+            apply_verified_top_up(
+                session, **{**kwargs, "provider_event_id": uuid4().hex,
+                           "amount_minor": amount_minor + 1},
+            )
+
+
+def test_postgres_inbound_wamid_replay_is_claimed_once(postgres_engine):
+    with Session(postgres_engine) as session:
+        business = _business(session)
+        business_id = business.id
+        wamid = uuid4().hex
+        wa_id = uuid4().hex
+
+        first = whatsapp_linking.claim_inbound(
+            session, business_id=business_id, wamid=wamid,
+            wa_id=wa_id, kind="text", body_preview="synthetic replay test",
+        )
+        replay = whatsapp_linking.claim_inbound(
+            session, business_id=business_id, wamid=wamid,
+            wa_id=wa_id, kind="text", body_preview="synthetic replay test",
+        )
+        assert first is not None
+        assert replay is None
