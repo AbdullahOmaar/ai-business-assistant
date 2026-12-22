@@ -23,7 +23,7 @@ router = APIRouter(prefix="/api/v1/businesses", tags=["tenant provisioning"])
 # These are configuration or audit rows, not operational/customer data. Everything
 # else with a business_id must be empty on the target before a copy is allowed.
 _TARGET_CONFIGURATION_TABLES = frozenset({
-    "tenant_identity_profiles", "platform_plan_assignments",
+    "tenant_identity_profiles", "platform_plan_assignments", "business_memberships",
     "platform_tenant_feature_overrides", "platform_tenant_limit_overrides",
 })
 _TARGET_AUDIT_TABLES = frozenset({"audit_events"})
