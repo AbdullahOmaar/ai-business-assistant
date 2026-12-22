@@ -25,6 +25,17 @@ _LEGACY_CORE_FEATURES = ("invoices", "inventory", "accounting", "catalog")
 _LEGACY_TEST_FILES = {
     "test_api.py",
     "test_assistant_execution.py",
+    "test_api_contracts.py",
+    "test_byok_gemini.py",
+    "test_byok_keys.py",
+    "test_durable_engine.py",
+    "test_employee_driver_flag.py",
+    "test_employee_wage_basis.py",
+    "test_hr_api.py",
+    "test_ledger_posting.py",
+    "test_mcp_server.py",
+    "test_wave_a2_byok_durable.py",
+    "test_wave_a3_durable_gaps.py",
     "test_assistant_inventory_coverage.py",
     "test_bulk_operations.py",
     "test_csv_export_formula_injection_api.py",
@@ -115,10 +126,12 @@ def _model_legacy_workspaces_explicitly(request, monkeypatch):
     # provisioning tests run the production default-plan assignment path.
     plan_token = _seed_default_trial_plan.set(
         not enabled
+        and request.node.name != "test_workspace_creation_without_selected_default_plan_fails_closed_without_partial_rows"
         and request.node.path.name not in {
             "test_transport_settings.py",
             "test_product_second_unit.py",
             "test_transport_acceptance_cycle.py",
+            "test_platform_plans_api.py",
         }
     )
     if enabled:
@@ -144,10 +157,12 @@ def _seed_legacy_core_feature_grants(session, flush_context, instances):
     # A number of isolated legacy SQLite harnesses intentionally create
     # only their domain tables. The global Session hook must not query a
     # Platform Plan table those harnesses did not create.
+    plan_tables = {"platform_plans", "platform_plan_limits", "platform_plan_features"}
+    available_tables = set(inspect(session.connection()).get_table_names()) if pending_businesses else set()
     has_platform_plan_table = (
         bool(pending_businesses)
         and _seed_default_trial_plan.get()
-        and inspect(session.connection()).has_table("platform_plans")
+        and plan_tables.issubset(available_tables)
     )
     if has_platform_plan_table:
         with session.no_autoflush:
