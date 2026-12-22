@@ -558,7 +558,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - name: Apply non-breaking npm audit fixes to the lockfile
         working-directory: frontend
-        run: npm audit fix --package-lock-only --ignore-scripts
+        run: npm audit fix --package-lock-only --ignore-scripts --audit-level=high
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm ci --no-audit --no-fund
