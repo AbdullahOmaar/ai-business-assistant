@@ -158,7 +158,7 @@ def test_postgres_concurrent_reservations_never_exceed_tenant_override(postgres_
             return reserve_message(
                 session, business_id=business_id, plan_tier="basic",
                 category="service", currency_code="EGP",
-                idempotency_key=uuid4().hex,
+                idempotency_key=uuid4().hex, now=fixed_now,
             )
 
     with ThreadPoolExecutor(max_workers=16) as pool:
