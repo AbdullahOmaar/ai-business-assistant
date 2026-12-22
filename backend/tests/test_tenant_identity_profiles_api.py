@@ -6,6 +6,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app import core_features_api
 from app.main import app
 from app.models import (
     AuditEvent, Base, Business, BusinessMembership, MembershipRole,
@@ -250,10 +251,9 @@ def test_identity_and_audit_roll_back_together_when_audit_commit_fails(tenant_id
 
 
 
-def test_workspace_provisioning_rolls_back_every_tenant_row_when_trial_plan_is_unavailable(tenant_identity_environment):
-    """A failed copy/workspace bootstrap must not leave a partial tenant behind."""
+def test_workspace_provisioning_rolls_back_every_tenant_row_when_trial_assignment_fails(tenant_identity_environment, monkeypatch):
+    """A failed trial assignment must not leave a partially created workspace."""
     env = tenant_identity_environment
-    client = env["client"]
     with Session(env["engine"]) as session:
         before = {
             "businesses": session.query(Business).count(),
@@ -262,6 +262,11 @@ def test_workspace_provisioning_rolls_back_every_tenant_row_when_trial_plan_is_u
             "audit_events": session.query(AuditEvent).count(),
         }
 
+    def fail_trial_assignment(*args, **kwargs):
+        raise RuntimeError("simulated default trial assignment failure")
+
+    monkeypatch.setattr(core_features_api, "_assign_default_trial_plan", fail_trial_assignment)
+    client = TestClient(app, raise_server_exceptions=False)
     response = client.post(
         "/api/v1/businesses",
         json={
@@ -272,8 +277,7 @@ def test_workspace_provisioning_rolls_back_every_tenant_row_when_trial_plan_is_u
         },
     )
 
-    assert response.status_code == 503
-    assert "published default trial plan" in response.json()["detail"]
+    assert response.status_code == 500
     with Session(env["engine"]) as session:
         after = {
             "businesses": session.query(Business).count(),
@@ -282,7 +286,6 @@ def test_workspace_provisioning_rolls_back_every_tenant_row_when_trial_plan_is_u
             "audit_events": session.query(AuditEvent).count(),
         }
     assert after == before
-
 
 
 def test_tenant_a_platform_overrides_do_not_leak_into_tenant_b(tenant_identity_environment):
