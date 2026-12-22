@@ -1,12 +1,12 @@
 """Add tenant-copy idempotency and tenant-bound durable queue tables.
 
-Revision ID: 0043_tenant_copy_and_durable_queue
+Revision ID: 0043_tenant_queue
 Revises: 0042_default_trial_plan
 """
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0043_tenant_copy_and_durable_queue"
+revision = "0043_tenant_queue"
 down_revision = "0042_default_trial_plan"
 branch_labels = None
 depends_on = None
