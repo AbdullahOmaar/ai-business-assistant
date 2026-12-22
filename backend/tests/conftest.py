@@ -9,7 +9,6 @@ new-tenant entitlement tests opt out and assert fail-closed defaults.
 from __future__ import annotations
 
 import os
-from contextvars import ContextVar
 from uuid import uuid4
 
 import pytest
@@ -88,12 +87,11 @@ _LEGACY_TEST_FILES = {
     "test_wave_b1_ledger_gaps.py",
     "test_wave_b2_period_locks.py",
 }
-_seed_legacy_defaults: ContextVar[bool] = ContextVar(
-    "aiba_seed_legacy_core_feature_defaults", default=False
-)
-_seed_default_trial_plan: ContextVar[bool] = ContextVar(
-    "aiba_seed_default_trial_plan", default=False
-)
+# TestClient executes synchronous route handlers on worker threads.
+# Plain module flags intentionally cross that thread boundary; ContextVar
+# values set by pytest do not propagate into those worker threads.
+_seed_legacy_defaults = False
+_seed_default_trial_plan = False
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -121,10 +119,13 @@ def _model_legacy_workspaces_explicitly(request, monkeypatch):
             "test_workspace_creation_assigns_published_default_plan_and_exact_14_day_trial",
         }
     )
-    token = _seed_legacy_defaults.set(enabled)
+    global _seed_legacy_defaults, _seed_default_trial_plan
+    previous_legacy = _seed_legacy_defaults
+    previous_plan = _seed_default_trial_plan
+    _seed_legacy_defaults = enabled
     # Existing workflow tests model grandfathered pre-plan tenants. New
     # provisioning tests run the production default-plan assignment path.
-    plan_token = _seed_default_trial_plan.set(
+    _seed_default_trial_plan = (
         request.node.name != "test_workspace_creation_without_selected_default_plan_fails_closed_without_partial_rows"
         and request.node.path.name not in {
             "test_transport_settings.py",
@@ -141,8 +142,8 @@ def _model_legacy_workspaces_explicitly(request, monkeypatch):
     try:
         yield
     finally:
-        _seed_legacy_defaults.reset(token)
-        _seed_default_trial_plan.reset(plan_token)
+        _seed_legacy_defaults = previous_legacy
+        _seed_default_trial_plan = previous_plan
 
 
 @event.listens_for(OrmSession, "before_flush")
