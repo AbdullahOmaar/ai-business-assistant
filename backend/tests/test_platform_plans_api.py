@@ -364,11 +364,33 @@ def test_trial_assignment_requires_a_future_end_and_expires_from_entitlements(pl
     assert bad.status_code == 422
     good = client.post(f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan", json={
         "plan_id": plan["id"], "status": "trialing",
-        "trial_ends_at": (datetime.now(UTC) + timedelta(days=14)).isoformat(),
         "reason": "Start a controlled fourteen day trial",
     })
     assert good.status_code == 200
     assert good.json()["status"] == "trialing"
+    starts_at = datetime.fromisoformat(good.json()["starts_at"])
+    trial_ends_at = datetime.fromisoformat(good.json()["trial_ends_at"])
+    assert (trial_ends_at - starts_at).days == 14
+
+    # The manager can configure a different trial duration on a published plan version.
+    custom = client.post("/api/v1/platform-admin/plans", json={
+        "plan_key": "custom-trial", "name_ar": "تجربة مخصصة", "name_en": "Custom Trial",
+        "features": {}, "limits": {"whatsapp.trial_days": 21},
+        "reason": "Configure a tenant-specific commercial trial window",
+    })
+    assert custom.status_code == 200, custom.text
+    published = client.post(f"/api/v1/platform-admin/plans/{custom.json()['id']}/publish", json={
+        "reason": "Publish configurable trial window",
+    })
+    assert published.status_code == 200, published.text
+    custom_assignment = client.post(f"/api/v1/platform-admin/businesses/{env['beta_id']}/plan", json={
+        "plan_id": published.json()["id"], "status": "trialing",
+        "reason": "Assign custom trial window",
+    })
+    assert custom_assignment.status_code == 200, custom_assignment.text
+    custom_start = datetime.fromisoformat(custom_assignment.json()["starts_at"])
+    custom_end = datetime.fromisoformat(custom_assignment.json()["trial_ends_at"])
+    assert (custom_end - custom_start).days == 21
 
 
 def test_audit_reason_is_required_for_mutations(plan_admin_environment):
