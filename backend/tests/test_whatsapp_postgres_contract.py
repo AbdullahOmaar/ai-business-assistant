@@ -29,6 +29,7 @@ from app.whatsapp_billing import (
     current_usage,
     reserve_message,
     resolve_whatsapp_limit,
+    trial_end_at,
 )
 from app import whatsapp_linking
 
@@ -261,3 +262,28 @@ def test_postgres_message_processing_replay_with_same_wamid_sends_one_reply(post
         assert first == "processed"
         assert replay == "duplicate"
         assert sent == [f"whatsapp:{message.wamid}:intro"]
+
+def test_trial_duration_defaults_to_fourteen_days_and_is_tenant_configurable(postgres_engine):
+    from datetime import timedelta
+
+    started = datetime(2026, 6, 1, 9, 30, tzinfo=UTC)
+    assert trial_end_at(started) == started + timedelta(days=14)
+    with Session(postgres_engine) as session:
+        alpha = _business(session)
+        beta = _business(session)
+        session.add(PlatformTenantLimitOverride(
+            business_id=alpha.id, limit_key="whatsapp.trial_days",
+            limit_value=28, is_active=True, actor_subject=str(uuid4()),
+            reason=f"Per-copy trial duration {uuid4().hex}",
+        ))
+        session.commit()
+        alpha_days = resolve_whatsapp_limit(
+            session, business_id=alpha.id, key="whatsapp.trial_days", default=14,
+        )
+        beta_days = resolve_whatsapp_limit(
+            session, business_id=beta.id, key="whatsapp.trial_days", default=14,
+        )
+        assert alpha_days == 28
+        assert beta_days == 14
+        assert trial_end_at(started, trial_days=alpha_days) == started + timedelta(days=28)
+        assert trial_end_at(started, trial_days=beta_days) == started + timedelta(days=14)
