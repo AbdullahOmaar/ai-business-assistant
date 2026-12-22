@@ -340,3 +340,35 @@ class ChangeAwareValidationScopeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class LiveReleaseWorkflowContractTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.workflow = (REPO_ROOT / ".github" / "workflows" / "live-release-smoke.yml").read_text(encoding="utf-8")
+        self.live_job = self.workflow.split("  live:\\n", 1)[1]
+
+    def test_production_smoke_is_not_triggered_by_pull_requests(self) -> None:
+        triggers = self.workflow.split("permissions:", 1)[0]
+        self.assertIn("  push:\\n    branches: [main]", triggers)
+        self.assertIn("  workflow_dispatch:", triggers)
+        self.assertNotIn("pull_request:", triggers)
+        self.assertIn("if: github.ref == 'refs/heads/main'", self.live_job)
+
+    def test_live_release_checks_exact_main_sha_and_requires_persistent_origins(self) -> None:
+        self.assertIn("ref: ${{ github.sha }}", self.live_job)
+        self.assertIn('test "$(git rev-parse HEAD)" = "${{ github.sha }}"', self.live_job)
+        self.assertIn("AIBA_LIVE_WEB_URL", self.live_job)
+        self.assertIn("AIBA_LIVE_API_URL", self.live_job)
+        self.assertIn("refusing preview or fallback routing", self.live_job)
+        self.assertIn("Cloudflare PR preview aliases are forbidden", self.live_job)
+        self.assertIn("Legacy Vercel and Pages preview API hosts are forbidden", self.live_job)
+        self.assertNotIn("CF_ACCESS_CLIENT_SECRET", self.live_job)
+
+    def test_production_smoke_is_read_only_and_requires_authenticated_viewport_evidence(self) -> None:
+        self.assertIn("production_smoke.py --skip-write --api", self.live_job)
+        self.assertIn("Capture authenticated live screenshots at 390px and 1440px", self.live_job)
+        self.assertIn("node tools/live-release-smoke.mjs", self.live_job)
+        browser_smoke = (REPO_ROOT / "frontend" / "tools" / "live-release-smoke.mjs").read_text(encoding="utf-8")
+        self.assertIn(".demo-login-button:visible", browser_smoke)
+        self.assertIn("Authenticated workspace: PASS", browser_smoke)
+        self.assertIn("live-390.png", browser_smoke)
+        self.assertIn("live-1440.png", browser_smoke)
