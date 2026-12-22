@@ -162,3 +162,95 @@ def test_whatsapp_defaults_match_owner_policy_and_admin_overrides_are_tenant_iso
             ) == 100
     finally:
         engine.dispose()
+
+
+def test_offer_topup_and_trial_overrides_are_dynamic_and_tenant_isolated():
+    """Every configurable allowance resolves per tenant, including offers, top-ups and trial."""
+    from app.whatsapp_billing import apply_verified_top_up, trial_end_at
+
+    engine = create_engine("sqlite+pysqlite://")
+    Base.metadata.create_all(engine)
+    try:
+        with Session(engine) as session:
+            alpha = Business(name="Alpha configurable tenant", currency_code="EGP")
+            beta = Business(name="Beta configurable tenant", currency_code="SAR")
+            session.add_all([alpha, beta])
+            session.flush()
+
+            session.add_all([
+                PlatformTenantLimitOverride(
+                    business_id=alpha.id, limit_key="whatsapp.offer.basic.monthly",
+                    limit_value=2, is_active=True, actor_subject="platform-admin",
+                    reason="Synthetic offer allowance override",
+                ),
+                PlatformTenantLimitOverride(
+                    business_id=alpha.id, limit_key="whatsapp.topup.messages",
+                    limit_value=125, is_active=True, actor_subject="platform-admin",
+                    reason="Synthetic top-up quantity override",
+                ),
+                PlatformTenantLimitOverride(
+                    business_id=alpha.id, limit_key="whatsapp.topup.egp_minor",
+                    limit_value=51_000, is_active=True, actor_subject="platform-admin",
+                    reason="Synthetic EGP top-up price override",
+                ),
+                PlatformTenantLimitOverride(
+                    business_id=alpha.id, limit_key="whatsapp.trial_days",
+                    limit_value=21, is_active=True, actor_subject="platform-admin",
+                    reason="Synthetic trial duration override",
+                ),
+            ])
+            session.commit()
+
+            # Alpha's offer allowance is two; beta retains the basic default of ten.
+            for index in range(2):
+                assert reserve_message(
+                    session, business_id=alpha.id, plan_tier="basic", category="offer",
+                    currency_code="EGP", idempotency_key=f"alpha-offer-{index}",
+                ) == "included"
+            assert reserve_message(
+                session, business_id=alpha.id, plan_tier="basic", category="offer",
+                currency_code="EGP", idempotency_key="alpha-offer-overflow",
+            ) is None
+            for index in range(10):
+                assert reserve_message(
+                    session, business_id=beta.id, plan_tier="basic", category="offer",
+                    currency_code="SAR", idempotency_key=f"beta-offer-{index}",
+                ) == "included"
+            assert reserve_message(
+                session, business_id=beta.id, plan_tier="basic", category="offer",
+                currency_code="SAR", idempotency_key="beta-offer-overflow",
+            ) is None
+
+            # Top-up quantity and local-currency price are tenant-configurable.
+            assert apply_verified_top_up(
+                session, business_id=alpha.id, provider_event_id="alpha-dynamic-topup",
+                quantity=125, amount_minor=51_000, currency_code="EGP",
+                signature_verified=True,
+            ) is True
+            assert apply_verified_top_up(
+                session, business_id=beta.id, provider_event_id="beta-default-topup",
+                quantity=100, amount_minor=3_000, currency_code="SAR",
+                signature_verified=True,
+            ) is True
+
+            assert resolve_whatsapp_limit(
+                session, business_id=alpha.id, key="whatsapp.topup.messages", default=100,
+            ) == 125
+            assert resolve_whatsapp_limit(
+                session, business_id=beta.id, key="whatsapp.topup.messages", default=100,
+            ) == 100
+            assert resolve_whatsapp_limit(
+                session, business_id=alpha.id, key="whatsapp.trial_days", default=TRIAL_DAYS,
+            ) == 21
+            assert resolve_whatsapp_limit(
+                session, business_id=beta.id, key="whatsapp.trial_days", default=TRIAL_DAYS,
+            ) == 14
+            start = datetime(2026, 12, 22, tzinfo=UTC)
+            assert (trial_end_at(start, trial_days=resolve_whatsapp_limit(
+                session, business_id=alpha.id, key="whatsapp.trial_days", default=TRIAL_DAYS,
+            )) - start).days == 21
+            assert (trial_end_at(start, trial_days=resolve_whatsapp_limit(
+                session, business_id=beta.id, key="whatsapp.trial_days", default=TRIAL_DAYS,
+            )) - start).days == 14
+    finally:
+        engine.dispose()
