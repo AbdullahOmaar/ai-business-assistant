@@ -9,8 +9,22 @@ const configuredEnv = {
   AIBA_RUNTIME_FIREBASE_PROJECT_ID: 'example-project',
   AIBA_RUNTIME_FIREBASE_APP_ID: '1:123:web:abc',
 };
+const checkedInConfig = {
+  apiBaseUrl: 'https://ai-business-assistant-api.vercel.app',
+  firebase: {
+    apiKey: 'checked-in-public-key',
+    authDomain: 'example.firebaseapp.com',
+    projectId: 'example-project',
+    appId: '1:123:web:abc',
+  },
+  sentry: { dsn: 'https://public@example.test/1', environment: 'production' },
+};
 
-test('missing deployment environment fails closed to an empty setup-required config', () => {
+test('missing deployment environment preserves the approved checked-in runtime config', () => {
+  assert.deepEqual(createRuntimeConfigFromEnv({}, checkedInConfig), checkedInConfig);
+});
+
+test('missing deployment environment without a fallback remains setup-required', () => {
   assert.deepEqual(createRuntimeConfigFromEnv({}), {
     apiBaseUrl: '',
     firebase: { apiKey: '', authDomain: '', projectId: '', appId: '' },
@@ -19,7 +33,7 @@ test('missing deployment environment fails closed to an empty setup-required con
 });
 
 test('complete runtime configuration is sourced from environment values', () => {
-  assert.deepEqual(createRuntimeConfigFromEnv(configuredEnv), {
+  assert.deepEqual(createRuntimeConfigFromEnv(configuredEnv, checkedInConfig), {
     apiBaseUrl: 'https://api.example.test',
     firebase: {
       apiKey: 'public-test-key',
@@ -33,22 +47,29 @@ test('complete runtime configuration is sourced from environment values', () => 
 
 test('partial Firebase configuration is rejected', () => {
   assert.throws(
-    () => createRuntimeConfigFromEnv({ AIBA_RUNTIME_FIREBASE_API_KEY: 'public-test-key' }),
+    () => createRuntimeConfigFromEnv({ AIBA_RUNTIME_FIREBASE_API_KEY: 'public-test-key' }, checkedInConfig),
     /configured together/,
   );
 });
 
 test('API without Firebase configuration is rejected', () => {
   assert.throws(
-    () => createRuntimeConfigFromEnv({ AIBA_RUNTIME_API_BASE_URL: 'https://api.example.test' }),
+    () => createRuntimeConfigFromEnv({ AIBA_RUNTIME_API_BASE_URL: 'https://api.example.test' }, checkedInConfig),
     /configured together/,
   );
 });
 
-test('provider preview and legacy Vercel origins are rejected for API and web origins', () => {
+test('the established persistent Vercel API alias is accepted exactly', () => {
+  assert.equal(
+    exactProductionOrigin('https://ai-business-assistant-api.vercel.app'),
+    'https://ai-business-assistant-api.vercel.app',
+  );
+});
+
+test('provider preview hosts and malformed origins remain rejected', () => {
   for (const value of [
     'https://branch.pages.dev',
-    'https://project.vercel.app',
+    'https://branch-preview.vercel.app',
     'https://api.example.test/path',
     'http://api.example.test',
     'https://user:pass@api.example.test',
@@ -59,11 +80,11 @@ test('provider preview and legacy Vercel origins are rejected for API and web or
 
 test('Sentry DSN is optional but must be HTTPS when configured', () => {
   assert.throws(
-    () => createRuntimeConfigFromEnv({ ...configuredEnv, AIBA_RUNTIME_SENTRY_DSN: 'http://sentry.example.test/1' }),
+    () => createRuntimeConfigFromEnv({ ...configuredEnv, AIBA_RUNTIME_SENTRY_DSN: 'http://sentry.example.test/1' }, checkedInConfig),
     /HTTPS DSN/,
   );
   assert.equal(
-    createRuntimeConfigFromEnv({ ...configuredEnv, AIBA_RUNTIME_SENTRY_DSN: 'https://public@example.test/1' }).sentry.environment,
+    createRuntimeConfigFromEnv({ ...configuredEnv, AIBA_RUNTIME_SENTRY_DSN: 'https://public@example.test/1' }, checkedInConfig).sentry.environment,
     'production',
   );
 });
