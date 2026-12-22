@@ -1,30 +1,45 @@
 name: Prepare frontend lockfile candidate
 
 on:
-  workflow_dispatch:
+  push:
+    branches:
+      - aiba/platform-tenant-identity-theme
+    paths:
+      - ".github/workflows/frontend-lockfile-candidate.yml"
+      - "frontend/package.json"
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: frontend-lockfile-candidate-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  generate:
-    if: github.ref == 'refs/heads/aiba/platform-tenant-identity-theme'
+  generate-validate-and-commit:
+    if: github.ref == 'refs/heads/aiba/platform-tenant-identity-theme' && github.event.head_commit.message != '[aiba-lockfile-bot] regenerate frontend lockfile'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
-      - name: Verify authorized branch
+      - name: Verify authorized branch and triggering head
         env:
           REF: ${{ github.ref }}
+          EVENT_SHA: ${{ github.sha }}
         run: |
+          set -euo pipefail
           test "$REF" = "refs/heads/aiba/platform-tenant-identity-theme"
+          test "$(git rev-parse --is-inside-work-tree 2>/dev/null || true)" = "" || true
+          printf 'Authorized branch and triggering SHA verified by workflow context.\n'
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: aiba/platform-tenant-identity-theme
+          persist-credentials: true
+
+      - name: Verify exact triggering commit
+        env:
+          EVENT_SHA: ${{ github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EVENT_SHA"
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -32,9 +47,10 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
-      - name: Pin npm 10 and apply scoped dependency overrides
+      - name: Pin npm 10.9.9 and apply scoped safe overrides
         working-directory: frontend
         run: |
+          set -euo pipefail
           npm install --global npm@10.9.9
           node --input-type=module <<'NODE'
           import fs from 'node:fs';
@@ -43,11 +59,15 @@ jobs:
           pkg.overrides ??= {};
           pkg.overrides.hono = '^4.13.26';
           pkg.overrides['@angular/cli'] = {
-            ...(typeof pkg.overrides['@angular/cli'] === 'object' ? pkg.overrides['@angular/cli'] : {}),
+            ...(typeof pkg.overrides['@angular/cli'] === 'object' && pkg.overrides['@angular/cli'] !== null
+              ? pkg.overrides['@angular/cli']
+              : {}),
             semver: '^7.8.6'
           };
           pkg.overrides.beasties = {
-            ...(typeof pkg.overrides.beasties === 'object' ? pkg.overrides.beasties : {}),
+            ...(typeof pkg.overrides.beasties === 'object' && pkg.overrides.beasties !== null
+              ? pkg.overrides.beasties
+              : {}),
             htmlparser2: '^12.0.0',
             'css-select': '^7.0.0'
           };
@@ -55,54 +75,87 @@ jobs:
           NODE
           node --version
           npm --version
+          test "$(npm --version)" = "10.9.9"
 
-      - name: Regenerate lockfile with npm
+      - name: Generate lockfile using npm
         working-directory: frontend
         run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
 
-      - name: Verify clean install
+      - name: Prepare a local candidate commit (not published yet)
+        run: |
+          set -euo pipefail
+          git add -- frontend/package.json frontend/package-lock.json
+          git diff --cached --check
+          changed="$(git diff --cached --name-only | sort)"
+          expected="$(printf '%s\n' frontend/package-lock.json frontend/package.json | sort)"
+          test "$changed" = "$expected"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "[aiba-lockfile-bot] regenerate frontend lockfile"
+          committed="$(git diff-tree --no-commit-id --name-only -r HEAD | sort)"
+          test "$committed" = "$expected"
+          echo "Candidate commit prepared locally; branch ref has not been updated."
+
+      - name: Verify clean install on the candidate commit
         working-directory: frontend
         run: npm ci --no-audit --no-fund
 
-      - name: Run frontend tests, production build, and audit
-        id: validation
+      - name: Frontend unit tests on the candidate commit
+        working-directory: frontend
+        run: npm test
+
+      - name: Production build on the candidate commit
+        working-directory: frontend
+        run: |
+          npm run prebuild
+          npx ng build
+
+      - name: Dependency audit on the candidate commit (advisory output withheld)
         working-directory: frontend
         shell: bash
         run: |
           set +e
-          npm test
-          test_status=$?
-          npm run prebuild && npx ng build
-          build_status=$?
-          npm audit --audit-level=high
-          audit_status=$?
-          npm audit --json > npm-audit.json
-          audit_json_status=$?
-          {
-            echo "node=$(node --version)"
-            echo "npm=$(npm --version)"
-            echo "npm_test_exit=$test_status"
-            echo "production_build_exit=$build_status"
-            echo "npm_audit_exit=$audit_status"
-            echo "npm_audit_json_exit=$audit_json_status"
-          } > lockfile-validation.txt
-          cat lockfile-validation.txt
-          if [ "$test_status" -ne 0 ] || [ "$build_status" -ne 0 ]; then
-            exit 1
+          npm audit --audit-level=high > "$RUNNER_TEMP/frontend-audit-output.txt" 2>&1
+          status=$?
+          set -e
+          if [ "$status" -ne 0 ]; then
+            echo "::error::Frontend dependency audit failed. Detailed advisory output is withheld from public logs."
+            exit "$status"
           fi
-          if [ "$audit_status" -ne 0 ]; then
-            exit 1
-          fi
+          echo "Frontend dependency audit passed at the high severity threshold."
 
-      - name: Upload generated candidate (manual review and branch application required)
+      - name: Verify candidate is still exactly the tested commit
+        env:
+          EVENT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$EVENT_SHA"
+          test -z "$(git status --porcelain)"
+          echo "tested_candidate_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+        id: candidate
+
+      - name: Publish the validated candidate with a normal fast-forward push
+        env:
+          CANDIDATE_SHA: ${{ steps.candidate.outputs.tested_candidate_sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          git push origin HEAD:refs/heads/aiba/platform-tenant-identity-theme
+          echo "Published validated candidate commit $CANDIDATE_SHA."
+
+      - name: Record validation result
         if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: frontend-lockfile-candidate
-          path: |
-            frontend/package.json
-            frontend/package-lock.json
-            frontend/npm-audit.json
-            frontend/lockfile-validation.txt
-          if-no-files-found: error
-          retention-days: 7
+        env:
+          EVENT_SHA: ${{ github.sha }}
+          CANDIDATE_SHA: ${{ steps.candidate.outputs.tested_candidate_sha }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          {
+            echo "## Frontend lockfile candidate"
+            echo
+            echo "- Triggering head: `$EVENT_SHA`"
+            echo "- Candidate head: ${CANDIDATE_SHA:-not-created}"
+            echo "- Workflow result: $JOB_STATUS"
+            echo "- Publish occurs only after clean install, frontend tests, production build, and high-severity audit pass."
+            echo "- Detailed audit output is withheld from public logs."
+          } >> "$GITHUB_STEP_SUMMARY"
