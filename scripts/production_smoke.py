@@ -273,11 +273,30 @@ def _json(text: str) -> dict | list | None:
     return parsed if isinstance(parsed, (dict, list)) else None
 
 
+def _live_access_headers() -> tuple[dict[str, str], str]:
+    """Build optional Cloudflare Access headers from the runner environment.
+
+    Credentials are never logged or persisted. Public origins need no headers;
+    protected origins require both values and fail closed when only one exists.
+    """
+    client_id = os.getenv("CF_ACCESS_CLIENT_ID", "").strip()
+    client_secret = os.getenv("CF_ACCESS_CLIENT_SECRET", "").strip()
+    if not client_id and not client_secret:
+        return {}, "not configured; origin is expected to be publicly reachable"
+    if not client_id or not client_secret:
+        return {}, "incomplete: both Cloudflare Access environment values are required"
+    return {
+        "CF-Access-Client-Id": client_id,
+        "CF-Access-Client-Secret": client_secret,
+    }, "configured"
+
+
 def run_live(
     api_base: str, web_base: str, *, timeout: float = 120.0, skip_write: bool = False
 ) -> SmokeResult:
     """Run the 11 live smoke flows against the production deployments."""
     result = SmokeResult()
+    web_access_headers, web_access_note = _live_access_headers()
 
     def record(name: str, ok: bool, seconds: float, detail: str) -> None:
         result.flows.append(Flow(name, ok, seconds, detail))
