@@ -1,4 +1,4 @@
-"""Tenant-scoped WhatsApp allowance resolution through published plans."""
+"Tenant-scoped WhatsApp allowance resolution through published plans."""
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -9,7 +9,10 @@ from app.models import Base, Business
 from app.models.platform_plans import (
     PlatformPlan, PlatformPlanAssignment, PlatformPlanLimit, PlatformTenantLimitOverride,
 )
-from app.whatsapp_billing import reserve_message, resolve_plan_tier, resolve_whatsapp_limit
+from app.whatsapp_billing import (
+    OFFER_CAPS, SERVICE_CAPS, TOP_UP_MESSAGES, TOP_UP_PRICES_MINOR, TRIAL_DAYS,
+    reserve_message, resolve_plan_tier, resolve_whatsapp_limit,
+)
 
 
 def test_published_plan_and_tenant_override_control_whatsapp_allowances():
@@ -93,5 +96,69 @@ def test_inactive_current_plan_fails_closed_for_whatsapp():
                 assert "inactive platform plan" in str(exc)
             else:
                 raise AssertionError("paused plan must not fall back to the basic allowance")
+    finally:
+        engine.dispose()
+
+
+def test_whatsapp_defaults_match_owner_policy_and_admin_overrides_are_tenant_isolated():
+    engine = create_engine("sqlite+pysqlite://")
+    Base.metadata.create_all(engine)
+    try:
+        with Session(engine) as session:
+            alpha = Business(name="Alpha WhatsApp tenant", currency_code="EGP")
+            beta = Business(name="Beta WhatsApp tenant", currency_code="SAR")
+            session.add_all([alpha, beta])
+            session.flush()
+
+            assert SERVICE_CAPS == {"basic": 300, "growth": 1_000, "pro": 2_000}
+            assert OFFER_CAPS == {"basic": 10, "growth": 30, "pro": 60}
+            assert TOP_UP_MESSAGES == 100
+            assert TOP_UP_PRICES_MINOR == {"EGP": 49_000, "SAR": 3_000}
+            assert TRIAL_DAYS == 14
+
+            session.add_all([
+                PlatformTenantLimitOverride(
+                    business_id=alpha.id,
+                    limit_key="whatsapp.service.basic.monthly",
+                    limit_value=425,
+                    is_active=True,
+                    actor_subject="platform-admin",
+                    reason="Synthetic per-copy service allowance test",
+                ),
+                PlatformTenantLimitOverride(
+                    business_id=alpha.id,
+                    limit_key="whatsapp.topup.egp_minor",
+                    limit_value=50_000,
+                    is_active=True,
+                    actor_subject="platform-admin",
+                    reason="Synthetic per-copy top-up configuration test",
+                ),
+            ])
+            session.commit()
+
+            assert resolve_whatsapp_limit(
+                session, business_id=alpha.id,
+                key="whatsapp.service.basic.monthly", default=SERVICE_CAPS["basic"],
+            ) == 425
+            assert resolve_whatsapp_limit(
+                session, business_id=beta.id,
+                key="whatsapp.service.basic.monthly", default=SERVICE_CAPS["basic"],
+            ) == 300
+            assert resolve_whatsapp_limit(
+                session, business_id=alpha.id,
+                key="whatsapp.topup.egp_minor", default=TOP_UP_PRICES_MINOR["EGP"],
+            ) == 50_000
+            assert resolve_whatsapp_limit(
+                session, business_id=beta.id,
+                key="whatsapp.topup.egp_minor", default=TOP_UP_PRICES_MINOR["EGP"],
+            ) == 49_000
+            assert resolve_whatsapp_limit(
+                session, business_id=beta.id,
+                key="whatsapp.topup.sar_minor", default=TOP_UP_PRICES_MINOR["SAR"],
+            ) == 3_000
+            assert resolve_whatsapp_limit(
+                session, business_id=beta.id,
+                key="whatsapp.topup.messages", default=TOP_UP_MESSAGES,
+            ) == 100
     finally:
         engine.dispose()
