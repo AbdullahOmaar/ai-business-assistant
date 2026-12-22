@@ -26,6 +26,10 @@ from app.models import (
     Business,
     BusinessInvitation,
     BusinessMembership,
+    PlatformPlan,
+    PlatformPlanAssignment,
+    PlatformPlanAuditEvent,
+    PlatformPlanLimit,
     TenantIdentityProfile,
     Expense,
     Invoice,
@@ -35,6 +39,7 @@ from app.models import (
     SalesReturn,
 )
 from app.rate_limit import rate_limit
+from app.whatsapp_billing import trial_end_at
 from app.security import (
     AuthenticatedPrincipal,
     AuthorizationError,
@@ -663,6 +668,45 @@ def accept_business_invitation(
         raise
 
 
+def _assign_default_trial_plan(session: Session, *, business_id: UUID, actor_subject: str) -> PlatformPlanAssignment:
+    """Attach the explicitly configured published trial plan within onboarding."""
+    plan = session.scalar(
+        select(PlatformPlan).where(
+            PlatformPlan.is_default_trial.is_(True),
+            PlatformPlan.status == "published",
+        ).with_for_update()
+    )
+    if plan is None:
+        raise HTTPException(status_code=503, detail="Workspace onboarding requires an explicitly selected published default trial plan.")
+    trial_days = session.scalar(
+        select(PlatformPlanLimit.limit_value).where(
+            PlatformPlanLimit.plan_id == plan.id,
+            PlatformPlanLimit.limit_key == "whatsapp.trial_days",
+        )
+    )
+    if trial_days is None or int(trial_days) != 14:
+        raise HTTPException(status_code=503, detail="The selected default trial plan must have an administrator-configured 14-day trial.")
+    starts_at = datetime.now(UTC)
+    assignment = PlatformPlanAssignment(
+        business_id=business_id, plan_id=plan.id, status="trialing",
+        is_current=True, starts_at=starts_at,
+        trial_ends_at=trial_end_at(starts_at, trial_days=int(trial_days)),
+        assigned_by_subject=actor_subject,
+        reason="Default published trial plan assigned during workspace creation.",
+    )
+    session.add(assignment)
+    session.flush()
+    session.add(PlatformPlanAuditEvent(
+        actor_subject=actor_subject, action="platform.tenant_plan.assigned",
+        target_type="business", target_id=str(business_id),
+        reason="Default published trial plan assigned during workspace creation.",
+        details={"assignment_id": str(assignment.id), "plan_id": str(plan.id),
+                 "plan_key": plan.plan_key, "version": plan.version,
+                 "status": "trialing", "trial_days": int(trial_days)},
+    ))
+    return assignment
+
+
 @router.post("/businesses", status_code=201, dependencies=[Depends(rate_limit("BUSINESS_CREATE", default_limit=30))])
 def create_business(body: BusinessCreate,
                     session: Session = Depends(get_session),
@@ -703,6 +747,9 @@ def create_business(body: BusinessCreate,
             target_id=str(item.id),
             change_summary=f"Business {name} created",
         ))
+        _assign_default_trial_plan(
+            session, business_id=item.id, actor_subject=principal.subject,
+        )
         session.commit()
         session.refresh(item)
         return _serialize_business(item)
