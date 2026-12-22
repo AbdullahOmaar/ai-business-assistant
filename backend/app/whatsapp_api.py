@@ -304,7 +304,8 @@ async def _run_pipeline(
     except Exception:  # noqa: BLE001 - one bad turn must not fail the webhook
         logger.exception("WhatsApp pipeline crashed for business %s", business_id)
         _send_text(session, provider, business_id=business_id,
-                   to_wa_id=message.wa_id, body=_PIPELINE_ERROR)
+                   to_wa_id=message.wa_id, body=_PIPELINE_ERROR,
+                   idempotency_key=f"whatsapp:{message.wamid}:pipeline-error")
         return
 
     answer = result.get("answer", "") if isinstance(result, dict) else ""
