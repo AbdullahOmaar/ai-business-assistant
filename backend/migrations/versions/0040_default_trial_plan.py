@@ -1,13 +1,13 @@
 """Add explicit default trial plan selection.
 
-Revision ID: 0040_default_trial_plan
+Revision ID: 0042_default_trial_plan
 Revises: 0039_tenant_identity_profiles
 """
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0040_default_trial_plan"
-down_revision = "0039_tenant_identity_profiles"
+revision = "0042_default_trial_plan"
+down_revision = "0041_whatsapp_billing"
 branch_labels = None
 depends_on = None
 
