@@ -8,7 +8,7 @@ may be passed to apply_verified_top_up().
 """
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
@@ -27,12 +27,13 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from app.models.base import Base
+from app.platform_plan_resolution import assigned_plan_limit, tenant_limit_override
 
 SERVICE_CAPS = {"basic": 300, "growth": 1_000, "pro": 2_000}
 OFFER_CAPS = {"basic": 10, "growth": 30, "pro": 60}
 TOP_UP_MESSAGES = 100
 TOP_UP_PRICES_MINOR = {"EGP": 49_000, "SAR": 3_000}
-TRIAL_DAYS = 10
+TRIAL_DAYS = 14
 CATEGORIES = frozenset({"service", "offer"})
 
 
@@ -49,6 +50,20 @@ class WhatsAppUsageCounter(Base):
     period_start: Mapped[date] = mapped_column(Date, nullable=False)
     category: Mapped[str] = mapped_column(String(12), nullable=False)
     used: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class WhatsAppMessageReservation(Base):
+    __tablename__ = "whatsapp_message_reservations"
+    __table_args__ = (
+        UniqueConstraint("business_id", "idempotency_key", name="uq_wa_message_reservation_key"),
+        CheckConstraint("category IN ('service', 'offer')", name="ck_wa_reservation_category"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    business_id: Mapped[UUID] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    category: Mapped[str] = mapped_column(String(12), nullable=False)
+    period_start: Mapped[date] = mapped_column(Date, nullable=False)
 
 
 class WhatsAppCreditAccount(Base):
@@ -81,6 +96,24 @@ class WhatsAppCreditEvent(Base):
     currency_code: Mapped[str] = mapped_column(String(3), nullable=False)
     provider_event_id: Mapped[str | None] = mapped_column(String(160), nullable=True, unique=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+
+
+def resolve_whatsapp_limit(session: Session, *, business_id: UUID, key: str, default: int) -> int:
+    """Resolve an audited tenant override, then published plan value, then product default."""
+    override = tenant_limit_override(session, business_id=business_id, limit_key=key)
+    configured = override if override is not None else assigned_plan_limit(
+        session, business_id=business_id, limit_key=key
+    )
+    value = default if configured is None else int(configured)
+    if value < 1:
+        raise ValueError("Invalid platform WhatsApp limit: " + key)
+    return value
+
+
+def trial_end_at(starts_at: datetime, *, trial_days: int = TRIAL_DAYS) -> datetime:
+    if trial_days < 1:
+        raise ValueError("Trial duration must be positive.")
+    return starts_at + timedelta(days=trial_days)
 
 
 def _period_start(now: datetime | None = None) -> date:
@@ -144,9 +177,16 @@ def apply_verified_top_up(
     """
     if not signature_verified:
         raise ValueError("Unverified payment webhook is not accepted.")
-    if quantity != TOP_UP_MESSAGES or currency_code not in TOP_UP_PRICES_MINOR:
+    expected_quantity = resolve_whatsapp_limit(
+        session, business_id=business_id, key="whatsapp.topup.messages", default=TOP_UP_MESSAGES
+    )
+    expected_price = resolve_whatsapp_limit(
+        session, business_id=business_id, key="whatsapp.topup." + currency_code.lower() + "_minor",
+        default=TOP_UP_PRICES_MINOR.get(currency_code, 0),
+    ) if currency_code in TOP_UP_PRICES_MINOR else 0
+    if quantity != expected_quantity or currency_code not in TOP_UP_PRICES_MINOR:
         raise ValueError("Unsupported WhatsApp top-up package.")
-    if amount_minor != TOP_UP_PRICES_MINOR[currency_code]:
+    if amount_minor != expected_price:
         raise ValueError("WhatsApp top-up amount does not match the fixed package price.")
     if not _credit_event(
         session, business_id=business_id, idempotency_key=f"provider:{provider_event_id}",
@@ -191,7 +231,30 @@ def reserve_message(
     if category not in CATEGORIES or tier not in SERVICE_CAPS:
         raise ValueError("Unknown WhatsApp plan tier or message category.")
     period = _period_start(now)
-    cap = SERVICE_CAPS[tier] if category == "service" else OFFER_CAPS[tier]
+    reservation_table = WhatsAppMessageReservation.__table__
+    dialect = session.get_bind().dialect.name
+    reservation_values = {
+        "id": uuid4(), "business_id": business_id, "idempotency_key": idempotency_key,
+        "category": category, "period_start": period,
+    }
+    if dialect == "postgresql":
+        reservation_insert = pg_insert(reservation_table).values(**reservation_values)
+    elif dialect == "sqlite":
+        reservation_insert = sqlite_insert(reservation_table).values(**reservation_values)
+    else:
+        raise RuntimeError("WhatsApp idempotency reservations require PostgreSQL or SQLite.")
+    reserved = session.execute(
+        reservation_insert.on_conflict_do_nothing(
+            index_elements=[reservation_table.c.business_id, reservation_table.c.idempotency_key]
+        ).returning(reservation_table.c.id)
+    ).scalar_one_or_none()
+    if reserved is None:
+        session.rollback()
+        return "duplicate"
+
+    default_cap = SERVICE_CAPS[tier] if category == "service" else OFFER_CAPS[tier]
+    limit_key = "whatsapp." + category + "." + tier + ".monthly"
+    cap = resolve_whatsapp_limit(session, business_id=business_id, key=limit_key, default=default_cap)
     if _atomic_counter_insert(session, business_id=business_id, period_start=period, category=category, cap=cap):
         session.commit()
         return "included"
