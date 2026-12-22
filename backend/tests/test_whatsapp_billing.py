@@ -113,3 +113,48 @@ def test_resolve_plan_tier_fails_to_basic_without_assignment(db):
     from app.whatsapp_billing import resolve_plan_tier
     session, business_id = db
     assert resolve_plan_tier(session, business_id=business_id) == "basic"
+
+def test_whatsapp_billing_records_are_isolated_between_tenants(db):
+    """Reservations, usage counters and prepaid credits never cross tenant IDs."""
+    session, alpha_id = db
+    beta = Business(name="Second billing tenant", currency_code="EGP")
+    session.add(beta)
+    session.commit()
+    beta_id = beta.id
+    now = datetime(2026, 12, 22, tzinfo=UTC)
+
+    # The same idempotency key is valid independently for each tenant.
+    assert reserve_message(
+        session, business_id=alpha_id, plan_tier="basic", category="service",
+        currency_code="EGP", idempotency_key="tenant-local-send", now=now,
+    ) == "included"
+    assert reserve_message(
+        session, business_id=beta_id, plan_tier="basic", category="offer",
+        currency_code="EGP", idempotency_key="tenant-local-send", now=now,
+    ) == "included"
+
+    assert current_usage(session, business_id=alpha_id, now=now) == {"service": 1, "offer": 0}
+    assert current_usage(session, business_id=beta_id, now=now) == {"service": 0, "offer": 1}
+
+    assert apply_verified_top_up(
+        session, business_id=alpha_id, provider_event_id="alpha-topup",
+        quantity=TOP_UP_MESSAGES, amount_minor=TOP_UP_PRICES_MINOR["EGP"],
+        currency_code="EGP", signature_verified=True,
+    ) is True
+    alpha_account = session.scalar(select(WhatsAppCreditAccount).where(
+        WhatsAppCreditAccount.business_id == alpha_id,
+        WhatsAppCreditAccount.currency_code == "EGP",
+    ))
+    beta_account = session.scalar(select(WhatsAppCreditAccount).where(
+        WhatsAppCreditAccount.business_id == beta_id,
+        WhatsAppCreditAccount.currency_code == "EGP",
+    ))
+    assert alpha_account is not None and alpha_account.balance == TOP_UP_MESSAGES
+    assert beta_account is None
+    assert session.scalar(select(WhatsAppCreditEvent).where(
+        WhatsAppCreditEvent.business_id == alpha_id,
+    )) is not None
+    assert session.scalar(select(WhatsAppCreditEvent).where(
+        WhatsAppCreditEvent.business_id == beta_id,
+    )) is None
+
