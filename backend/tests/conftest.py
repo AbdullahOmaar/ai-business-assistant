@@ -195,7 +195,7 @@ def _seed_legacy_core_feature_grants(session, flush_context, instances):
     available_tables = set(inspect(session.connection()).get_table_names()) if pending_businesses else set()
     has_platform_plan_table = (
         bool(pending_businesses)
-        and _seed_default_trial_plan.get()
+        and _seed_default_trial_plan
         and plan_tables.issubset(available_tables)
     )
     if has_platform_plan_table:
@@ -221,7 +221,7 @@ def _seed_legacy_core_feature_grants(session, flush_context, instances):
                 limit_key="whatsapp.trial_days",
                 limit_value=14,
             ))
-        if default_plan is not None and _seed_legacy_defaults.get():
+        if default_plan is not None and _seed_legacy_defaults:
             with session.no_autoflush:
                 existing_features = set(session.scalars(
                     select(PlatformPlanFeature.feature_key).where(
