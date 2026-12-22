@@ -1,4 +1,4 @@
-"Tenant-scoped WhatsApp allowance resolution through published plans."""
+"""Tenant-scoped WhatsApp allowance resolution through published plans."""
 from datetime import UTC, datetime
 from uuid import uuid4
 
