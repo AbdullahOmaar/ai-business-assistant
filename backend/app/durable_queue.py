@@ -115,7 +115,7 @@ def record_step_result(
         DurableQueueJob.status == "leased",
         DurableQueueJob.lease_owner == worker_id,
         DurableQueueJob.lease_expires_at > current,
-    ).with_for_update())
+    ))
     if job is None:
         raise QueueLeaseLost("job lease is absent, expired, or belongs to another tenant/worker")
     prior = session.scalar(select(DurableQueueStep).where(

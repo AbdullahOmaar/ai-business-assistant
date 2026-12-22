@@ -77,3 +77,37 @@ def test_lease_renewal_rejects_wrong_tenant_and_stale_worker(worker_db):
         with pytest.raises(QueueLeaseLost):
             renew_lease(session, business_id=tenant_id, job_id=job.id, worker_id="worker-b", now=now + timedelta(seconds=2))
         session.rollback()
+
+
+
+def test_worker_heartbeat_can_renew_during_transactional_step_replay(worker_db):
+    import time
+    from app.durable_queue import record_step_result
+
+    engine, factory, tenant_id = worker_db
+    with Session(engine) as session:
+        job = enqueue_job(
+            session, business_id=tenant_id, job_type="long-step", payload={"x": 1},
+            idempotency_key="worker-heartbeat-step-123456",
+        )
+        job_id = job.id
+        session.commit()
+
+    def handler(session, job):
+        result = record_step_result(
+            session, business_id=tenant_id, job_id=job.id, worker_id="heartbeat-worker",
+            step_key="persisted-step", input_fingerprint="fingerprint-v1", result={"ok": True},
+        )
+        assert result == {"ok": True}
+        # Exceed the one-second lease; the independent heartbeat must renew it
+        # while the handler's DB transaction remains open.
+        time.sleep(1.25)
+
+    config = WorkerConfig(
+        worker_id="heartbeat-worker", business_ids=(tenant_id,),
+        lease_seconds=1, poll_interval_seconds=0.01,
+    )
+    assert run_one_job(factory, config=config, handlers={"long-step": handler})
+    with Session(engine) as session:
+        completed = session.get(DurableQueueJob, job_id)
+        assert completed.status == "completed"
