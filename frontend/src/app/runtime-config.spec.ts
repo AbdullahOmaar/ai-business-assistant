@@ -122,3 +122,30 @@ test('trims surrounding whitespace from valid public configuration values', () =
     sentry: { dsn: '', environment: '' },
   });
 });
+
+
+test('rejects malformed and non-HTTP API base URLs', () => {
+  for (const apiBaseUrl of [
+    'not-a-url',
+    '//api.example.test',
+    'javascript:alert(1)',
+    'ftp://api.example.test',
+    'https://user:password@api.example.test',
+  ]) {
+    assert.throws(() => validateRuntimeConfig({ apiBaseUrl }), {
+      message: 'Runtime configuration is invalid.',
+    });
+  }
+});
+
+test('keeps missing and whitespace-only API URLs in setup-required state', () => {
+  assert.equal(validateRuntimeConfig({}).apiBaseUrl, '');
+  assert.equal(validateRuntimeConfig({ apiBaseUrl: '   ' }).apiBaseUrl, '');
+});
+
+test('accepts absolute HTTP and HTTPS API origins', () => {
+  assert.equal(validateRuntimeConfig({ apiBaseUrl: 'https://api.example.test' }).apiBaseUrl,
+    'https://api.example.test');
+  assert.equal(validateRuntimeConfig({ apiBaseUrl: 'http://localhost:8000' }).apiBaseUrl,
+    'http://localhost:8000');
+});
