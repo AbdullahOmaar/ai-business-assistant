@@ -87,6 +87,16 @@ _LEGACY_TEST_FILES = {
     "test_wave_b1_ledger_gaps.py",
     "test_wave_b2_period_locks.py",
 }
+_MODULE_LEGACY_WORKSPACE_FILES = {
+    # These modules create their database and initial workspace in a
+    # module-scoped fixture, before function-scoped autouse fixtures run.
+    "test_api_contracts.py",
+    "test_byok_gemini.py",
+    "test_byok_keys.py",
+    "test_durable_engine.py",
+    "test_hr_api.py",
+    "test_wave_a3_durable_gaps.py",
+}
 # TestClient executes synchronous route handlers on worker threads.
 # Plain module flags intentionally cross that thread boundary; ContextVar
 # values set by pytest do not propagate into those worker threads.
@@ -105,6 +115,30 @@ def _raise_rate_limit_ceilings_for_suite():
     ):
         os.environ.setdefault(f"RATE_LIMIT_{scope}_PER_MINUTE", "100000")
     yield
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _model_module_legacy_workspaces_explicitly(request):
+    """Prepare legacy module-scoped DB/client fixtures before they create tenants."""
+    global _seed_legacy_defaults, _seed_default_trial_plan
+    if request.node.path.name not in _MODULE_LEGACY_WORKSPACE_FILES:
+        yield
+        return
+    previous_legacy = _seed_legacy_defaults
+    previous_plan = _seed_default_trial_plan
+    previous_assign = core_features_api._assign_default_trial_plan
+    _seed_legacy_defaults = True
+    _seed_default_trial_plan = False
+    # These older modules exercise legacy workflow surfaces, not onboarding.
+    # Keep production onboarding strict; only their synthetic API clients omit
+    # plan provisioning to preserve the historical fixtures.
+    core_features_api._assign_default_trial_plan = lambda *args, **kwargs: None
+    try:
+        yield
+    finally:
+        core_features_api._assign_default_trial_plan = previous_assign
+        _seed_legacy_defaults = previous_legacy
+        _seed_default_trial_plan = previous_plan
 
 
 @pytest.fixture(autouse=True)
