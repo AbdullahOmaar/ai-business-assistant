@@ -372,6 +372,9 @@ def set_default_trial_plan(
     ).all()
     for current in current_defaults:
         current.is_default_trial = False
+    # Flush the clear before selecting the new row; the partial unique index
+    # is immediate on PostgreSQL and must never see two defaults in one flush.
+    session.flush()
     plan.is_default_trial = True
     plan.updated_by_subject = principal.subject
     _audit(
