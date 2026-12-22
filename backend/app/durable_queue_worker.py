@@ -49,10 +49,10 @@ def run_one_job(
     config: WorkerConfig,
     handlers: dict[str, JobHandler],
 ) -> bool:
-    """Claim and execute at most one job; returns False when no job is available."""
+    """Claim and execute one job with a separate lease-heartbeat session."""
     if not handlers:
         raise ValueError("at least one explicit job handler must be registered")
-    claimed: tuple[UUID, UUID] | None = None
+    claimed: tuple[UUID, UUID, str] | None = None
     for business_id in config.business_ids:
         with session_factory() as session:
             job = claim_next_job(
@@ -62,15 +62,13 @@ def run_one_job(
             if job is None:
                 session.rollback()
                 continue
-            job_id = job.id
-            job_type = job.job_type
+            claimed = (business_id, job.id, job.job_type)
             session.commit()  # Persist lease before any handler work.
-            claimed = (business_id, job_id)
         break
     if claimed is None:
         return False
 
-    business_id, job_id = claimed
+    business_id, job_id, job_type = claimed
     handler = handlers.get(job_type)
     if handler is None:
         with session_factory() as session:
@@ -82,21 +80,54 @@ def run_one_job(
             session.commit()
         return True
 
+    heartbeat_stop = threading.Event()
+    lease_lost = threading.Event()
+    heartbeat_interval = max(0.25, config.lease_seconds / 3)
+
+    def heartbeat() -> None:
+        while not heartbeat_stop.wait(heartbeat_interval):
+            try:
+                with session_factory() as heartbeat_session:
+                    renew_lease(
+                        heartbeat_session, business_id=business_id, job_id=job_id,
+                        worker_id=config.worker_id, lease_seconds=config.lease_seconds,
+                    )
+                    heartbeat_session.commit()
+            except Exception:
+                # Fail closed: do not commit handler DB effects after ownership
+                # can no longer be proven. Handlers must still make external
+                # effects idempotent because an already-issued external call
+                # cannot be rolled back by lease loss.
+                lease_lost.set()
+                logger.exception("Queue heartbeat failed for job %s", job_id)
+                return
+
+    heartbeat_thread = threading.Thread(
+        target=heartbeat, name=f"aiba-queue-heartbeat-{job_id}", daemon=True
+    )
+    heartbeat_thread.start()
     try:
         with session_factory() as session:
             job = session.get(DurableQueueJob, job_id)
             if job is None or job.business_id != business_id:
                 raise QueueLeaseLost("claimed job disappeared or tenant binding changed")
             handler(session, job)
+            heartbeat_stop.set()
+            heartbeat_thread.join()
+            if lease_lost.is_set():
+                raise QueueLeaseLost("worker lost the job lease while the handler was running")
             complete_job(
                 session, business_id=business_id, job_id=job_id,
                 worker_id=config.worker_id,
             )
             session.commit()
     except QueueLeaseLost:
-        # A newer worker owns an expired/reclaimed lease. Never mutate its job.
+        heartbeat_stop.set()
+        heartbeat_thread.join()
         logger.warning("Queue worker lost lease for job %s", job_id)
     except Exception:
+        heartbeat_stop.set()
+        heartbeat_thread.join()
         logger.exception("Queue handler failed for job %s", job_id)
         try:
             with session_factory() as session:
@@ -108,8 +139,10 @@ def run_one_job(
                 session.commit()
         except QueueLeaseLost:
             logger.warning("Queue lease expired before failure could be recorded for job %s", job_id)
+    finally:
+        heartbeat_stop.set()
+        heartbeat_thread.join()
     return True
-
 
 def run_worker_forever(
     session_factory: sessionmaker,
