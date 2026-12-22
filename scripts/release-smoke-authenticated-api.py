@@ -23,6 +23,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1] / "backend"
 sys.path.insert(0, str(BACKEND_DIR))
 
 from app.dependencies import get_principal
+from app.models import Base, PlatformPlan, PlatformPlanLimit
 from app.main import app
 from app.security import AuthenticatedPrincipal
 
@@ -70,6 +71,31 @@ def main() -> None:
     previous_resolver = getattr(app.state, "principal_resolver", None)
     app.state.principal_resolver = trusted_test_resolver
     app.dependency_overrides[get_principal] = trusted_test_resolver
+    # Seed only the disposable CI PostgreSQL DB with an explicit published trial plan.
+    database_url = os.environ.get("DATABASE_URL", "").strip()
+    if not database_url:
+        fail("DATABASE_URL is required to seed the disposable default trial plan.")
+    seed_engine = create_engine(database_url)
+    try:
+        with seed_engine.begin() as connection:
+            connection.execute(text("INSERT INTO platform_plans "
+                "(id, plan_key, version, name_ar, name_en, status, is_default_trial, "
+                "created_by_subject, updated_by_subject) "
+                "VALUES (gen_random_uuid(), 'qa-default-trial', 1, 'خطة اختبار', "
+                "'QA Default Trial', 'published', TRUE, 'qa-platform-admin', 'qa-platform-admin') "
+                "ON CONFLICT (plan_key, version) DO NOTHING"))
+            connection.execute(text(
+                "INSERT INTO platform_plan_limits (id, plan_id, limit_key, limit_value) "
+                "SELECT gen_random_uuid(), id, 'whatsapp.trial_days', 14 "
+                "FROM platform_plans WHERE plan_key = 'qa-default-trial' AND version = 1 "
+                "ON CONFLICT (plan_id, limit_key) DO UPDATE SET limit_value = 14"
+            ))
+            connection.execute(text(
+                "UPDATE platform_plans SET is_default_trial = FALSE "
+                "WHERE plan_key <> 'qa-default-trial' AND is_default_trial = TRUE"
+            ))
+    finally:
+        seed_engine.dispose()
     headers_owner = {"Authorization": f"Bearer {owner_token}"}
     headers_other = {"Authorization": f"Bearer {other_token}"}
 
