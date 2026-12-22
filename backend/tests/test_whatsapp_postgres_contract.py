@@ -788,3 +788,81 @@ def test_postgres_concurrent_quota_reservations_are_isolated_between_tenants(
                 )
             )
             assert reservations == cap
+
+
+
+def test_postgres_concurrent_customer_order_conversion_creates_one_invoice(
+    postgres_engine, monkeypatch,
+):
+    """Competing ERP conversion requests must serialize and issue one invoice."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from fastapi.testclient import TestClient
+    from sqlalchemy.orm import sessionmaker
+
+    from app.main import app
+    from app.models import (
+        BusinessMembership, BusinessSetting, CustomerOrder, Invoice, MembershipRole,
+    )
+    from app.security import AuthenticatedPrincipal
+
+    owner = f"erp-concurrency-owner-{uuid4().hex}"
+    with Session(postgres_engine) as session:
+        business = _business(session)
+        business_id = business.id
+        session.add(BusinessMembership(
+            business_id=business_id, user_subject=owner, role=MembershipRole.OWNER,
+        ))
+        session.add(BusinessSetting(
+            business_id=business_id, setting_key="invoices.enabled", setting_value="true",
+        ))
+        session.commit()
+
+    previous_factory = getattr(app.state, "session_factory", None)
+    previous_resolver = getattr(app.state, "principal_resolver", None)
+    app.state.session_factory = sessionmaker(bind=postgres_engine, expire_on_commit=False)
+    app.state.principal_resolver = lambda request: AuthenticatedPrincipal(owner)
+    try:
+        with TestClient(app) as client:
+            created = client.post(
+                f"/api/v1/businesses/{business_id}/orders",
+                json={
+                    "order_number": f"ERP-RACE-{uuid4().hex[:10]}",
+                    "currency_code": "EGP",
+                    "lines": [{"description": "Synthetic delivery item", "quantity": "1", "unit_price": "25.00"}],
+                },
+            )
+            assert created.status_code == 201, created.text
+            order_id = created.json()["id"]
+
+        request_count = 2
+        barrier = Barrier(request_count)
+
+        def convert_once(_index: int) -> tuple[int, dict]:
+            barrier.wait(timeout=15)
+            with TestClient(app) as client:
+                response = client.post(
+                    f"/api/v1/businesses/{business_id}/orders/{order_id}/convert",
+                    json={},
+                )
+                return response.status_code, response.json()
+
+        with ThreadPoolExecutor(max_workers=request_count) as pool:
+            results = list(pool.map(convert_once, range(request_count)))
+
+        assert sorted(status for status, _ in results) == [200, 409], results
+        successful = [body for status, body in results if status == 200]
+        assert len(successful) == 1
+        with Session(postgres_engine) as session:
+            order = session.get(CustomerOrder, order_id)
+            assert order is not None and order.status == "fulfilled"
+            assert order.converted_invoice_id is not None
+            assert session.scalar(
+                select(func.count()).select_from(Invoice).where(
+                    Invoice.business_id == business_id,
+                )
+            ) == 1
+    finally:
+        app.state.session_factory = previous_factory
+        app.state.principal_resolver = previous_resolver
