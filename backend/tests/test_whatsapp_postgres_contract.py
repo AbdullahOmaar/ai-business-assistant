@@ -589,23 +589,24 @@ def test_postgres_concurrent_http_webhook_replay_same_wamid_processes_once(
         raising=False,
     )
 
-    async def send_concurrently():
-        request_count = 16
-        ready = 0
-        ready_lock = asyncio.Lock()
-        start = asyncio.Event()
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
 
-        async def post_once():
-            nonlocal ready
+    request_count = 16
+    start_together = Barrier(request_count)
+
+    def post_once():
+        # Each request runs on a separate thread/event loop. The webhook route
+        # performs synchronous SQLAlchemy work, so asyncio.gather on one loop
+        # would serialize the critical section and would not exercise the
+        # PostgreSQL unique-key race.
+        start_together.wait(timeout=15)
+
+        async def send():
             transport = httpx.ASGITransport(app=app)
             async with httpx.AsyncClient(
                 transport=transport, base_url="http://test",
             ) as client:
-                async with ready_lock:
-                    ready += 1
-                    if ready == request_count:
-                        start.set()
-                await start.wait()
                 return await client.post(
                     "/api/v1/assistant/whatsapp/webhook",
                     content=raw_body,
@@ -615,9 +616,10 @@ def test_postgres_concurrent_http_webhook_replay_same_wamid_processes_once(
                     },
                 )
 
-        return await asyncio.gather(*(post_once() for _ in range(request_count)))
+        return asyncio.run(send())
 
-    responses = asyncio.run(send_concurrently())
+    with ThreadPoolExecutor(max_workers=request_count) as executor:
+        responses = list(executor.map(lambda _index: post_once(), range(request_count)))
     assert all(response.status_code == 200 for response in responses), [
         response.text for response in responses if response.status_code != 200
     ]
