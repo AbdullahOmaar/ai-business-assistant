@@ -178,10 +178,17 @@ def _order_dict(order: CustomerOrder, lines: list[CustomerOrderLine],
     }
 
 
-def _get_order(session: Session, business_id: UUID, order_id: UUID) -> CustomerOrder:
-    order = session.scalars(select(CustomerOrder).where(
+def _get_order(
+    session: Session, business_id: UUID, order_id: UUID, *, for_update: bool = False,
+) -> CustomerOrder:
+    statement = select(CustomerOrder).where(
         CustomerOrder.id == order_id, CustomerOrder.business_id == business_id,
-    )).one_or_none()
+    )
+    if for_update:
+        # Serialize competing edits and state transitions on PostgreSQL. The
+        # business_id predicate remains part of the lock/read for tenant scope.
+        statement = statement.with_for_update()
+    order = session.scalars(statement).one_or_none()
     if order is None:
         raise HTTPException(status_code=404, detail="Customer order not found")
     return order
@@ -343,7 +350,7 @@ def replace_order(business_id: UUID, customer_order_id: UUID, body: OrderUpdate,
                   principal: AuthenticatedPrincipal = Depends(get_principal)):
     def operation():
         _member(session, principal, business_id)
-        order = _get_order(session, business_id, customer_order_id)
+        order = _get_order(session, business_id, customer_order_id, for_update=True)
         if order.status != "draft":
             raise HTTPException(
                 status_code=409, detail="Only a draft order can be changed.",
@@ -412,7 +419,7 @@ def cancel_order(business_id: UUID, customer_order_id: UUID,
                  principal: AuthenticatedPrincipal = Depends(get_principal)):
     def operation():
         _owner(session, principal, business_id)
-        order = _get_order(session, business_id, customer_order_id)
+        order = _get_order(session, business_id, customer_order_id, for_update=True)
         if order.status not in ("draft", "confirmed"):
             raise HTTPException(
                 status_code=409, detail="Only a draft or confirmed order can be cancelled.",
@@ -433,7 +440,7 @@ def convert_order(business_id: UUID, customer_order_id: UUID,
                   principal: AuthenticatedPrincipal = Depends(get_principal)):
     def operation():
         _member(session, principal, business_id)
-        order = _get_order(session, business_id, customer_order_id)
+        order = _get_order(session, business_id, customer_order_id, for_update=True)
         if order.status not in ("draft", "confirmed"):
             raise HTTPException(
                 status_code=409, detail="Only a draft or confirmed order can be converted.",
