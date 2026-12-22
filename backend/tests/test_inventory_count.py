@@ -70,11 +70,24 @@ def inventory_environment(monkeypatch):
             business = session.get(Business, UUID(business_id))
             business.legacy_core_access = True
             session.commit()
-        # The autouse legacy-workspace fixture seeds these historical
-        # grants directly. Core-module entitlements are Platform Admin
-        # managed, so this inventory test must not mutate them through the
-        # tenant settings API.
+        # This test opts out of the autouse legacy seed so Tenant B
+        # remains genuinely new. Seed Tenant A's legacy grants directly
+        # as Platform Admin test setup; tenant settings APIs must not
+        # mutate platform-managed core-module entitlements.
         with app.state.session_factory() as session:
+            session.add_all([
+                BusinessSetting(
+                    business_id=UUID(business_id),
+                    setting_key="catalog.enabled",
+                    setting_value="true",
+                ),
+                BusinessSetting(
+                    business_id=UUID(business_id),
+                    setting_key="inventory.enabled",
+                    setting_value="true",
+                ),
+            ])
+            session.flush()
             seeded = {
                 row.setting_key: row.setting_value
                 for row in session.scalars(select(BusinessSetting).where(
@@ -88,6 +101,7 @@ def inventory_environment(monkeypatch):
                 "catalog.enabled": "true",
                 "inventory.enabled": "true",
             }
+            session.commit()
         with app.state.session_factory() as session:
             session.add(BusinessMembership(
                 business_id=UUID(business_id),
