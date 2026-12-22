@@ -268,7 +268,7 @@ def reserve_message(
         return "duplicate"
 
     default_cap = SERVICE_CAPS[tier] if category == "service" else OFFER_CAPS[tier]
-    limit_key = "whatsapp." + category + ".monthly"
+    limit_key = "whatsapp." + category + "." + tier + ".monthly"
     cap = resolve_whatsapp_limit(session, business_id=business_id, key=limit_key, default=default_cap)
     if _atomic_counter_insert(session, business_id=business_id, period_start=period, category=category, cap=cap):
         session.commit()
