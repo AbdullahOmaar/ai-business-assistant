@@ -190,10 +190,10 @@ def test_demo_rate_limit_window_is_monotonic_for_late_requests(demo_db, demo_fir
     assert row[1] == 5
 
 
-def _fake_request(factory):
+def _fake_request(factory, client_identity):
     return SimpleNamespace(
         app=SimpleNamespace(state=SimpleNamespace(session_factory=factory)),
-        headers={"x-real-ip": "203.0.113.7"},
+        headers={"x-real-ip": client_identity},
         client=None,
     )
 
@@ -218,10 +218,11 @@ def test_demo_rate_limit_concurrent_upserts_are_atomic(monkeypatch):
     factory = sessionmaker(bind=engine)
 
     errors = []
+    client_identity = f"synthetic-{uuid4().hex}"
 
     def worker():
         try:
-            _enforce_demo_rate_limit(_fake_request(factory))
+            _enforce_demo_rate_limit(_fake_request(factory, client_identity))
         except Exception as exc:  # noqa: BLE001 - collected and asserted below
             errors.append(exc)
 
@@ -232,7 +233,7 @@ def test_demo_rate_limit_concurrent_upserts_are_atomic(monkeypatch):
         thread.join()
     assert not errors
 
-    identity = hashlib.sha256(b"203.0.113.7").hexdigest()
+    identity = hashlib.sha256(client_identity.encode("utf-8")).hexdigest()
     with factory() as session:
         count = session.execute(
             text("SELECT request_count FROM demo_rate_limit_counters WHERE key_hash = :k"),
