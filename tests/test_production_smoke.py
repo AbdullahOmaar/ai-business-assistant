@@ -162,6 +162,36 @@ class TestPageIntegrity(unittest.TestCase):
         self.assertEqual(parsed["inline"], ["boot"])
 
 
+class TestLiveAccessHeaders(unittest.TestCase):
+    def test_public_origin_uses_no_access_headers(self) -> None:
+        with patch.dict("os.environ", {}, clear=True):
+            headers, note = smoke._live_access_headers()
+        self.assertEqual(headers, {})
+        self.assertIn("not configured", note)
+
+    def test_partial_access_configuration_fails_closed(self) -> None:
+        with patch.dict("os.environ", {"CF_ACCESS_CLIENT_ID": "client-id"}, clear=True):
+            headers, note = smoke._live_access_headers()
+        self.assertEqual(headers, {})
+        self.assertIn("incomplete", note)
+
+    def test_complete_access_configuration_is_forwarded_without_logging(self) -> None:
+        with patch.dict(
+            "os.environ",
+            {"CF_ACCESS_CLIENT_ID": "client-id", "CF_ACCESS_CLIENT_SECRET": "client-secret"},
+            clear=True,
+        ):
+            headers, note = smoke._live_access_headers()
+        self.assertEqual(
+            headers,
+            {
+                "CF-Access-Client-Id": "client-id",
+                "CF-Access-Client-Secret": "client-secret",
+            },
+        )
+        self.assertEqual(note, "configured")
+
+
 class TestHttpHelper(unittest.TestCase):
     def _mock_response(self, status: int, body: str) -> MagicMock:
         response = MagicMock()
