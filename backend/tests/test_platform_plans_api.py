@@ -1,5 +1,5 @@
 from datetime import UTC, datetime, timedelta
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -23,10 +23,6 @@ from app.security import AuthenticatedPrincipal
 
 pytestmark = pytest.mark.new_tenant
 
-ADMIN_SUBJECT = "firebase:test-project:platform-admin-uid"
-OWNER_SUBJECT = "firebase:test-project:workspace-owner-uid"
-
-
 @pytest.fixture
 def plan_admin_environment(monkeypatch):
     engine = create_engine(
@@ -45,16 +41,19 @@ def plan_admin_environment(monkeypatch):
     previous_factory = getattr(app.state, "session_factory", None)
     previous_resolver = getattr(app.state, "principal_resolver", None)
     factory = sessionmaker(bind=engine, expire_on_commit=False)
-    subject = {"value": ADMIN_SUBJECT}
+    admin_subject = f"synthetic-platform-admin-{uuid4().hex}"
+    owner_subject = f"synthetic-workspace-owner-{uuid4().hex}"
+    subject = {"value": admin_subject}
     app.state.session_factory = factory
     app.state.principal_resolver = lambda request: AuthenticatedPrincipal(subject=subject["value"])
-    monkeypatch.setenv("PLATFORM_SUPER_ADMIN_UIDS", ADMIN_SUBJECT)
+    monkeypatch.setenv("PLATFORM_SUPER_ADMIN_UIDS", admin_subject)
     try:
         yield {
             "client": TestClient(app),
             "engine": engine,
             "factory": factory,
             "subject": subject,
+            "owner_subject": owner_subject,
             "alpha_id": alpha_id,
             "beta_id": beta_id,
         }
@@ -119,7 +118,7 @@ def test_platform_plan_catalog_is_draft_first_versioned_and_unpriced(plan_admin_
 
 def test_only_bootstrap_super_admin_can_mutate_plan_catalog(plan_admin_environment):
     env = plan_admin_environment
-    env["subject"]["value"] = OWNER_SUBJECT
+    env["subject"]["value"] = env["owner_subject"]
     response = env["client"].post("/api/v1/platform-admin/plans", json={
         "plan_key": "blocked", "name_ar": "ممنوع", "name_en": "Blocked",
         "features": {}, "limits": {}, "reason": "Must be denied",
@@ -196,7 +195,7 @@ def test_assigned_legacy_tenant_cannot_write_core_module_settings(plan_admin_env
         business.legacy_core_access = True  # simulate a grandfathered tenant now governed by a plan
         session.add(BusinessMembership(
             business_id=alpha_id,
-            user_subject=OWNER_SUBJECT,
+            user_subject=env["owner_subject"],
             role=MembershipRole.OWNER,
         ))
         session.commit()
