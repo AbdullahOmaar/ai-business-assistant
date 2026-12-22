@@ -33,7 +33,8 @@ from app.whatsapp_billing import TRIAL_DAYS, trial_end_at
 from app.security import AuthenticatedPrincipal
 
 router = APIRouter(prefix="/api/v1/platform-admin", tags=["platform plan administration"])
-LIMIT_KEYS = frozenset(PLAN_RATE_LIMITS["standard"])
+WHATSAPP_LIMIT_KEYS = frozenset([f"whatsapp.{category}.{tier}.monthly" for category in ("service", "offer") for tier in ("basic", "growth", "pro")] + ["whatsapp.topup.messages", "whatsapp.topup.egp_minor", "whatsapp.topup.sar_minor", "whatsapp.trial_days"])
+LIMIT_KEYS = frozenset(PLAN_RATE_LIMITS["standard"]) | WHATSAPP_LIMIT_KEYS
 
 
 class PlanCreateInput(BaseModel):
