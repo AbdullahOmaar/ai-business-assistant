@@ -683,6 +683,13 @@ def create_business(body: BusinessCreate,
     try:
         session.add(item)
         session.flush()
+        # A workspace starts with its own default identity/theme row. Keep it
+        # in the same transaction as the trusted creator membership and the
+        # creation event so onboarding cannot leave a partial workspace.
+        session.add(TenantIdentityProfile(
+            business_id=item.id,
+            updated_by_subject=principal.subject,
+        ))
         session.add(BusinessMembership(
             business_id=item.id, user_subject=principal.subject,
             role=MembershipRole.OWNER,
