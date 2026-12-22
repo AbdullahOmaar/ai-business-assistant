@@ -32,6 +32,7 @@ class PlatformPlan(Base):
     name_ar: Mapped[str] = mapped_column(String(120), nullable=False)
     name_en: Mapped[str] = mapped_column(String(120), nullable=False)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="draft")
+    is_default_trial: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     price_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     currency_code: Mapped[str | None] = mapped_column(String(3), nullable=True)
     created_by_subject: Mapped[str] = mapped_column(String(128), nullable=False)
