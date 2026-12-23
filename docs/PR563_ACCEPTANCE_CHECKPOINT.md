@@ -29,3 +29,22 @@ The preview smoke stops at the enforced CSP gate. The artifact explicitly record
 - Migrations 0039–0043 remain blocked and NOT RUN.
 - Branch inventory currently shows 48 remote branches. PR history identifies merged and closed-unmerged branches, but deployment/session linkage is incomplete; no merge/delete action is authorized by this checkpoint.
 - Sprint 0 remains 0/10 until live acceptance evidence is complete.
+
+
+## EXEC-PULSE-20261223-1958 — acceptance preparation checkpoint
+
+- Branch: `aiba/platform-tenant-identity-theme`.
+- PR #563: **OPEN / DRAFT / UNMERGED / HOLD**. Base `main`: `8ca100e394bdfcecd7991cbe249ce349340cc40a`.
+- Latest GitHub head at checkpoint: `c436e72dad721e97877dcbacb5eda9c25232e252`.
+- The following changes are committed and pushed to this same branch only:
+  - Added a separate PR Preview isolated-demo browser acceptance job, gated by explicit `AIBA_ISOLATED_DEMO_AUTHORIZED=true`; it additionally checks API `deploymentMode=demo` before opening the browser path.
+  - Added a separate synthetic authenticated browser runner with a narrow request allowlist for demo-session bootstrap and Firebase token exchange/refresh. Other non-read requests are blocked and recorded. It captures authenticated 390×844 and 1440×900 screenshots only after login succeeds.
+  - Kept `preview-readonly-smoke.mjs --skip-write` as a separate read-only path. Its existing zero-write request-capture regression test remains in place.
+  - Added synthetic tenant A/B API boundary coverage using an in-memory SQLite database; cross-tenant reads and mutations must return 403, and both original customer records must remain unchanged.
+  - Added a shared exact demo API-origin resolver and CSP connect-src builder. Runtime config and generated CSP consume the same validated API origin; wildcard/path/scheme/credential/mismatch cases are rejected by tests.
+  - Added a read-only Cloudflare Pages deployment metadata lookup. It requires a successful Preview deployment whose full commit hash exactly equals the PR head; missing metadata, failed deployment or SHA mismatch fail closed.
+- **Tests not yet run on this head:** frontend Node tests, backend pytest tenant-boundary test, workflow syntax/contract validation, exact-head GitHub CI and browser acceptance. The committed tests are not reported as passing until CI executes them.
+- **Current exact-head CI state:** GitHub Actions workflow-run lookup returned no run for this SHA at the time of this checkpoint. Combined commit status: Semaphore pipeline **PENDING**. No green CI conclusion is claimed.
+- **Live/Preview acceptance:** NOT RUN on this head. No Cloudflare deployment SHA has been read from the provider; no authenticated screenshots or browser CORS proof exist. No production request or write was made.
+- **Known external prerequisites, names only:** repository variable `AIBA_ISOLATED_DEMO_AUTHORIZED=true`; Cloudflare API token secret `CLOUDFLARE_API_TOKEN`; variables `CF_ACCOUNT_ID` and `CF_PAGES_PROJECT_NAME`. Their presence/permissions are **NOT VERIFIED**. No values or secrets were read or changed.
+- No production deployment, provider setting change, migration, Ready transition, merge or main write. Existing product constants unchanged: 14-day dynamic trial; WhatsApp service caps 300/1,000/2,000; offers 10/30/60; top-up 100 = 490 EGP / 30 SAR.
