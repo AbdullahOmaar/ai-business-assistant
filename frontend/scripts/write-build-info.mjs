@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createRuntimeConfigFromEnv, serializeRuntimeConfig } from './runtime-config-env.mjs';
+import { createRuntimeConfigFromEnv, serializeRuntimeConfig, ORIGIN_POLICY, resolveDeploymentMode } from './runtime-config-env.mjs';
 
 const frontendRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const packageInfo = JSON.parse(readFileSync(resolve(frontendRoot, 'package.json'), 'utf8'));
@@ -32,6 +32,29 @@ const runtimeConfigSource =
   `// Generated at build time; do not edit or commit deployment values.\n` +
   `export const DEPLOYMENT_RUNTIME_CONFIG = ${JSON.stringify(runtimeConfig)} as const;\n`;
 writeFileSync(resolve(frontendRoot, 'src/app/deployment-config.ts'), runtimeConfigSource, 'utf8');
+
+const deploymentMode = resolveDeploymentMode(process.env);
+const generatedPolicy = [
+  '// Generated from backend/app/origin-policy.json; do not edit.',
+  `export const DEPLOYMENT_MODE = '${deploymentMode}' as const;`,
+  `export const DEMO_API_ORIGINS = ${JSON.stringify(ORIGIN_POLICY.demoPreview.apiOrigins)} as const;`,
+  `export const PROBE_HEADER = '${ORIGIN_POLICY.probeHeader}' as const;`,
+  '',
+].join('\\n');
+writeFileSync(resolve(frontendRoot, 'src/app/origin-policy.ts'), generatedPolicy, 'utf8');
+
+const connectSrc = ["'self'", runtimeConfig.apiBaseUrl, ...ORIGIN_POLICY.connectSrcStatic].filter(Boolean).join(' ');
+const connectPattern = /connect-src [^;]+;/;
+const headersPath = resolve(frontendRoot, 'public/_headers');
+const headersText = readFileSync(headersPath, 'utf8');
+if (!connectPattern.test(headersText)) throw new Error('Cloudflare CSP connect-src directive is missing.');
+writeFileSync(headersPath, headersText.replace(connectPattern, `connect-src ${connectSrc};`), 'utf8');
+const vercelPath = resolve(frontendRoot, 'vercel.json');
+const vercel = JSON.parse(readFileSync(vercelPath, 'utf8'));
+const csp = vercel.headers?.[0]?.headers?.find(item => item.key === 'Content-Security-Policy');
+if (!csp || !connectPattern.test(csp.value)) throw new Error('Vercel CSP connect-src directive is missing.');
+csp.value = csp.value.replace(connectPattern, `connect-src ${connectSrc};`);
+writeFileSync(vercelPath, `${JSON.stringify(vercel, null, 2)}\\n`, 'utf8');
 writeFileSync(
   resolve(frontendRoot, 'public/runtime-config.json'),
   serializeRuntimeConfig(runtimeConfig),

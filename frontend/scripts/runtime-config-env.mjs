@@ -1,4 +1,15 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const frontendRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
+export const ORIGIN_POLICY = JSON.parse(readFileSync(
+  resolve(frontendRoot, '../backend/app/origin-policy.json'), 'utf8'
+));
+
 export const RUNTIME_CONFIG_ENV_NAMES = Object.freeze([
+  'AIBA_DEPLOYMENT_MODE',
+  'AIBA_PRODUCTION_WEB_ORIGIN',
   'AIBA_RUNTIME_API_BASE_URL',
   'AIBA_RUNTIME_FIREBASE_API_KEY',
   'AIBA_RUNTIME_FIREBASE_AUTH_DOMAIN',
@@ -9,7 +20,7 @@ export const RUNTIME_CONFIG_ENV_NAMES = Object.freeze([
 ]);
 
 export function serializeRuntimeConfig(config) {
-  return `${JSON.stringify(config, null, 2)}\n`;
+  return `${JSON.stringify(config, null, 2)}\\n`;
 }
 
 const FIREBASE_ENV = {
@@ -18,58 +29,71 @@ const FIREBASE_ENV = {
   projectId: 'AIBA_RUNTIME_FIREBASE_PROJECT_ID',
   appId: 'AIBA_RUNTIME_FIREBASE_APP_ID',
 };
-
 const EMPTY_RUNTIME_CONFIG = {
   apiBaseUrl: '',
   firebase: { apiKey: '', authDomain: '', projectId: '', appId: '' },
   sentry: { dsn: '', environment: '' },
 };
 
-/** Accept only an exact HTTPS origin on a persistent custom domain. */
+export function resolveDeploymentMode(env = {}) {
+  const mode = String(env.AIBA_DEPLOYMENT_MODE ?? '').trim().toLowerCase();
+  if (['demo', 'production', 'development'].includes(mode)) return mode;
+  if (!mode && (String(env.VERCEL_ENV ?? '').toLowerCase() === 'production' ||
+      String(env.CF_PAGES_BRANCH ?? '') === 'main')) {
+    throw new Error('AIBA_DEPLOYMENT_MODE is required for production; refusing placeholder runtime configuration.');
+  }
+  if (!mode) return 'development';
+  throw new Error('AIBA_DEPLOYMENT_MODE must be demo, production, or development.');
+}
+
 export function exactProductionOrigin(raw, label = 'origin') {
   const value = String(raw ?? '').trim();
-  if (!value) return '';
   let parsed;
-  try {
-    parsed = new URL(value);
-  } catch {
-    throw new Error(`${label} must be an exact HTTPS origin.`);
-  }
-  if (parsed.protocol !== 'https:' || parsed.origin !== value ||
-      parsed.username || parsed.password || parsed.search || parsed.hash ||
-      parsed.pathname !== '/') {
-    throw new Error(`${label} must be an exact HTTPS origin without credentials, path, query, or fragment.`);
-  }
-  if (/\.(?:vercel\.app|pages\.dev)$/i.test(parsed.hostname)) {
-    throw new Error(`${label} must use a persistent custom domain, not a provider-generated host.`);
+  try { parsed = new URL(value); } catch { throw new Error(`${label} must be an exact HTTPS origin.`); }
+  if (parsed.protocol !== 'https:' || parsed.origin !== value || parsed.username || parsed.password ||
+      parsed.search || parsed.hash || parsed.pathname !== '/' ||
+      /\\.(?:vercel\\.app|pages\\.dev)$/i.test(parsed.hostname)) {
+    throw new Error(`${label} must be an exact HTTPS custom-domain origin without credentials, path, query, or fragment.`);
   }
   return parsed.origin;
 }
 
-/**
- * Build-time environment injection. The generated TypeScript module is a build
- * artifact; this helper never writes configuration values into runtime-config.json.
- */
 export function createRuntimeConfigFromEnv(env = {}) {
-  const firebase = Object.fromEntries(
-    Object.entries(FIREBASE_ENV).map(([field, key]) => [field, String(env[key] ?? '').trim()]),
-  );
-  const configuredFirebase = Object.values(firebase).filter(Boolean).length;
+  const mode = resolveDeploymentMode(env);
+  if (mode === 'development' && !String(env.AIBA_RUNTIME_API_BASE_URL ?? '').trim() &&
+      Object.values(FIREBASE_ENV).every(key => !String(env[key] ?? '').trim())) return EMPTY_RUNTIME_CONFIG;
+  const firebase = Object.fromEntries(Object.entries(FIREBASE_ENV)
+    .map(([field, key]) => [field, String(env[key] ?? '').trim()]));
   const apiValue = String(env.AIBA_RUNTIME_API_BASE_URL ?? '').trim();
+  const configuredFirebase = Object.values(firebase).filter(Boolean).length;
   const dsn = String(env.AIBA_RUNTIME_SENTRY_DSN ?? '').trim();
-  const environment = String(env.AIBA_RUNTIME_SENTRY_ENVIRONMENT ?? 'production').trim();
-
-  if (!apiValue && configuredFirebase === 0 && !dsn) return EMPTY_RUNTIME_CONFIG;
+  const environment = String(env.AIBA_RUNTIME_SENTRY_ENVIRONMENT ?? mode).trim();
   if (!apiValue || configuredFirebase !== Object.keys(FIREBASE_ENV).length) {
     throw new Error('API and all Firebase runtime settings must be configured together.');
   }
-  if (dsn && !dsn.startsWith('https://')) {
-    throw new Error('AIBA_RUNTIME_SENTRY_DSN must be an HTTPS DSN.');
-  }
+  if (dsn && !dsn.startsWith('https://')) throw new Error('AIBA_RUNTIME_SENTRY_DSN must be an HTTPS DSN.');
 
-  return {
-    apiBaseUrl: exactProductionOrigin(apiValue, 'AIBA_RUNTIME_API_BASE_URL'),
-    firebase,
-    sentry: { dsn, environment: dsn ? environment : '' },
-  };
+  let apiBaseUrl;
+  if (mode === 'demo') {
+    let parsed;
+    try { parsed = new URL(apiValue); } catch { throw new Error('Demo API origin is invalid.'); }
+    if (parsed.protocol !== 'https:' || parsed.origin !== apiValue ||
+        !ORIGIN_POLICY.demoPreview.apiOrigins.includes(apiValue)) {
+      throw new Error('Demo API origin is not an approved exact alias in the shared origin policy.');
+    }
+    apiBaseUrl = apiValue;
+  } else if (mode === 'production') {
+    apiBaseUrl = exactProductionOrigin(apiValue, 'AIBA_RUNTIME_API_BASE_URL');
+  } else {
+    let parsed;
+    try { parsed = new URL(apiValue); } catch { throw new Error('Development API URL must be an exact origin.'); }
+    if ((parsed.protocol !== 'https:' && parsed.hostname !== 'localhost') ||
+        parsed.origin !== apiValue || parsed.username || parsed.password ||
+        parsed.search || parsed.hash || parsed.pathname !== '/') {
+      throw new Error('Development API URL must be an exact origin.');
+    }
+    apiBaseUrl = apiValue;
+  }
+  return { ...EMPTY_RUNTIME_CONFIG, apiBaseUrl, firebase,
+    sentry: { dsn, environment: dsn ? environment : '' } };
 }

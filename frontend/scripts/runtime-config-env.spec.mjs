@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createRuntimeConfigFromEnv, exactProductionOrigin, RUNTIME_CONFIG_ENV_NAMES, serializeRuntimeConfig } from './runtime-config-env.mjs';
+import { createRuntimeConfigFromEnv, exactProductionOrigin, RUNTIME_CONFIG_ENV_NAMES, serializeRuntimeConfig, ORIGIN_POLICY } from './runtime-config-env.mjs';
 
 const completeEnv = {
   AIBA_RUNTIME_API_BASE_URL: 'https://api.example.test',
@@ -10,7 +10,7 @@ const completeEnv = {
   AIBA_RUNTIME_FIREBASE_APP_ID: 'test-app-id',
 };
 
-test('missing environment produces empty placeholders without a fallback file', () => {
+test('production without explicit mode fails closed', () => {\n  assert.throws(() => createRuntimeConfigFromEnv({ VERCEL_ENV: 'production' }), /AIBA_DEPLOYMENT_MODE is required/);\n});\n\ntest('demo mode accepts only exact aliases in shared policy', () => {\n  const env = { AIBA_DEPLOYMENT_MODE: 'demo', AIBA_RUNTIME_API_BASE_URL: ORIGIN_POLICY.demoPreview.apiOrigins[0], AIBA_RUNTIME_FIREBASE_API_KEY: 'key', AIBA_RUNTIME_FIREBASE_AUTH_DOMAIN: 'example.firebaseapp.com', AIBA_RUNTIME_FIREBASE_PROJECT_ID: 'example', AIBA_RUNTIME_FIREBASE_APP_ID: 'app' };\n  assert.equal(createRuntimeConfigFromEnv(env).apiBaseUrl, env.AIBA_RUNTIME_API_BASE_URL);\n  for (const value of ['https://other.vercel.app', 'https://other.pages.dev', 'https://ai-business-assistant-api.vercel.app.attacker.test']) assert.throws(() => createRuntimeConfigFromEnv({ ...env, AIBA_RUNTIME_API_BASE_URL: value }));\n});\n\ntest('missing environment produces empty placeholders without a fallback file', () => {
   assert.deepEqual(createRuntimeConfigFromEnv({}), {
     apiBaseUrl: '',
     firebase: { apiKey: '', authDomain: '', projectId: '', appId: '' },
@@ -57,7 +57,7 @@ test('Sentry DSN is optional and HTTPS-only', () => {
 
 test('documents only the approved deployment environment variable names', () => {
   assert.deepEqual(RUNTIME_CONFIG_ENV_NAMES, [
-    'AIBA_RUNTIME_API_BASE_URL',
+    'AIBA_DEPLOYMENT_MODE',\n    'AIBA_PRODUCTION_WEB_ORIGIN',\n    'AIBA_RUNTIME_API_BASE_URL',
     'AIBA_RUNTIME_FIREBASE_API_KEY',
     'AIBA_RUNTIME_FIREBASE_AUTH_DOMAIN',
     'AIBA_RUNTIME_FIREBASE_PROJECT_ID',

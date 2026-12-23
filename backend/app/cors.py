@@ -1,61 +1,79 @@
-"""Exact-origin CORS policy for the API.
-
-The stable Cloudflare Pages demo is an explicit literal origin. Additional deployment origins are supplied through the operator-owned
-``CORS_ALLOWED_ORIGINS`` setting as a comma-separated exact-origin list.
-No origin regex, wildcard, suffix match, or scheme relaxation is accepted.
-"""
+"""Exact CORS policy backed by the shared origin-policy.json."""
 from __future__ import annotations
 
+import json
 import os
+from pathlib import Path
 from urllib.parse import urlsplit
 
-ORIGINS_ENV = "CORS_ALLOWED_ORIGINS"
-
-# Exact first-party Cloudflare Pages origin used by the stable demo.
-FIRST_PARTY_EXACT_ORIGINS = (
-    "https://ai-business-assistant-web.pages.dev",
-)
+POLICY_PATH = Path(__file__).with_name("origin-policy.json")
 
 
-def _validate_exact_origin(origin: str) -> str:
-    """Reject wildcards and values that are not serialized HTTP(S) origins."""
-    if "*" in origin:
-        raise ValueError("CORS_ALLOWED_ORIGINS must contain exact origins; wildcards are forbidden.")
+def _exact_https_origin(value: str, *, provider_alias: bool = False) -> str:
+    if "*" in value:
+        raise ValueError("Origin must be exact; wildcard origins are forbidden.")
     try:
-        parsed = urlsplit(origin)
-        hostname = parsed.hostname
-        # Accessing .port validates malformed port syntax.
+        parsed = urlsplit(value)
         _ = parsed.port
     except ValueError as exc:
-        raise ValueError("CORS_ALLOWED_ORIGINS contains an invalid origin.") from exc
-    if (
-        parsed.scheme not in {"https", "http"}
-        or not parsed.netloc
-        or not hostname
-        or parsed.username is not None
-        or parsed.password is not None
-        or parsed.path not in {"", "/"}
-        or parsed.query
-        or parsed.fragment
-    ):
-        raise ValueError("CORS_ALLOWED_ORIGINS must contain origin-only HTTP(S) URLs.")
-    if parsed.scheme == "http" and hostname not in {"localhost", "127.0.0.1", "::1"}:
-        raise ValueError("Non-local CORS origins must use HTTPS.")
-    return origin.rstrip("/")
+        raise ValueError("Origin is invalid.") from exc
+    if (parsed.scheme != "https" or not parsed.netloc or not parsed.hostname
+        or parsed.username is not None or parsed.password is not None
+        or parsed.path not in ("", "/") or parsed.query or parsed.fragment
+        or value.rstrip("/") != f"https://{parsed.netloc}"):
+        raise ValueError("Origin must be an exact HTTPS origin.")
+    if not provider_alias and parsed.hostname.lower().endswith((".vercel.app", ".pages.dev")):
+        raise ValueError("Production origin must use an exact custom domain.")
+    return parsed.origin
 
 
-def parse_allowed_origins(raw: str | None) -> list[str]:
-    """Split and validate exact origins; blanks are dropped and trailing slashes removed."""
-    if not raw:
-        return []
-    return list(dict.fromkeys(
-        _validate_exact_origin(origin.strip())
-        for origin in raw.split(",")
-        if origin.strip()
-    ))
+def load_origin_policy() -> dict:
+    try:
+        policy = json.loads(POLICY_PATH.read_text(encoding="utf-8"))
+        demo = policy["demoPreview"]
+        if policy["version"] != 1 or not demo["apiOrigins"] or not demo["webOrigins"]:
+            raise ValueError("Shared origin policy is incomplete.")
+        for value in (*demo["apiOrigins"], *demo["webOrigins"]):
+            _exact_https_origin(value, provider_alias=True)
+        for value in policy["connectSrcStatic"]:
+            _exact_https_origin(value)
+        if not isinstance(policy["probeHeader"], str) or not policy["probeHeader"].startswith("X-AIBA-"):
+            raise ValueError("Shared probe header is invalid.")
+        return policy
+    except (OSError, KeyError, TypeError, json.JSONDecodeError) as exc:
+        raise RuntimeError("Shared exact-origin policy is unavailable.") from exc
+
+
+def _development_origins() -> list[str]:
+    values = []
+    for item in os.getenv("CORS_ALLOWED_ORIGINS", "").split(","):
+        value = item.strip()
+        if not value:
+            continue
+        parsed = urlsplit(value)
+        if (parsed.scheme not in ("http", "https") or not parsed.hostname
+            or parsed.path not in ("", "/") or parsed.query or parsed.fragment):
+            raise ValueError("Development CORS values must be exact origins.")
+        if parsed.scheme == "http" and parsed.hostname not in ("localhost", "127.0.0.1", "::1"):
+            raise ValueError("Non-local development origins must use HTTPS.")
+        values.append(parsed.origin)
+    return list(dict.fromkeys(values))
 
 
 def cors_settings() -> list[str]:
-    """Read operator exact origins plus the stable first-party demo origin."""
-    configured = parse_allowed_origins(os.getenv(ORIGINS_ENV))
-    return list(dict.fromkeys((*FIRST_PARTY_EXACT_ORIGINS, *configured)))
+    mode = os.getenv("AIBA_DEPLOYMENT_MODE", "").strip().lower()
+    if not mode:
+        if os.getenv("VERCEL_ENV", "").strip().lower() == "production":
+            raise RuntimeError("AIBA_DEPLOYMENT_MODE is required in production; browser access is disabled.")
+        mode = "development"
+    policy = load_origin_policy()
+    if mode == "demo":
+        return list(dict.fromkeys(policy["demoPreview"]["webOrigins"]))
+    if mode == "production":
+        origin = os.getenv("AIBA_PRODUCTION_WEB_ORIGIN", "").strip()
+        if not origin:
+            raise RuntimeError("AIBA_PRODUCTION_WEB_ORIGIN is required; browser access is disabled.")
+        return [_exact_https_origin(origin)]
+    if mode == "development":
+        return _development_origins()
+    raise RuntimeError("AIBA_DEPLOYMENT_MODE must be demo, production, or development.")

@@ -14,7 +14,7 @@ from app.assistant_api import router as assistant_router
 from app.bulk_api import router as bulk_router
 from app.byok_keys_api import router as byok_keys_router
 from app.core_features_api import router as core_features_router
-from app.cors import cors_settings
+from app.cors import cors_settings, load_origin_policy
 from app.database import create_database_engine
 from app.demo_auth_api import router as demo_auth_router
 from app.durable_engine import serve_local_queue_forever
@@ -86,7 +86,7 @@ if allowed_origins:
         allow_origins=allowed_origins,
         allow_credentials=True,
         allow_methods=CORS_ALLOWED_METHODS,
-        allow_headers=["Authorization", "Content-Type", "Accept", "X-AIBA-Cors-Probe"],
+        allow_headers=["Authorization", "Content-Type", "Accept", load_origin_policy()["probeHeader"]],
         expose_headers=["X-Request-ID"],
     )
 

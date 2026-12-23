@@ -1,13 +1,17 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
+import { ORIGIN_POLICY } from '../scripts/runtime-config-env.mjs';
 
 const origin = (process.env.AIBA_LIVE_WEB_URL || '').replace(/\/$/, '');
 const apiBaseUrl = (process.env.AIBA_LIVE_API_URL || '').replace(/\/$/, '');
-if (!origin || !apiBaseUrl) throw new Error('AIBA_LIVE_WEB_URL and AIBA_LIVE_API_URL must be configured; no preview or legacy fallback is permitted.');
+if (!origin || !apiBaseUrl) throw new Error('AIBA_LIVE_WEB_URL and AIBA_LIVE_API_URL must be configured; no fallback is permitted.');
+const deploymentMode = (process.env.AIBA_DEPLOYMENT_MODE || '').trim();
+if (!['demo', 'production', 'development'].includes(deploymentMode)) throw new Error('AIBA_DEPLOYMENT_MODE must be explicitly set.');
 for (const [name, value] of [['web', origin], ['API', apiBaseUrl]]) {
   const parsed = new URL(value);
   if (parsed.protocol !== 'https:' || parsed.origin !== value || parsed.username || parsed.password || parsed.search || parsed.hash || parsed.pathname !== '/') throw new Error(`AIBA live ${name} URL must be an exact HTTPS origin.`);
-  if (name === 'API' && /\.(?:vercel\.app|pages\.dev)$/i.test(parsed.hostname)) throw new Error('Legacy Vercel and Pages preview API hosts are forbidden.');
+  if (name === 'API' && deploymentMode === 'demo' && !ORIGIN_POLICY.demoPreview.apiOrigins.includes(value)) throw new Error('Demo API origin is not listed in the shared exact-origin policy.');
+  if (name === 'API' && deploymentMode === 'production' && /\.(?:vercel\.app|pages\.dev)$/i.test(parsed.hostname)) throw new Error('Production API origin must be an exact custom domain.');
 }
 const expectedCommit = (process.env.AIBA_EXPECTED_COMMIT || process.env.GITHUB_SHA || '').slice(0, 12);
 if (!/^[a-f0-9]{12}$/.test(expectedCommit)) throw new Error('AIBA_EXPECTED_COMMIT is missing or invalid');
