@@ -2,10 +2,8 @@ export const READ_ONLY_METHODS = Object.freeze(['GET', 'HEAD', 'OPTIONS']);
 export function getApiDeploymentMode(payload) {
   return payload && typeof payload.deploymentMode === 'string' ? payload.deploymentMode : 'missing';
 }
-export function isIsolatedDemoAuthorized(signal, apiVersionPayload) {
-  return signal === 'true' &&
-    getApiDeploymentMode(apiVersionPayload) === 'demo' &&
-    apiVersionPayload?.environment === 'preview';
+export function isIsolatedDemoAuthorized(signal, apiDeploymentMode) {
+  return signal === 'true' && apiDeploymentMode === 'demo';
 }
 export function validateExactAllowedOrigin(value, allowedOrigins, label = 'origin') {
   let parsed;
