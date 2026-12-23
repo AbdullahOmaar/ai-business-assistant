@@ -107,6 +107,7 @@ def test_new_tenant_cannot_self_enable_core_entitlements(configured_client):
         assert after.json()["features"][feature]["enabled"] is False
 
 
+@pytest.mark.new_tenant
 def test_create_workspace_assigns_creator_as_owner(configured_client):
     response = configured_client.post("/api/v1/businesses", json={
         "name": "  Test Shop  ", "currency_code": "egp"
