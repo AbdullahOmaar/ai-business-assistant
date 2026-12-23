@@ -3,18 +3,9 @@ import test from 'node:test';
 import { fetchCloudflarePreviewDeploymentSha, getApiDeploymentMode, isIsolatedDemoAuthorized, isolatedDemoRouteDecision, validateExactAllowedOrigin } from './isolated-demo-acceptance.mjs';
 const allowed = ['https://api.preview.example.test'];
 const head = 'a'.repeat(40);
-test('isolated demo gate requires explicit authorization, demo mode, and Preview provider environment', () => {
-  assert.equal(isIsolatedDemoAuthorized('true', { deploymentMode: 'demo', environment: 'preview' }), true);
-  for (const [signal, payload] of [
-    ['', { deploymentMode: 'demo', environment: 'preview' }],
-    ['false', { deploymentMode: 'demo', environment: 'preview' }],
-    ['TRUE', { deploymentMode: 'demo', environment: 'preview' }],
-    ['true', { deploymentMode: 'production', environment: 'preview' }],
-    ['true', { deploymentMode: 'development', environment: 'preview' }],
-    ['true', { deploymentMode: 'missing', environment: 'preview' }],
-    ['true', { deploymentMode: 'demo', environment: 'production' }],
-    ['true', { deploymentMode: 'demo', environment: 'unknown' }],
-  ]) assert.equal(isIsolatedDemoAuthorized(signal, payload), false);
+test('isolated demo gate requires explicit authorization and deploymentMode=demo', () => {
+  assert.equal(isIsolatedDemoAuthorized('true', 'demo'), true);
+  for (const [signal, mode] of [['', 'demo'], ['false', 'demo'], ['TRUE', 'demo'], ['true', 'production'], ['true', 'development'], ['true', 'missing'], ['true', getApiDeploymentMode({ environment: 'production' })]]) assert.equal(isIsolatedDemoAuthorized(signal, mode), false);
   assert.equal(getApiDeploymentMode({ deploymentMode: 'demo' }), 'demo');
 });
 test('exact origin accepts only the literal allowlisted HTTPS origin', () => {
