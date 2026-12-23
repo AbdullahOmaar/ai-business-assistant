@@ -38,9 +38,14 @@ async function get(url, label, attempts = 40) {
 const rootResponse = await get(`${webOrigin}/`, 'Cloudflare PR preview');
 const csp = rootResponse.headers.get('content-security-policy') || '';
 if (!csp) throw new Error('Preview root response has no Content-Security-Policy header.');
-const connectSrc = csp.match(/connect-src\\s+([^;]+)/i)?.[1] || '';
-if (!connectSrc.split(/\\s+/).includes(apiOrigin) || connectSrc.split(/\\s+/).includes('*')) {
-  throw new Error('Served CSP connect-src does not contain only the expected exact API origin (wildcards are forbidden).');
+// Multiple CSP header fields may be coalesced into a comma-separated value.
+const connectSources = csp
+  .split(',')
+  .flatMap(policy => policy.split(';'))
+  .filter(directive => /^\\s*connect-src\\s/i.test(directive))
+  .flatMap(directive => directive.trim().split(/\\s+/).slice(1));
+if (!connectSources.includes(apiOrigin) || connectSources.includes('*')) {
+  throw new Error('Served CSP connect-src does not contain the exact approved API origin (wildcards are forbidden).');
 }
 const runtimeResponse = await get(`${webOrigin}/runtime-config.json`, 'runtime-config.json');
 const runtime = await runtimeResponse.json();
