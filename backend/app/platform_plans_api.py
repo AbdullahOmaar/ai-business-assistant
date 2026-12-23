@@ -404,6 +404,7 @@ def assign_platform_plan(
         starts_at = starts_at.replace(tzinfo=UTC)
     ends_at = body.ends_at
     trial_ends_at = body.trial_ends_at
+    effective_trial_days: int | None = None
     if ends_at is not None and ends_at.tzinfo is None:
         ends_at = ends_at.replace(tzinfo=UTC)
     if trial_ends_at is not None and trial_ends_at.tzinfo is None:
@@ -412,12 +413,12 @@ def assign_platform_plan(
         raise HTTPException(status_code=422, detail="The assignment end must be later than its start.")
     if body.status == "trialing":
         try:
-            configured_days = resolve_trial_days(
+            effective_trial_days = resolve_trial_days(
                 session, business_id=business_id, plan_id=plan.id,
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail="The effective trial duration must be a positive number of days.") from exc
-        fixed_trial_end = trial_end_at(starts_at, trial_days=configured_days)
+        fixed_trial_end = trial_end_at(starts_at, trial_days=effective_trial_days)
         if trial_ends_at is not None and abs((trial_ends_at - fixed_trial_end).total_seconds()) > 2:
             raise HTTPException(status_code=422, detail="Trial assignments use the platform-configured trial window.")
         trial_ends_at = fixed_trial_end
@@ -448,7 +449,8 @@ def assign_platform_plan(
     _audit(session, actor=principal.subject, action="platform.tenant_plan.assigned",
            target_type="business", target_id=str(business_id), reason=body.reason,
            details={"assignment_id": str(assignment.id), "plan_id": str(plan.id),
-                    "plan_key": plan.plan_key, "version": plan.version, "status": body.status})
+                    "plan_key": plan.plan_key, "version": plan.version, "status": body.status,
+                    "trial_days": effective_trial_days})
     _commit(session)
     return {
         "assignment_id": str(assignment.id),

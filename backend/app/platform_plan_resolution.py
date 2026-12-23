@@ -144,6 +144,14 @@ def resolve_trial_days(
     return days
 
 
+def resolve_plan_feature(session: Session, *, business_id: UUID, feature_key: str) -> bool | None:
+    """Resolve tenant override before current plan; inactive assignments fail closed."""
+    override = tenant_feature_override(session, business_id=business_id, feature_key=feature_key)
+    if override is not None:
+        return override
+    return assigned_plan_feature(session, business_id=business_id, feature_key=feature_key)
+
+
 def assigned_plan_limit(session: Session, *, business_id: UUID, limit_key: str) -> int | None:
     if not _platform_plan_schema_available(session):
         return None

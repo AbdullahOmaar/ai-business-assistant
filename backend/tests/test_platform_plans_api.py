@@ -18,9 +18,11 @@ from app.models import (
     PlatformPlan,
     PlatformPlanAssignment,
     PlatformPlanAuditEvent,
+    PlatformPlanLimit,
     PlatformTenantLimitOverride,
 )
 from app.plan_limits import resolve_rate_limit
+from app.platform_plan_resolution import resolve_plan_feature, resolve_trial_days
 from app.security import AuthenticatedPrincipal
 
 pytestmark = pytest.mark.new_tenant
@@ -203,6 +205,33 @@ def test_manual_trial_assignment_uses_same_tenant_override_resolver(plan_admin_e
     starts_at = datetime.fromisoformat(assigned.json()["starts_at"])
     ends_at = datetime.fromisoformat(assigned.json()["trial_ends_at"])
     assert abs((ends_at - starts_at).total_seconds() - 21 * 86400) <= 2
+    with env["factory"]() as session:
+        audit = session.scalar(select(PlatformPlanAuditEvent).where(
+            PlatformPlanAuditEvent.action == "platform.tenant_plan.assigned",
+            PlatformPlanAuditEvent.target_id == env["alpha_id"],
+        ))
+        assert audit is not None
+        assert audit.details["trial_days"] == 21
+
+
+def test_trial_resolver_uses_plan_then_tenant_override_then_14_day_fallback(plan_admin_environment):
+    env = plan_admin_environment
+    business_id = UUID(env["alpha_id"])
+    with env["factory"]() as session:
+        plan = PlatformPlan(plan_key="trial-resolver", version=1, name_ar="تجربة",
+            name_en="Trial", status="published", created_by_subject="synthetic-admin",
+            updated_by_subject="synthetic-admin")
+        session.add(plan)
+        session.flush()
+        assert resolve_trial_days(session, business_id=business_id, plan_id=plan.id) == 14
+        session.add(PlatformPlanLimit(plan_id=plan.id, limit_key="whatsapp.trial_days", limit_value=19))
+        session.flush()
+        assert resolve_trial_days(session, business_id=business_id, plan_id=plan.id) == 19
+        session.add(PlatformTenantLimitOverride(business_id=business_id,
+            limit_key="whatsapp.trial_days", limit_value=23, is_active=True,
+            actor_subject="synthetic-admin", reason="Test precedence"))
+        session.flush()
+        assert resolve_trial_days(session, business_id=business_id, plan_id=plan.id) == 23
 
 
 def test_legacy_owner_setting_cannot_enable_a_plan_excluded_feature(plan_admin_environment):
@@ -292,6 +321,7 @@ def test_explicit_tenant_override_precedes_plan_and_legacy_setting(plan_admin_en
         ))
         session.commit()
         assert is_feature_enabled(session, business_id=alpha_id, feature_key="hr") is False
+        assert resolve_plan_feature(session, business_id=alpha_id, feature_key="hr") is False
 
         # The operator kill switch remains dominant over both tenant overrides.
         monkeypatch.setenv("FEATURE_HR_KILL", "1")
@@ -304,7 +334,9 @@ def test_explicit_tenant_override_precedes_plan_and_legacy_setting(plan_admin_en
     )
     assert clear_override.status_code == 200
     with env["factory"]() as session:
-        assert is_feature_enabled(session, business_id=UUID(env["alpha_id"]), feature_key="hr") is True
+        alpha_id = UUID(env["alpha_id"])
+        assert is_feature_enabled(session, business_id=alpha_id, feature_key="hr") is True
+        assert resolve_plan_feature(session, business_id=alpha_id, feature_key="hr") is True
 
 
 def test_tenant_limit_override_and_plan_limit_precedence(plan_admin_environment, monkeypatch):

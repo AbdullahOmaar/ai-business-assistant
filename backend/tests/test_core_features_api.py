@@ -141,6 +141,7 @@ def test_create_workspace_assigns_creator_as_owner(configured_client):
         assert audit.details["trial_days"] == 14
 
 
+@pytest.mark.new_tenant
 def test_onboarding_trial_uses_tenant_override_and_audits_effective_duration(configured_client):
     from app.core_features_api import _assign_default_trial_plan
 
@@ -1236,10 +1237,12 @@ def test_workspace_creation_assigns_published_default_plan_and_exact_14_day_tria
         assert assignment.trial_ends_at is not None
         assert assignment.trial_ends_at - assignment.starts_at == timedelta(days=14)
         assert assignment.assigned_by_subject == "workspace-owner"
-        assert session.scalar(select(func.count()).select_from(PlatformPlanAuditEvent).where(
+        audit = session.scalar(select(PlatformPlanAuditEvent).where(
             PlatformPlanAuditEvent.action == "platform.tenant_plan.assigned",
             PlatformPlanAuditEvent.target_id == str(business_id),
-        )) == 1
+        ))
+        assert audit is not None
+        assert audit.details["trial_days"] == 21
         assert session.scalar(select(func.count()).select_from(AuditEvent).where(
             AuditEvent.business_id == business_id,
             AuditEvent.action == "business.created",

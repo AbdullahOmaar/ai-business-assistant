@@ -85,11 +85,7 @@ from sqlalchemy import inspect, select
 from sqlalchemy.orm import Session
 
 from app.models import Business, BusinessSetting
-from app.platform_plan_resolution import (
-    assigned_plan_feature,
-    current_plan_assignment,
-    tenant_feature_override,
-)
+from app.platform_plan_resolution import current_plan_assignment, resolve_plan_feature
 
 # Configuration keys (BusinessSetting rows, per business).
 COMPANY_SIZE_TIER_KEY = "company.size_tier"
@@ -251,20 +247,10 @@ def is_feature_enabled(session: Session, *, business_id: UUID, feature_key: str)
         session, business_id=business_id, feature_key="catalog"
     ):
         return False
-    # Only an explicit Platform Admin override may supersede the plan.
-    platform_override = tenant_feature_override(
-        session, business_id=business_id, feature_key=feature_key
-    )
-    if platform_override is not None:
-        return platform_override
-    # A current assignment (including paused/expired) governs the tenant.
-    # The plan must be checked before legacy owner settings so an owner
-    # cannot grant themselves a feature excluded by the assigned plan.
-    assigned = assigned_plan_feature(
-        session, business_id=business_id, feature_key=feature_key
-    )
-    if assigned is not None:
-        return assigned
+    # One resolver owns tenant override, current assignment and fail-closed behavior.
+    plan_feature = resolve_plan_feature(session, business_id=business_id, feature_key=feature_key)
+    if plan_feature is not None:
+        return plan_feature
     # Preserve legacy owner settings for pre-rollout workspaces only.
     # New tenants receive marker=False from migration 0040 and cannot
     # self-enable these core modules through generic BusinessSettings.
