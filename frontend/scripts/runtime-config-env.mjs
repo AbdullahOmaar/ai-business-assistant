@@ -38,9 +38,12 @@ const EMPTY_RUNTIME_CONFIG = {
 export function resolveDeploymentMode(env = {}) {
   const mode = String(env.AIBA_DEPLOYMENT_MODE ?? '').trim().toLowerCase();
   if (['demo', 'production', 'development'].includes(mode)) return mode;
+  // Cloudflare Pages exposes CF_PAGES_BRANCH for both production and
+  // branch previews. Require an explicit mode for every hosted Pages build;
+  // otherwise a preview could silently publish empty runtime config/CSP.
   if (!mode && (['preview', 'production'].includes(String(env.VERCEL_ENV ?? '').toLowerCase()) ||
-      String(env.CF_PAGES_BRANCH ?? '') === 'main')) {
-    throw new Error('AIBA_DEPLOYMENT_MODE is required for production; refusing placeholder runtime configuration.');
+      String(env.CF_PAGES_BRANCH ?? '').trim())) {
+    throw new Error('AIBA_DEPLOYMENT_MODE is required for hosted deployments; refusing placeholder runtime configuration.');
   }
   if (!mode) return 'development';
   throw new Error('AIBA_DEPLOYMENT_MODE must be demo, production, or development.');
