@@ -13,6 +13,7 @@ from app.models import (
     PlatformTenantFeatureOverride,
     PlatformTenantLimitOverride,
 )
+from app.whatsapp_billing import TRIAL_DAYS
 
 
 def _platform_plan_schema_available(session: Session) -> bool:
@@ -111,6 +112,36 @@ def tenant_limit_override(session: Session, *, business_id: UUID, limit_key: str
         )
     )
     return row.limit_value if row is not None else None
+
+
+def resolve_trial_days(
+    session: Session,
+    *,
+    business_id: UUID,
+    plan_id: UUID,
+) -> int:
+    """Resolve one tenant's trial window consistently for onboarding and reassignment.
+
+    Explicit tenant override wins; otherwise use the selected published plan's
+    configured duration; if that row is absent, preserve the approved 14-day
+    platform default. The caller persists the returned effective value.
+    """
+    override_days = tenant_limit_override(
+        session, business_id=business_id, limit_key="whatsapp.trial_days"
+    )
+    if override_days is not None:
+        days = int(override_days)
+    else:
+        configured_days = session.scalar(
+            select(PlatformPlanLimit.limit_value).where(
+                PlatformPlanLimit.plan_id == plan_id,
+                PlatformPlanLimit.limit_key == "whatsapp.trial_days",
+            )
+        )
+        days = int(configured_days) if configured_days is not None else TRIAL_DAYS
+    if days < 1:
+        raise ValueError("The effective trial duration must be a positive number of days.")
+    return days
 
 
 def assigned_plan_limit(session: Session, *, business_id: UUID, limit_key: str) -> int | None:

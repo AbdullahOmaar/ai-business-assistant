@@ -39,6 +39,7 @@ from app.models import (
     SalesReturn,
 )
 from app.rate_limit import rate_limit
+from app.platform_plan_resolution import resolve_trial_days
 from app.whatsapp_billing import trial_end_at
 from app.security import (
     AuthenticatedPrincipal,
@@ -678,19 +679,17 @@ def _assign_default_trial_plan(session: Session, *, business_id: UUID, actor_sub
     )
     if plan is None:
         raise HTTPException(status_code=503, detail="Workspace onboarding requires an explicitly selected published default trial plan.")
-    trial_days = session.scalar(
-        select(PlatformPlanLimit.limit_value).where(
-            PlatformPlanLimit.plan_id == plan.id,
-            PlatformPlanLimit.limit_key == "whatsapp.trial_days",
+    try:
+        trial_days = resolve_trial_days(
+            session, business_id=business_id, plan_id=plan.id,
         )
-    )
-    if trial_days is None or int(trial_days) < 1:
-        raise HTTPException(status_code=503, detail="The selected default trial plan must have a positive administrator-configured trial duration.")
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail="The selected default trial plan must have a positive effective trial duration.") from exc
     starts_at = datetime.now(UTC)
     assignment = PlatformPlanAssignment(
         business_id=business_id, plan_id=plan.id, status="trialing",
         is_current=True, starts_at=starts_at,
-        trial_ends_at=trial_end_at(starts_at, trial_days=int(trial_days)),
+        trial_ends_at=trial_end_at(starts_at, trial_days=trial_days),
         assigned_by_subject=actor_subject,
         reason="Default published trial plan assigned during workspace creation.",
     )
@@ -702,7 +701,7 @@ def _assign_default_trial_plan(session: Session, *, business_id: UUID, actor_sub
         reason="Default published trial plan assigned during workspace creation.",
         details={"assignment_id": str(assignment.id), "plan_id": str(plan.id),
                  "plan_key": plan.plan_key, "version": plan.version,
-                 "status": "trialing", "trial_days": int(trial_days)},
+                 "status": "trialing", "trial_days": trial_days},
     ))
     return assignment
 

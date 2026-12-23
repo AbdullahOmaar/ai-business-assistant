@@ -18,6 +18,7 @@ from app.models import (
     PlatformPlan,
     PlatformPlanAssignment,
     PlatformPlanAuditEvent,
+    PlatformTenantLimitOverride,
 )
 from app.plan_limits import resolve_rate_limit
 from app.security import AuthenticatedPrincipal
@@ -183,6 +184,25 @@ def test_assigned_plan_entitlements_are_server_enforced_and_tenant_scoped(plan_a
     assert detail.json()["assignment"]["plan_key"] == "growth"
     assert detail.json()["features"]["hr"]["enabled"] is True
     assert detail.json()["limits"]["ASSISTANT_CHAT"] == 77
+
+
+def test_manual_trial_assignment_uses_same_tenant_override_resolver(plan_admin_environment):
+    env = plan_admin_environment
+    client = env["client"]
+    plan = _create_published_plan(client, key="tenant-trial-override")
+    override = client.put(
+        f"/api/v1/platform-admin/businesses/{env['alpha_id']}/limit-overrides/whatsapp.trial_days",
+        json={"value": 21, "reason": "Set tenant-specific trial duration"},
+    )
+    assert override.status_code == 200, override.text
+    assigned = client.post(
+        f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan",
+        json={"plan_id": plan["id"], "status": "trialing", "reason": "Assign tenant trial"},
+    )
+    assert assigned.status_code == 200, assigned.text
+    starts_at = datetime.fromisoformat(assigned.json()["starts_at"])
+    ends_at = datetime.fromisoformat(assigned.json()["trial_ends_at"])
+    assert abs((ends_at - starts_at).total_seconds() - 21 * 86400) <= 2
 
 
 def test_legacy_owner_setting_cannot_enable_a_plan_excluded_feature(plan_admin_environment):

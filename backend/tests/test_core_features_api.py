@@ -9,7 +9,7 @@ from app.main import app
 from app.models import (
     AuditEvent, Base, Business, BusinessMembership, InvoiceLine,
     PlatformPlan, PlatformPlanAssignment, PlatformPlanAuditEvent, PlatformPlanLimit,
-    TenantIdentityProfile,
+    PlatformTenantLimitOverride, TenantIdentityProfile,
 )
 from app.security import AuthenticatedPrincipal
 
@@ -125,6 +125,50 @@ def test_create_workspace_assigns_creator_as_owner(configured_client):
     assert identity.json()["brand_mark"] == "monogram"
     assert identity.json()["theme_preset"] == "modern-hybrid"
     assert identity.json()["show_platform_name"] is True
+    with app.state.session_factory() as session:
+        assignment = session.scalar(select(PlatformPlanAssignment).where(
+            PlatformPlanAssignment.business_id == UUID(payload["id"]),
+            PlatformPlanAssignment.is_current.is_(True),
+        ))
+        assert assignment is not None
+        assert assignment.status == "trialing"
+        assert assignment.trial_ends_at is not None
+        audit = session.scalar(select(PlatformPlanAuditEvent).where(
+            PlatformPlanAuditEvent.action == "platform.tenant_plan.assigned",
+            PlatformPlanAuditEvent.target_id == payload["id"],
+        ))
+        assert audit is not None
+        assert audit.details["trial_days"] == 14
+
+
+def test_onboarding_trial_uses_tenant_override_and_audits_effective_duration(configured_client):
+    from app.core_features_api import _assign_default_trial_plan
+
+    with app.state.session_factory() as session:
+        business = Business(name="Override Trial Tenant", currency_code="EGP")
+        session.add(business)
+        session.flush()
+        session.add(PlatformTenantLimitOverride(
+            business_id=business.id,
+            limit_key="whatsapp.trial_days",
+            limit_value=21,
+            is_active=True,
+            actor_subject="synthetic-platform-admin",
+            reason="Set a tenant-specific onboarding trial window",
+        ))
+        session.flush()
+        assignment = _assign_default_trial_plan(
+            session, business_id=business.id, actor_subject="synthetic-owner",
+        )
+        assert assignment.trial_ends_at is not None
+        assert (assignment.trial_ends_at - assignment.starts_at).days == 21
+        audit = session.scalar(select(PlatformPlanAuditEvent).where(
+            PlatformPlanAuditEvent.action == "platform.tenant_plan.assigned",
+            PlatformPlanAuditEvent.target_id == str(business.id),
+        ))
+        assert audit is not None
+        assert audit.details["trial_days"] == 21
+        session.commit()
 
 
 def test_workspace_profile_can_be_updated_by_owner(configured_client):
