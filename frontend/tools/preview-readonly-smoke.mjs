@@ -42,8 +42,8 @@ if (!csp) throw new Error('Preview root response has no Content-Security-Policy 
 const connectSources = csp
   .split(',')
   .flatMap(policy => policy.split(';'))
-  .filter(directive => /^\\s*connect-src\\s/i.test(directive))
-  .flatMap(directive => directive.trim().split(/\\s+/).slice(1));
+  .filter(directive => /^\s*connect-src\s/i.test(directive))
+  .flatMap(directive => directive.trim().split(/\s+/).slice(1));
 if (!connectSources.includes(apiOrigin) || connectSources.includes('*')) {
   throw new Error('Served CSP connect-src does not contain the exact approved API origin (wildcards are forbidden).');
 }
