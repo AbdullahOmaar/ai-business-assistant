@@ -41,8 +41,12 @@ const reportOnlyCsp = rootResponse.headers.get('content-security-policy-report-o
 await mkdir('artifacts/preview-readonly', { recursive: true });
 if (!csp) throw new Error('Preview root response has no enforced Content-Security-Policy header.');
 // Headers.get() may coalesce multiple CSP policies; extract every connect-src directive.
-const connectSources = [...csp.matchAll(/connect-src\\s+([^;]*)/gi)]
-  .flatMap(match => match[1].split(/[\\s,]+/).filter(Boolean));
+// Headers.get() may coalesce multiple enforced CSP policies into a comma-separated value.
+const connectSources = csp
+  .split(/,(?=\s*(?:default-src|script-src|style-src|img-src|connect-src|font-src|frame-src|object-src|base-uri|form-action|worker-src|manifest-src|media-src|child-src|frame-ancestors|upgrade-insecure-requests|block-all-mixed-content|report-uri|report-to)\b)/i)
+  .flatMap(policy => policy.split(';'))
+  .filter(directive => /^\s*connect-src\s/i.test(directive))
+  .flatMap(directive => directive.trim().split(/\s+/).slice(1));
 const cspDiagnostic = {
   enforcedPolicyPresent: Boolean(csp),
   reportOnlyPolicyPresent: Boolean(reportOnlyCsp),
