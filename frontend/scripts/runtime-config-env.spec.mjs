@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createRuntimeConfigFromEnv, exactProductionOrigin, RUNTIME_CONFIG_ENV_NAMES, serializeRuntimeConfig, ORIGIN_POLICY } from './runtime-config-env.mjs';
+import { createRuntimeConfigFromEnv, exactProductionOrigin, resolveDemoApiOrigin, RUNTIME_CONFIG_ENV_NAMES, serializeRuntimeConfig, ORIGIN_POLICY } from './runtime-config-env.mjs';
 
 const completeEnv = {
   AIBA_DEPLOYMENT_MODE: 'development',
@@ -29,6 +29,19 @@ test('demo mode accepts only exact aliases from shared policy', () => {
     'https://ai-business-assistant-api.vercel.app?x=1',
     'http://ai-business-assistant-api.vercel.app',
   ]) assert.throws(() => createRuntimeConfigFromEnv({ ...env, AIBA_RUNTIME_API_BASE_URL: value }));
+});
+
+test('one exact API origin from the shared policy feeds runtime config and rejects wildcard/mismatch', () => {
+  assert.equal(ORIGIN_POLICY.demoPreview.apiOrigins.length, 1);
+  const approved = ORIGIN_POLICY.demoPreview.apiOrigins[0];
+  assert.equal(resolveDemoApiOrigin(approved), approved);
+  const env = { ...completeEnv, AIBA_DEPLOYMENT_MODE: 'demo', AIBA_RUNTIME_API_BASE_URL: approved };
+  assert.equal(createRuntimeConfigFromEnv(env).apiBaseUrl, approved);
+  for (const value of [
+    'https://*.example.test', 'https://other.example.test', approved + '/path',
+    approved + '?x=1', approved.replace('https:', 'http:'),
+    approved.replace('://', '://user:pass@'),
+  ]) assert.throws(() => resolveDemoApiOrigin(value));
 });
 
 test('missing local development environment produces placeholders only', () => {
