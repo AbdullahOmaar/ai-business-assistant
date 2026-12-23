@@ -76,10 +76,10 @@ try {
     contentType: rootResponse.headers.get('content-type'),
   };
   const connectSources = csp
-    .split(/,(?=\\s*(?:default-src|script-src|style-src|img-src|connect-src|font-src|frame-src|object-src|base-uri|form-action|worker-src|manifest-src|media-src|child-src|frame-ancestors|upgrade-insecure-requests|block-all-mixed-content|report-uri|report-to)\\b)/i)
+    .split(/,(?=\s*(?:default-src|script-src|style-src|img-src|connect-src|font-src|frame-src|object-src|base-uri|form-action|worker-src|manifest-src|media-src|child-src|frame-ancestors|upgrade-insecure-requests|block-all-mixed-content|report-uri|report-to)\b)/i)
     .flatMap(policy => policy.split(';'))
-    .filter(directive => /^\\s*connect-src\\s/i.test(directive))
-    .flatMap(directive => directive.trim().split(/\\s+/).slice(1));
+    .filter(directive => /^\s*connect-src\s/i.test(directive))
+    .flatMap(directive => directive.trim().split(/\s+/).slice(1));
   cspDiagnostic = {
     enforcedPolicyPresent: Boolean(csp),
     reportOnlyPolicyPresent: Boolean(reportOnlyCsp),
