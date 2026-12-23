@@ -1243,7 +1243,7 @@ def test_workspace_creation_assigns_published_default_plan_and_exact_14_day_tria
             PlatformPlanAuditEvent.target_id == str(business_id),
         ))
         assert audit is not None
-        assert audit.details["trial_days"] == 21
+        assert audit.details["trial_days"] == 14
         assert session.scalar(select(func.count()).select_from(AuditEvent).where(
             AuditEvent.business_id == business_id,
             AuditEvent.action == "business.created",
