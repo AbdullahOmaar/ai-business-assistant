@@ -417,10 +417,16 @@ def run_live(
         "; ".join(f"{path} {code}" for path, code in docs_statuses.items()),
     )
 
-    # 8. Demo session: mints a Firebase custom token; the rate-limit upsert
-    #    is itself a committed write against the production database.
+    # --skip-write is strictly read-only: it exits before the demo-session
+    # POST, which itself commits a rate-limit upsert. Authenticated demo reads
+    # are skipped too because they require minting that session first.
     #    180s + one retry: the first call once took ~116s on a cold
     #    serverless instance (Firebase Admin init).
+    if skip_write:
+        for name in ("demo-session", "demo-auth", "demo-reads", "demo-write-cycle"):
+            record(name, True, 0.0, "skipped (--skip-write; no write request issued)")
+        return result
+
     status, _headers, text, secs = http(
         "POST",
         f"{api_base}/api/v1/demo/session",
@@ -500,9 +506,6 @@ def run_live(
 
     # 11. Synthetic write cycle inside the demo business only: create a
     #    throwaway customer, verify it reads back, delete it in a finally.
-    if skip_write:
-        record("demo-write-cycle", True, 0.0, "skipped (--skip-write)")
-        return result
     started = time.monotonic()
     created_id = None
     try:
@@ -560,7 +563,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--web", default=WEB_BASE, help="Configured persistent production web origin.")
     parser.add_argument("--repo-root", default=None, help="Repo root (default: parent of scripts/).")
     parser.add_argument("--repo-only", action="store_true", help="Only the repo version-chain check (no network).")
-    parser.add_argument("--skip-write", action="store_true", help="Skip the demo write cycle (flow 11).")
+    parser.add_argument("--skip-write", action="store_true", help="Strict read-only mode: skip demo-session POST, auth, demo reads, and synthetic customer writes.")
     parser.add_argument("--timeout", type=float, default=120.0, help="Per-request timeout in seconds.")
     args = parser.parse_args(argv)
 
