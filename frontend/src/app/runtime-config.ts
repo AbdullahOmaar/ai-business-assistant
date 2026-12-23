@@ -1,4 +1,4 @@
-import { DEMO_API_ORIGINS, DEPLOYMENT_MODE } from './origin-policy';
+import { DEMO_API_ORIGINS, DEPLOYMENT_MODE } from './origin-policy.ts';
 
 export interface RuntimeConfig {
   apiBaseUrl: string;
