@@ -29,7 +29,7 @@ try {
   const version = await getJson(`${apiOrigin}/version`, 'API /version');
   const mode = getApiDeploymentMode(version);
   evidence.deploymentMode = mode;
-  if (!isIsolatedDemoAuthorized(process.env.AIBA_ISOLATED_DEMO_AUTHORIZED || '', mode)) throw new Error('Closed fail-safe: requires AIBA_ISOLATED_DEMO_AUTHORIZED=true and API deploymentMode=demo.');
+  if (!isIsolatedDemoAuthorized(process.env.AIBA_ISOLATED_DEMO_AUTHORIZED || '', version)) throw new Error('Closed fail-safe: requires AIBA_ISOLATED_DEMO_AUTHORIZED=true and API deploymentMode=demo.');
   const cloudflare = await fetchCloudflarePreviewDeploymentSha({ accountId: process.env.CF_ACCOUNT_ID, projectName: process.env.CF_PAGES_PROJECT_NAME, apiToken: process.env.CLOUDFLARE_API_TOKEN, expectedCommit });
   evidence.cloudflareDeploymentSha = cloudflare.sha;
   evidence.cloudflareDeploymentId = cloudflare.deploymentId;
