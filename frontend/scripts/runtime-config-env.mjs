@@ -53,7 +53,7 @@ export function exactProductionOrigin(raw, label = 'origin') {
   const value = String(raw ?? '').trim();
   let parsed;
   try { parsed = new URL(value); } catch { throw new Error(`${label} must be an exact HTTPS origin.`); }
-  if (parsed.protocol !== 'https:' || parsed.origin !== value || parsed.username || parsed.password ||
+  if (parsed.protocol !== 'https:' || parsed.origin !== value || parsed.username || parsed.password || parsed.hostname.includes('*') ||
       parsed.search || parsed.hash || parsed.pathname !== '/' ||
       /\.(?:vercel\.app|pages\.dev)$/i.test(parsed.hostname)) {
     throw new Error(`${label} must be an exact HTTPS custom-domain origin without credentials, path, query, or fragment.`);
