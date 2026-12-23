@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
-import { assertSkipWriteFlag, guardReadOnlyRoute, readOnlyGet } from '../scripts/preview-readonly-policy.mjs';
+import { assertSkipWriteFlag, guardReadOnlyRoute, isIsolatedDemoAuthorized, isolatedDemoGateReason, recordBrowserStepsNotRun, readOnlyGet } from '../scripts/preview-readonly-policy.mjs';
 import { ORIGIN_POLICY } from '../scripts/runtime-config-env.mjs';
 
 const webOrigin = (process.env.AIBA_PREVIEW_WEB_URL || '').trim();
@@ -34,6 +34,8 @@ const evidence = {
   runtimeConfig: 'NOT RUN',
   apiChecks,
   browserCors: 'NOT RUN',
+  browserInteraction: 'NOT RUN',
+  browserApiRequestsBlocked: [],
   screenshots390x844: 'NOT RUN',
   screenshots1440x900: 'NOT RUN',
   authenticatedLogin: 'NOT RUN — synthetic session creation is deliberately excluded from read-only acceptance.',
@@ -107,12 +109,14 @@ try {
   failures.push(evidence.runtimeConfig);
 }
 
+let apiEnvironment = 'missing';
 for (const path of ['/health', '/readyz', '/version']) {
   try {
     const response = await get(`${apiOrigin}${path}`, `API ${path}`, 3);
     const body = await response.json();
     const check = { path, status: response.status, body };
     apiChecks.push(check);
+    if (path === '/version') apiEnvironment = typeof body.environment === 'string' ? body.environment : 'missing';
     if (path === '/health' && body.status !== 'ok') throw new Error('health status is not ok');
     if (path === '/readyz' && body.status !== 'ready') throw new Error('readyz status is not ready');
     if (path === '/version' && body.environment !== 'demo') throw new Error('API environment is not explicitly demo');
@@ -122,10 +126,14 @@ for (const path of ['/health', '/readyz', '/version']) {
   }
 }
 
+const isolatedDemoSignal = process.env.AIBA_ISOLATED_DEMO_AUTHORIZED || '';
+const browserGateOpen = isIsolatedDemoAuthorized(isolatedDemoSignal, apiEnvironment);
+const browserGateReason = isolatedDemoGateReason(isolatedDemoSignal, apiEnvironment);
+evidence.isolatedDemoBrowserGate = browserGateOpen ? 'OPEN — explicit authorization and API environment=demo' : browserGateReason;
 const browser = await chromium.launch({ headless: true });
 try {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
-  await page.route('**/*', route => guardReadOnlyRoute(route, evidence));
+  await page.route('**/*', route => guardReadOnlyRoute(route, evidence, { blockApiOrigin: !browserGateOpen, apiOrigin }));
   try {
     const pageResponse = await page.goto(webOrigin, { waitUntil: 'domcontentloaded', timeout: 60000 });
     if (!pageResponse || pageResponse.status() !== 200) throw new Error('Preview browser navigation did not return HTTP 200.');
@@ -133,25 +141,29 @@ try {
     const versionTitle = await page.locator('.version-pill').getAttribute('title');
     evidence.uiCommit = versionTitle || 'missing';
     if (!versionTitle?.includes(`UI commit ${expectedCommit}`)) throw new Error('Preview UI commit does not match the expected PR head.');
-    evidence.screenshots390x844 = 'CAPTURED — signed-out read-only view';
-    await page.screenshot({ path: `${out}/390x844.png`, animations: 'disabled' });
-    await page.setViewportSize({ width: 1440, height: 900 });
-    evidence.screenshots1440x900 = 'CAPTURED — signed-out read-only view';
-    await page.screenshot({ path: `${out}/1440x900.png`, animations: 'disabled' });
-    try {
-      const cors = await page.evaluate(async ({ apiOrigin, probeHeader }) => {
-        const response = await fetch(`${apiOrigin}/version`, {
-          method: 'GET',
-          headers: { Accept: 'application/json', [probeHeader]: '1' },
-          cache: 'no-store',
-        });
-        return { status: response.status, body: await response.json() };
-      }, { apiOrigin, probeHeader: ORIGIN_POLICY.probeHeader });
-      evidence.browserCors = cors.status === 200 && cors.body.environment === 'demo' ? 'PASS' : 'FAIL — API version probe did not return demo';
-      if (evidence.browserCors !== 'PASS') failures.push('Browser CORS/API version probe failed.');
-    } catch (error) {
-      evidence.browserCors = `FAIL: ${String(error)}`;
-      failures.push(evidence.browserCors);
+    if (!browserGateOpen) {
+      recordBrowserStepsNotRun(evidence, browserGateReason);
+    } else {
+      evidence.screenshots390x844 = 'CAPTURED — signed-out read-only view';
+      await page.screenshot({ path: `${out}/390x844.png`, animations: 'disabled' });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      evidence.screenshots1440x900 = 'CAPTURED — signed-out read-only view';
+      await page.screenshot({ path: `${out}/1440x900.png`, animations: 'disabled' });
+      try {
+        const cors = await page.evaluate(async ({ apiOrigin, probeHeader }) => {
+          const response = await fetch(`${apiOrigin}/version`, {
+            method: 'GET',
+            headers: { Accept: 'application/json', [probeHeader]: '1' },
+            cache: 'no-store',
+          });
+          return { status: response.status, body: await response.json() };
+        }, { apiOrigin, probeHeader: ORIGIN_POLICY.probeHeader });
+        evidence.browserCors = cors.status === 200 && cors.body.environment === 'demo' ? 'PASS' : 'FAIL — API version probe did not return demo';
+        if (evidence.browserCors !== 'PASS') failures.push('Browser CORS/API version probe failed.');
+      } catch (error) {
+        evidence.browserCors = `FAIL: ${String(error)}`;
+        failures.push(evidence.browserCors);
+      }
     }
   } catch (error) {
     failures.push(`Browser preview: ${String(error)}`);
