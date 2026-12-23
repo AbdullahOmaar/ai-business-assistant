@@ -55,7 +55,43 @@ const cspDiagnostic = {
   wildcardSources: connectSources.filter(source => source.includes('*')),
 };
 if (!connectSources.includes(apiOrigin) || cspDiagnostic.wildcardSources.length) {
-  await writeFile('artifacts/preview-readonly/csp-diagnostic.json', JSON.stringify(cspDiagnostic, null, 2));
+  const responseMetadata = {
+    status: rootResponse.status,
+    url: rootResponse.url,
+    server: rootResponse.headers.get('server'),
+    cfRay: rootResponse.headers.get('cf-ray'),
+    cfCacheStatus: rootResponse.headers.get('cf-cache-status'),
+    etag: rootResponse.headers.get('etag'),
+    lastModified: rootResponse.headers.get('last-modified'),
+    contentType: rootResponse.headers.get('content-type'),
+  };
+  const blocked = 'NOT RUN: stopped at the enforced CSP gate; the served policy does not authorize the exact API origin.';
+  await writeFile('artifacts/preview-readonly/csp-diagnostic.json', JSON.stringify({
+    ...cspDiagnostic,
+    responseMetadata,
+    deploymentSha: 'UNVERIFIED: Pages deployment metadata is not exposed to this runner.',
+  }, null, 2));
+  await writeFile('artifacts/preview-readonly/evidence.json', JSON.stringify({
+    mode: 'read-only PR Preview acceptance',
+    skipWrite: true,
+    expectedCommit,
+    webOrigin,
+    apiOrigin,
+    enforcedCsp: 'FAIL',
+    cspDiagnostic: 'csp-diagnostic.json',
+    cloudflareResponse: responseMetadata,
+    cloudflareDeploymentSha: 'UNVERIFIED',
+    runtimeConfig: blocked,
+    apiHealth: blocked,
+    apiReadyz: blocked,
+    apiVersion: blocked,
+    browserCors: blocked,
+    skipWriteZeroWriteCapture: blocked,
+    screenshots390x844: blocked,
+    screenshots1440x900: blocked,
+    authenticatedLogin: 'NOT RUN: would mint a synthetic demo session; separate explicit authorization and exact target proof required.',
+    writesIssuedByThisRunner: 0,
+  }, null, 2));
   throw new Error(`Served enforced CSP connect-src mismatch: ${JSON.stringify(cspDiagnostic)}`);
 }
 const runtimeResponse = await get(`${webOrigin}/runtime-config.json`, 'runtime-config.json');
