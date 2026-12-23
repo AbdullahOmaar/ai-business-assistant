@@ -50,3 +50,14 @@ At SHA 85b11a398c23fb1bbcd328592709239aeff7f8b4, Actions run 51226978261 failed.
 - Answer evaluation also failed; inspect its log independently after the structural failures are fixed.
 
 Do not claim green CI until a new exact head passes all required jobs. This file is a state checkpoint, not migration authorization or a claim that any migration has run.
+
+## Acceptance/CI continuation checkpoint — 2026-12-23 02:34 UTC
+
+- Latest branch head: ae3c8242beb1710a90b07d341d99fde2072ea665.
+- Commit 08aa8343b614a974cf340819466ee781219b1cb8 repaired Python SplitResult origin handling and escaped newline generation/test-source defects.
+- Actions run 51228709672 on 08aa834...: answer-eval SUCCESS; authenticated-api-smoke SUCCESS; backend-container SUCCESS; backend-dependency-audit SUCCESS; frontend-dependency-audit SUCCESS; project-knowledge SUCCESS; release-chain SUCCESS; secrets-scan SUCCESS; detect-changes SUCCESS. frontend-production-build FAILURE (deployment mode typed as literal development, triggering TS2367 against demo/production). frontend-unit-tests FAILURE (Node ESM could not resolve extensionless ./origin-policy import). backend-accounting was still in progress at last job poll; overall run not green.
+- Commit ae3c824... addresses the two frontend failures by typing DEPLOYMENT_MODE as the deployment-mode union and importing origin-policy.ts with its extension. No exact-head Actions run had appeared yet at checkpoint time; do not infer green.
+- Cloudflare Pages check for 08aa834... was build-in-progress with deployment ID c735af98-c52c-4960-9d99-06835eb1bee5. This is build status, not served-content acceptance. No served runtime-config/CSP/API checks on 08aa834... or ae3c824... have been completed.
+- PR description update was attempted but GitHub required an approval which was declined; this tracked state file is the durable checkpoint.
+- Migration identity remains NOT VERIFIED: no Vercel read-only project setting access for DATABASE_URL binding metadata, and no Neon read-only project/branch/database access. Need temporary Viewer-equivalent access or owner-supplied non-secret evidence showing provider, project, branch, DB name, demo/production designation, current Alembic revision, table inventory, and binding target identity. Do not provide connection strings/values. No DB connection, backup, trial or migration execution.
+- HOLD: no Ready/merge/deploy pending green exact-head CI, served Preview proof, Rifaat acceptance and authenticated 390x844/1440x900 screenshots. No new features.
