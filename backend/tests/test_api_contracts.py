@@ -93,10 +93,11 @@ def test_version_endpoint_contract(env):
     response = env["client"].get("/version")
     assert response.status_code == 200, response.text
     body = response.json()
-    assert set(body) == {"version", "commit", "environment"}
+    assert set(body) == {"version", "commit", "environment", "deploymentMode"}
     assert body["version"] == app.version
     assert body["commit"] == "unknown" or re.fullmatch(r"[0-9a-f]{12}", body["commit"])
     assert body["environment"] in {"unknown", "development", "preview", "production"}
+    assert body["deploymentMode"] in {"unknown", "demo", "production", "development"}
 
 
 def test_health_endpoint_contract(env):
