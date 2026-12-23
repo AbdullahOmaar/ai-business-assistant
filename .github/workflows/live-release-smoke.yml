@@ -24,6 +24,7 @@ jobs:
     env:
       AIBA_LIVE_WEB_URL: ${{ vars.AIBA_LIVE_WEB_URL }}
       AIBA_LIVE_API_URL: ${{ vars.AIBA_LIVE_API_URL }}
+      AIBA_DEPLOYMENT_MODE: demo
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,6 +61,15 @@ jobs:
           print(f"Using configured persistent web origin: https://{host}")
           print(f"Using configured persistent API origin: https://{api_host}")
           PY
+      - name: Require explicit demo deployment mode
+        env:
+          DEPLOYMENT_MODE: ${{ env.AIBA_DEPLOYMENT_MODE }}
+        run: |
+          test "$DEPLOYMENT_MODE" = "demo" || {
+            echo "::error::AIBA_DEPLOYMENT_MODE must be explicitly demo for this demo acceptance path; refusing missing or non-demo mode."
+            exit 1
+          }
+          echo "Demo acceptance mode explicitly verified."
       - name: Wait for the exact production frontend commit
         run: |
           frontend_sha="$(git log -1 --format=%H -- frontend)"
