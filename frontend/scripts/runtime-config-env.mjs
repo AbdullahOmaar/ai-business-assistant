@@ -61,6 +61,19 @@ export function exactProductionOrigin(raw, label = 'origin') {
   return parsed.origin;
 }
 
+export function resolveDemoApiOrigin(raw, policy = ORIGIN_POLICY) {
+  const value = String(raw ?? '').trim();
+  let parsed;
+  try { parsed = new URL(value); } catch { throw new Error('Demo API origin is invalid.'); }
+  if (parsed.protocol !== 'https:' || parsed.origin !== value || parsed.username || parsed.password ||
+      parsed.search || parsed.hash || parsed.pathname !== '/' ||
+      !Array.isArray(policy?.demoPreview?.apiOrigins) ||
+      !policy.demoPreview.apiOrigins.includes(value)) {
+    throw new Error('Demo API origin is not an approved exact alias in the shared origin policy.');
+  }
+  return parsed.origin;
+}
+
 export function createRuntimeConfigFromEnv(env = {}) {
   const mode = resolveDeploymentMode(env);
   if (mode === 'development' && !String(env.AIBA_RUNTIME_API_BASE_URL ?? '').trim() &&
@@ -78,13 +91,7 @@ export function createRuntimeConfigFromEnv(env = {}) {
 
   let apiBaseUrl;
   if (mode === 'demo') {
-    let parsed;
-    try { parsed = new URL(apiValue); } catch { throw new Error('Demo API origin is invalid.'); }
-    if (parsed.protocol !== 'https:' || parsed.origin !== apiValue ||
-        !ORIGIN_POLICY.demoPreview.apiOrigins.includes(apiValue)) {
-      throw new Error('Demo API origin is not an approved exact alias in the shared origin policy.');
-    }
-    apiBaseUrl = apiValue;
+    apiBaseUrl = resolveDemoApiOrigin(apiValue);
   } else if (mode === 'production') {
     apiBaseUrl = exactProductionOrigin(apiValue, 'AIBA_RUNTIME_API_BASE_URL');
   } else {
