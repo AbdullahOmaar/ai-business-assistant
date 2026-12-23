@@ -1,13 +1,12 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
+import { assertSkipWriteFlag, guardReadOnlyRoute, readOnlyGet } from '../scripts/preview-readonly-policy.mjs';
 import { ORIGIN_POLICY } from '../scripts/runtime-config-env.mjs';
 
 const webOrigin = (process.env.AIBA_PREVIEW_WEB_URL || '').trim();
 const apiOrigin = (process.env.AIBA_PREVIEW_API_URL || '').trim();
 const expectedCommit = (process.env.AIBA_EXPECTED_COMMIT || '').trim().slice(0, 12);
-if (!process.argv.includes('--skip-write')) {
-  throw new Error('Preview acceptance requires --skip-write; refusing to run without the read-only guard.');
-}
+assertSkipWriteFlag(process.argv);
 if (!/^[a-f0-9]{12}$/.test(expectedCommit)) throw new Error('AIBA_EXPECTED_COMMIT must identify the exact PR head.');
 for (const [label, value, allowed] of [
   ['web', webOrigin, ORIGIN_POLICY.demoPreview.webOrigins],
@@ -47,7 +46,7 @@ async function get(url, label, attempts = 3) {
   for (let i = 0; i < attempts; i += 1) {
     try {
       getRequests.push({ method: 'GET', url, label });
-      const response = await fetch(url, { method: 'GET', cache: 'no-store', signal: AbortSignal.timeout(15000) });
+      const response = await readOnlyGet(fetch, url, { cache: 'no-store', signal: AbortSignal.timeout(15000) });
       if (response.ok) return response;
       last = `HTTP ${response.status}`;
     } catch (error) {
@@ -126,14 +125,7 @@ for (const path of ['/health', '/readyz', '/version']) {
 const browser = await chromium.launch({ headless: true });
 try {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
-  page.on('request', request => {
-    if (!['GET', 'OPTIONS', 'HEAD'].includes(request.method())) evidence.writeMethodsObserved.push(request.method());
-  });
-  await page.route('**/*', route => {
-    const method = route.request().method();
-    if (['GET', 'OPTIONS', 'HEAD'].includes(method)) return route.continue();
-    return route.abort('blockedbyclient');
-  });
+  await page.route('**/*', route => guardReadOnlyRoute(route, evidence));
   try {
     const pageResponse = await page.goto(webOrigin, { waitUntil: 'domcontentloaded', timeout: 60000 });
     if (!pageResponse || pageResponse.status() !== 200) throw new Error('Preview browser navigation did not return HTTP 200.');
