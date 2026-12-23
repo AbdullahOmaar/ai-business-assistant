@@ -170,7 +170,10 @@ def version_info() -> dict[str, str]:
     return {
         "version": app.version,
         "commit": commit[:12],
+        # Keep provider environment separate from the explicit app mode:
+        # a Vercel Production deployment can host an isolated internal demo.
         "environment": os.getenv("VERCEL_ENV", "unknown"),
+        "deploymentMode": os.getenv("AIBA_DEPLOYMENT_MODE", "").strip().lower() or "unknown",
     }
 
 
