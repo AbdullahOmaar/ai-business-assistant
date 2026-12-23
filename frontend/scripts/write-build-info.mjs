@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createRuntimeConfigFromEnv, serializeRuntimeConfig, ORIGIN_POLICY, resolveDeploymentMode } from './runtime-config-env.mjs';
+import { buildConnectSrc, createRuntimeConfigFromEnv, serializeRuntimeConfig, ORIGIN_POLICY, resolveDeploymentMode } from './runtime-config-env.mjs';
 
 const frontendRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const packageInfo = JSON.parse(readFileSync(resolve(frontendRoot, 'package.json'), 'utf8'));
@@ -51,7 +51,7 @@ const generatedPolicyTypes = [
 ].join('\n');
 writeFileSync(resolve(frontendRoot, 'src/app/origin-policy.d.mts'), generatedPolicyTypes, 'utf8');
 
-const connectSrc = ["'self'", runtimeConfig.apiBaseUrl, ...ORIGIN_POLICY.connectSrcStatic].filter(Boolean).join(' ');
+const connectSrc = buildConnectSrc(runtimeConfig, ORIGIN_POLICY);
 const connectPattern = /connect-src [^;]+;/;
 const headersPath = resolve(frontendRoot, 'public/_headers');
 const headersText = readFileSync(headersPath, 'utf8');
