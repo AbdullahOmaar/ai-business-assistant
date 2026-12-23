@@ -8,6 +8,7 @@ test('isolated demo gate requires explicit authorization and deploymentMode=demo
   for (const [signal, mode] of [['', 'demo'], ['false', 'demo'], ['TRUE', 'demo'], ['true', 'production'], ['true', 'development'], ['true', 'missing'], ['true', getApiDeploymentMode({ environment: 'production' })]]) assert.equal(isIsolatedDemoAuthorized(signal, mode), false);
   assert.equal(getApiDeploymentMode({ deploymentMode: 'demo' }), 'demo');
 });
+
 test('exact origin accepts only the literal allowlisted HTTPS origin', () => {
   assert.equal(validateExactAllowedOrigin(allowed[0], allowed), allowed[0]);
   for (const value of ['https://*.example.test', 'https://other.example.test', 'http://api.preview.example.test', 'https://api.preview.example.test/path', 'https://api.preview.example.test?x=1', 'https://user:pass@api.preview.example.test']) assert.throws(() => validateExactAllowedOrigin(value, allowed));
