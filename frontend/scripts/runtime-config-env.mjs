@@ -74,6 +74,20 @@ export function resolveDemoApiOrigin(raw, policy = ORIGIN_POLICY) {
   return parsed.origin;
 }
 
+export function buildConnectSrc(runtimeConfig, policy = ORIGIN_POLICY) {
+  const apiOrigin = String(runtimeConfig?.apiBaseUrl ?? '').trim();
+  if (apiOrigin && policy?.demoPreview?.apiOrigins?.includes(apiOrigin)) {
+    resolveDemoApiOrigin(apiOrigin, policy);
+  } else if (apiOrigin) {
+    exactProductionOrigin(apiOrigin, 'CSP API origin');
+  }
+  const staticOrigins = Array.isArray(policy?.connectSrcStatic) ? policy.connectSrcStatic : [];
+  if (staticOrigins.some(origin => typeof origin !== 'string' || origin.includes('*'))) {
+    throw new Error('CSP connect-src policy must contain exact origins only.');
+  }
+  return ["'self'", apiOrigin, ...staticOrigins].filter(Boolean).join(' ');
+}
+
 export function createRuntimeConfigFromEnv(env = {}) {
   const mode = resolveDeploymentMode(env);
   if (mode === 'development' && !String(env.AIBA_RUNTIME_API_BASE_URL ?? '').trim() &&
