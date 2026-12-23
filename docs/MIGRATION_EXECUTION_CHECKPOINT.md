@@ -1,0 +1,52 @@
+# Migration execution checkpoint — 2026-12-23
+
+## Authorization and hard stop
+
+Boss decision seq 57941 authorizes migration execution only after the target database identity is independently verified. No database identity evidence is currently available from Vercel or Neon. Therefore **0039–0043 have NOT been executed by this checkpoint**. Do not run Alembic, connect to a database, create a snapshot, or infer the target from repository configuration.
+
+Required identity evidence (non-secret identifiers only): provider, project, branch, database name, demo/production classification, current Alembic revision, existing table inventory, and read-only confirmation that the DATABASE_URL binding in the existing Vercel API project resolves to the intended Neon database separate from Supabase. Never print or store the connection URL, credentials, host connection string, or secret values.
+
+## Source review — code only, not live database evidence
+
+| Revision | Source effect | Risk / preflight required | Downgrade |
+|---|---|---|---|
+| 0039_tenant_identity_profiles | Creates tenant_identity_profiles with business_id PK/FK, cascading tenant delete, profile fields and checks. No backfill. | Additive table creation; brief catalog/metadata locks expected. Verify businesses table exists and count existing profile rows (expected 0 before first application). Tenant isolation tests must pass. | Drops table and saved profiles; destructive. Use forward-only rollback (roll back app, retain schema). |
+| 0040_legacy_core_access | Adds businesses.legacy_core_access default false; selects every business with no current plan assignment; sets marker true; inserts missing invoices.enabled, inventory.enabled, accounting.enabled settings as true. | **Permission widening risk unresolved.** This can grant module settings to every unassigned workspace where keys are absent. Must prove current effective permissions for every candidate workspace before running. Obtain candidate workspace count and identifiers, count existing settings per key, and compare effective permissions before/after. Confirm idempotency under interruption/retry; current code recomputes candidates and skips existing keys, but a partially completed run and duplicate setting keys need explicit DB constraints review. Row-by-row SELECTs plus bulk insert may be slow and hold locks; estimate from actual candidate count and indexes. | No-op intentionally; forward-only. |
+| 0041_whatsapp_billing | Creates four tenant-scoped tables and indexes for counters, reservations, credit accounts/events. No rows or prices/caps are inserted. | Schema-only/additive. Table/index creation locks only the new tables; duration depends on catalog/DDL. Verify no application feature activation, no billing/pricing/cap values. | Drops tables/indexes and data; destructive. Forward-only rollback. |
+| 0042_default_trial_plan | Adds platform_plans.is_default_trial with default false and a partial unique index where true. | Schema-only. Existing rows receive false, so existing duplicate plans do **not** violate the partial index as currently written. Reassess if any default-true data or altered default is proposed. Index creation may briefly block writes to platform_plans. No trial duration is set. | Drops index/column. Forward-only rollback. |
+| 0043_tenant_queue | Creates tenant_copy_operations, durable_queue_jobs, durable_queue_steps and indexes; empty initially. Tenant FKs cascade on tenant delete; steps cascade on job delete. | Schema-only/additive. Review DDL locks and tenant isolation; verify queue/tenant-copy workers remain disabled until separately approved. | Drops tables/indexes and history. Forward-only rollback. |
+
+Order: 0039 → 0040 → 0041 → 0042 → 0043.
+
+## Mandatory trial and per-step evidence
+
+1. Verify target identity first; stop if any identity field is missing or points to production/shared/real customer data.
+2. Trial on a temporary database or separate Neon branch, using the same PostgreSQL major version and candidate app code. Run migration upgrade one revision at a time plus app tests and tenant-isolation tests.
+3. Before any persistent demo DB operation, take and verify a restorable snapshot/backup. Prepare a forward-only recovery plan: stop immediately on error, preserve schema/data, roll back application code if needed, and repair only with a reviewed forward migration. Do not run destructive downgrade.
+4. For each revision capture before/after: Alembic current revision; relevant table row counts; businesses candidate count; existing setting counts by key; rows inserted/updated; plan rows with is_default_trial=true; queue/tenant-copy row counts; index/constraint presence. No connection strings or secrets in evidence.
+5. Execute only on a proven isolated demo DB after backup, one revision at a time, verifying after each. Any error or unexpected count means immediate stop.
+6. 0040 must not expand effective workspace permissions beyond the pre-migration state. If the proof cannot be made, split/rework it or stop for Boss decision.
+7. 0041 and 0042 are schema-only: no price/cap population, billing activation, or commercial trial activation. Trial remains 14 days, dynamic/admin-configurable only under separate product decision. WhatsApp commercial limits/prices remain separately governed and are not set by these migrations.
+
+## Current verified status
+
+- Repository branch: aiba/platform-tenant-identity-theme; PR #563 remains OPEN/DRAFT/UNMERGED.
+- Source files for 0039–0043 were inspected on the branch. This is not evidence of a live database revision or table inventory.
+- Vercel API project DATABASE_URL binding: NOT ACCESSIBLE / NOT VERIFIED.
+- Neon provider/project/branch/database identity: NOT ACCESSIBLE / NOT VERIFIED.
+- Neon vs Supabase separation: NOT VERIFIED live.
+- Current Alembic revision and existing table counts: NOT RUN.
+- Snapshot/backup: NOT RUN.
+- Temporary DB trial and app/tenant-isolation tests for migration batch: NOT RUN.
+- Persistent migrations 0039–0043: NOT EXECUTED.
+- No production/shared database operation is authorized.
+
+## CI checkpoint at source review
+
+At SHA 85b11a398c23fb1bbcd328592709239aeff7f8b4, Actions run 51226978261 failed. Exact-head logs identify:
+- Python CORS policy calls urlsplit(...).origin, but urllib.parse.SplitResult has no origin attribute; backend test collection and app import fail.
+- Frontend generated origin-policy.ts is emitted with literal backslash-n separators, leaving the TypeScript module invalid.
+- runtime-config-env.spec.mjs contains literal escaped newlines in inserted test source, causing JSON/syntax parse failure.
+- Answer evaluation also failed; inspect its log independently after the structural failures are fixed.
+
+Do not claim green CI until a new exact head passes all required jobs. This file is a state checkpoint, not migration authorization or a claim that any migration has run.
