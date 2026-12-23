@@ -77,16 +77,28 @@ def test_firebase_resolver_rejects_invalid_or_revoked_tokens(monkeypatch, failur
 
 
 
-def test_version_info_reports_deployment_commit(monkeypatch):
+def test_version_info_reports_provider_environment_and_explicit_mode(monkeypatch):
     monkeypatch.setenv("VERCEL_GIT_COMMIT_SHA", "1234567890abcdef")
     monkeypatch.setenv("GITHUB_SHA", "fallback-sha")
     monkeypatch.setenv("VERCEL_ENV", "production")
+    monkeypatch.setenv("AIBA_DEPLOYMENT_MODE", "demo")
 
     info = version_info()
 
     assert info["version"] == app.version
     assert info["commit"] == "1234567890ab"
     assert info["environment"] == "production"
+    assert info["deploymentMode"] == "demo"
+
+
+def test_version_info_fails_closed_when_explicit_mode_is_missing(monkeypatch):
+    monkeypatch.setenv("VERCEL_ENV", "production")
+    monkeypatch.delenv("AIBA_DEPLOYMENT_MODE", raising=False)
+
+    info = version_info()
+
+    assert info["environment"] == "production"
+    assert info["deploymentMode"] == "unknown"
 
 
 def test_firebase_resolver_rejects_token_claims_for_another_project(monkeypatch):
