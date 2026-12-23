@@ -10,18 +10,24 @@ export function isReadOnlyMethod(method) {
   return READ_ONLY_METHODS.includes(String(method).toUpperCase());
 }
 
-export function isIsolatedDemoAuthorized(signal, apiEnvironment) {
-  return signal === 'true' && apiEnvironment === 'demo';
+export function getApiDeploymentMode(versionPayload) {
+  return versionPayload && typeof versionPayload.deploymentMode === 'string'
+    ? versionPayload.deploymentMode
+    : 'missing';
 }
 
-export function isolatedDemoGateReason(signal, apiEnvironment) {
-  if (apiEnvironment !== 'demo') {
-    return `NOT RUN — API environment is "${apiEnvironment || 'missing'}"; isolated-demo browser authorization requires environment=demo.`;
+export function isIsolatedDemoAuthorized(signal, apiDeploymentMode) {
+  return signal === 'true' && apiDeploymentMode === 'demo';
+}
+
+export function isolatedDemoGateReason(signal, apiDeploymentMode) {
+  if (apiDeploymentMode !== 'demo') {
+    return `NOT RUN — API deploymentMode is "${apiDeploymentMode || 'missing'}"; isolated-demo browser authorization requires deploymentMode=demo.`;
   }
   if (signal !== 'true') {
     return 'NOT RUN — AIBA_ISOLATED_DEMO_AUTHORIZED is not explicitly set to true.';
   }
-  return 'OPEN — explicit isolated-demo authorization and API environment=demo.';
+  return 'OPEN — explicit isolated-demo authorization and API deploymentMode=demo.';
 }
 
 export function recordBrowserStepsNotRun(evidence, reason) {
@@ -62,10 +68,10 @@ export async function guardReadOnlyRoute(route, evidence, options = {}) {
   return 'aborted';
 }
 
-export async function runIsolatedDemoBrowser(signal, apiEnvironment, callback) {
-  if (!isIsolatedDemoAuthorized(signal, apiEnvironment)) {
-    return { ran: false, reason: isolatedDemoGateReason(signal, apiEnvironment) };
+export async function runIsolatedDemoBrowser(signal, apiDeploymentMode, callback) {
+  if (!isIsolatedDemoAuthorized(signal, apiDeploymentMode)) {
+    return { ran: false, reason: isolatedDemoGateReason(signal, apiDeploymentMode) };
   }
   await callback();
-  return { ran: true, reason: isolatedDemoGateReason(signal, apiEnvironment) };
+  return { ran: true, reason: isolatedDemoGateReason(signal, apiDeploymentMode) };
 }

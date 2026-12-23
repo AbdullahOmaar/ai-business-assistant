@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
-import { assertSkipWriteFlag, guardReadOnlyRoute, isIsolatedDemoAuthorized, isolatedDemoGateReason, recordBrowserStepsNotRun, readOnlyGet, runIsolatedDemoBrowser } from '../scripts/preview-readonly-policy.mjs';
+import { assertSkipWriteFlag, getApiDeploymentMode, guardReadOnlyRoute, isIsolatedDemoAuthorized, isolatedDemoGateReason, recordBrowserStepsNotRun, readOnlyGet, runIsolatedDemoBrowser } from '../scripts/preview-readonly-policy.mjs';
 import { ORIGIN_POLICY } from '../scripts/runtime-config-env.mjs';
 
 const webOrigin = (process.env.AIBA_PREVIEW_WEB_URL || '').trim();
@@ -109,17 +109,17 @@ try {
   failures.push(evidence.runtimeConfig);
 }
 
-let apiEnvironment = 'missing';
+let apiDeploymentMode = 'missing';
 for (const path of ['/health', '/readyz', '/version']) {
   try {
     const response = await get(`${apiOrigin}${path}`, `API ${path}`, 3);
     const body = await response.json();
     const check = { path, status: response.status, body };
     apiChecks.push(check);
-    if (path === '/version') apiEnvironment = typeof body.environment === 'string' ? body.environment : 'missing';
+    if (path === '/version') apiDeploymentMode = getApiDeploymentMode(body);
     if (path === '/health' && body.status !== 'ok') throw new Error('health status is not ok');
     if (path === '/readyz' && body.status !== 'ready') throw new Error('readyz status is not ready');
-    if (path === '/version' && body.environment !== 'demo') throw new Error('API environment is not explicitly demo');
+    if (path === '/version' && apiDeploymentMode !== 'demo') throw new Error('API deploymentMode is not explicitly demo');
   } catch (error) {
     apiChecks.push({ path, status: 'NOT VERIFIED', error: String(error) });
     failures.push(`API ${path}: ${String(error)}`);
@@ -127,10 +127,10 @@ for (const path of ['/health', '/readyz', '/version']) {
 }
 
 const isolatedDemoSignal = process.env.AIBA_ISOLATED_DEMO_AUTHORIZED || '';
-const browserGateOpen = isIsolatedDemoAuthorized(isolatedDemoSignal, apiEnvironment);
-const browserGateReason = isolatedDemoGateReason(isolatedDemoSignal, apiEnvironment);
-evidence.isolatedDemoBrowserGate = browserGateOpen ? 'OPEN — explicit authorization and API environment=demo' : browserGateReason;
-const browserRun = await runIsolatedDemoBrowser(isolatedDemoSignal, apiEnvironment, async () => {
+const browserGateOpen = isIsolatedDemoAuthorized(isolatedDemoSignal, apiDeploymentMode);
+const browserGateReason = isolatedDemoGateReason(isolatedDemoSignal, apiDeploymentMode);
+evidence.isolatedDemoBrowserGate = browserGateOpen ? 'OPEN — explicit authorization and API deploymentMode=demo' : browserGateReason;
+const browserRun = await runIsolatedDemoBrowser(isolatedDemoSignal, apiDeploymentMode, async () => {
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
@@ -156,7 +156,7 @@ const browserRun = await runIsolatedDemoBrowser(isolatedDemoSignal, apiEnvironme
           });
           return { status: response.status, body: await response.json() };
         }, { apiOrigin, probeHeader: ORIGIN_POLICY.probeHeader });
-        evidence.browserCors = cors.status === 200 && cors.body.environment === 'demo' ? 'PASS' : 'FAIL — API version probe did not return demo';
+        evidence.browserCors = cors.status === 200 && cors.body.deploymentMode === 'demo' ? 'PASS' : 'FAIL — API deploymentMode probe did not return demo';
         if (evidence.browserCors !== 'PASS') failures.push('Browser CORS/API version probe failed.');
       } catch (error) {
         evidence.browserCors = `FAIL: ${String(error)}`;
