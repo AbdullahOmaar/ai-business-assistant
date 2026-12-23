@@ -1,4 +1,4 @@
-import { DEMO_API_ORIGINS, DEPLOYMENT_MODE } from './origin-policy.ts';
+import { DEMO_API_ORIGINS, DEPLOYMENT_MODE } from './origin-policy';
 
 export interface RuntimeConfig {
   apiBaseUrl: string;
@@ -18,7 +18,7 @@ function exactProductionOrigin(value: string): string {
   try { parsed = new URL(value); } catch { throw new Error('Runtime configuration is invalid.'); }
   if (parsed.protocol !== 'https:' || parsed.origin !== value || parsed.username || parsed.password ||
       parsed.search || parsed.hash || parsed.pathname !== '/' ||
-      /\\.(?:vercel\\.app|pages\\.dev)$/i.test(parsed.hostname)) throw new Error('Runtime configuration is invalid.');
+      /\.(?:vercel\.app|pages\.dev)$/i.test(parsed.hostname)) throw new Error('Runtime configuration is invalid.');
   return parsed.origin;
 }
 function validatedApiOrigin(value: unknown): string {

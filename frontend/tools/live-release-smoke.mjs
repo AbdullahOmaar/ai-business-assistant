@@ -46,7 +46,7 @@ try {
       try {
         const response = await fetch(base + path, {
           method: 'GET',
-          headers: { 'Accept': 'application/json', 'X-AIBA-Live-Probe': '1' },
+          headers: { 'Accept': 'application/json', [ORIGIN_POLICY.probeHeader]: '1' },
           cache: 'no-store',
         });
         results.push({ path, status: response.status, cors: 'PASS' });

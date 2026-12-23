@@ -63,7 +63,7 @@ def _development_origins() -> list[str]:
 def cors_settings() -> list[str]:
     mode = os.getenv("AIBA_DEPLOYMENT_MODE", "").strip().lower()
     if not mode:
-        if os.getenv("VERCEL_ENV", "").strip().lower() == "production":
+        if os.getenv("VERCEL_ENV", "").strip().lower() in ("preview", "production"):
             raise RuntimeError("AIBA_DEPLOYMENT_MODE is required in production; browser access is disabled.")
         mode = "development"
     policy = load_origin_policy()

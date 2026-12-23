@@ -38,7 +38,7 @@ const EMPTY_RUNTIME_CONFIG = {
 export function resolveDeploymentMode(env = {}) {
   const mode = String(env.AIBA_DEPLOYMENT_MODE ?? '').trim().toLowerCase();
   if (['demo', 'production', 'development'].includes(mode)) return mode;
-  if (!mode && (String(env.VERCEL_ENV ?? '').toLowerCase() === 'production' ||
+  if (!mode && (['preview', 'production'].includes(String(env.VERCEL_ENV ?? '').toLowerCase()) ||
       String(env.CF_PAGES_BRANCH ?? '') === 'main')) {
     throw new Error('AIBA_DEPLOYMENT_MODE is required for production; refusing placeholder runtime configuration.');
   }
@@ -52,7 +52,7 @@ export function exactProductionOrigin(raw, label = 'origin') {
   try { parsed = new URL(value); } catch { throw new Error(`${label} must be an exact HTTPS origin.`); }
   if (parsed.protocol !== 'https:' || parsed.origin !== value || parsed.username || parsed.password ||
       parsed.search || parsed.hash || parsed.pathname !== '/' ||
-      /\\.(?:vercel\\.app|pages\\.dev)$/i.test(parsed.hostname)) {
+      /\.(?:vercel\.app|pages\.dev)$/i.test(parsed.hostname)) {
     throw new Error(`${label} must be an exact HTTPS custom-domain origin without credentials, path, query, or fragment.`);
   }
   return parsed.origin;

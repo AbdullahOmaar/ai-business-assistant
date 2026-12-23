@@ -36,7 +36,7 @@ writeFileSync(resolve(frontendRoot, 'src/app/deployment-config.ts'), runtimeConf
 const deploymentMode = resolveDeploymentMode(process.env);
 const generatedPolicy = [
   '// Generated from backend/app/origin-policy.json; do not edit.',
-  `export const DEPLOYMENT_MODE = '${deploymentMode}' as const;`,
+  `export const DEPLOYMENT_MODE: 'development' | 'demo' | 'production' = '${deploymentMode}';`,
   `export const DEMO_API_ORIGINS = ${JSON.stringify(ORIGIN_POLICY.demoPreview.apiOrigins)} as const;`,
   `export const PROBE_HEADER = '${ORIGIN_POLICY.probeHeader}' as const;`,
   '',

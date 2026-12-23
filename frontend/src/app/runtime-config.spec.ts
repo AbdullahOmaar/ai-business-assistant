@@ -109,7 +109,7 @@ test('normalizes whitespace-only required values to the setup-required shape', (
 
 test('trims surrounding whitespace from valid public configuration values', () => {
   assert.deepEqual(validateRuntimeConfig({
-    apiBaseUrl: ' https://api.example.test/ ',
+    apiBaseUrl: ' https://api.example.test ',
     firebase: {
       apiKey: ' public-web-key ',
       authDomain: ' example.firebaseapp.com ',
@@ -117,7 +117,7 @@ test('trims surrounding whitespace from valid public configuration values', () =
       appId: ' 1:123:web:abc ',
     },
   }), {
-    apiBaseUrl: 'https://api.example.test/',
+    apiBaseUrl: 'https://api.example.test',
     firebase: { apiKey: 'public-web-key', authDomain: 'example.firebaseapp.com', projectId: 'example-project', appId: '1:123:web:abc' },
     sentry: { dsn: '', environment: '' },
   });
@@ -143,7 +143,7 @@ test('keeps missing and whitespace-only API URLs in setup-required state', () =>
   assert.equal(validateRuntimeConfig({ apiBaseUrl: '   ' }).apiBaseUrl, '');
 });
 
-test('accepts absolute HTTP and HTTPS API origins', () => {
+test('accepts HTTPS API origins and local HTTP development origins', () => {
   assert.equal(validateRuntimeConfig({ apiBaseUrl: 'https://api.example.test' }).apiBaseUrl,
     'https://api.example.test');
   assert.equal(validateRuntimeConfig({ apiBaseUrl: 'http://localhost:8000' }).apiBaseUrl,
