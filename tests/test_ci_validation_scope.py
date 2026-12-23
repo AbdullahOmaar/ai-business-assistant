@@ -347,8 +347,13 @@ class LiveReleaseWorkflowContractTests(unittest.TestCase):
         self.assertIn("  push:", triggers)
         self.assertIn("branches: [main]", triggers)
         self.assertIn("  workflow_dispatch:", triggers)
-        self.assertNotIn("pull_request:", triggers)
-        self.assertIn("if: github.ref == 'refs/heads/main'", self.live_job)
+        self.assertIn("  pull_request:", triggers)
+        self.assertIn("if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'", self.live_job)
+        preview_job = self.workflow.split("  preview-readonly:", 1)[1]
+        self.assertIn("github.event_name == 'pull_request'", preview_job)
+        self.assertIn("github.event.pull_request.head.ref == 'aiba/platform-tenant-identity-theme'", preview_job)
+        self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", preview_job)
+        self.assertIn("preview-readonly-smoke.mjs --skip-write", preview_job)
 
     def test_live_release_checks_exact_main_sha_and_requires_persistent_origins(self) -> None:
         self.assertIn("ref: ${{ github.sha }}", self.live_job)
