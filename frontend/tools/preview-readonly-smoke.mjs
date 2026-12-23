@@ -133,7 +133,7 @@ evidence.isolatedDemoBrowserGate = browserGateOpen ? 'OPEN — explicit authoriz
 const browser = await chromium.launch({ headless: true });
 try {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
-  await page.route('**/*', route => guardReadOnlyRoute(route, evidence, { blockApiOrigin: !browserGateOpen, apiOrigin }));
+  await page.route('**/*', route => guardReadOnlyRoute(route, evidence, { blockBrowserNetwork: !browserGateOpen, blockPreflight: !browserGateOpen, apiOrigin }));
   try {
     const pageResponse = await page.goto(webOrigin, { waitUntil: 'domcontentloaded', timeout: 60000 });
     if (!pageResponse || pageResponse.status() !== 200) throw new Error('Preview browser navigation did not return HTTP 200.');
