@@ -48,3 +48,15 @@ The preview smoke stops at the enforced CSP gate. The artifact explicitly record
 - **Live/Preview acceptance:** NOT RUN on this head. No Cloudflare deployment SHA has been read from the provider; no authenticated screenshots or browser CORS proof exist. No production request or write was made.
 - **Known external prerequisites, names only:** repository variable `AIBA_ISOLATED_DEMO_AUTHORIZED=true`; Cloudflare API token secret `CLOUDFLARE_API_TOKEN`; variables `CF_ACCOUNT_ID` and `CF_PAGES_PROJECT_NAME`. Their presence/permissions are **NOT VERIFIED**. No values or secrets were read or changed.
 - No production deployment, provider setting change, migration, Ready transition, merge or main write. Existing product constants unchanged: 14-day dynamic trial; WhatsApp service caps 300/1,000/2,000; offers 10/30/60; top-up 100 = 490 EGP / 30 SAR.
+
+
+## EXEC-PULSE-20261223-2118B — isolated-demo spec-contract blocker checkpoint
+
+- PR #563 remains **OPEN / DRAFT / UNMERGED / HOLD**. Branch: `aiba/platform-tenant-identity-theme`.
+- Pre-checkpoint HEAD: `a244664e4eca5acfba20b971288c9e5cd6e80897`. This evidence block records only that exact SHA; it does not imply that the results below apply to a later commit.
+- Production gate contract is intentionally strict: authorization signal exactly `'true'`, API `deploymentMode='demo'`, and API `environment='preview'`. The existing spec still exercises the legacy bare-`'demo'` argument and fails with **`false !== true`** at `frontend/scripts/isolated-demo-acceptance.spec.mjs:6`. This is a test/contract mismatch. The spec is not edited, and the production gate is not widened; accepting bare `'demo'` would violate the required contract.
+- Exact-head GitHub Actions run `51417545840` on `a244664e4eca5acfba20b971288c9e5cd6e80897`: **COMPLETED / FAILURE**. `frontend-unit-tests` **FAILURE** (job `158877563761`); `all-checks-passed` **FAILURE** (job `158881077163`); `backend-accounting` **SUCCESS** (job `158877563943`).
+- Exact-head live smoke run `51417545995` on the same SHA: **COMPLETED / FAILURE**. `pr-preview-readonly-acceptance` **FAILURE** (job `158877378153`); `live-browser-acceptance` **SKIPPED** (job `158877380562`); `pr-preview-isolated-demo-acceptance` **SKIPPED** (job `158877381298`).
+- Other exact-SHA status evidence: Cloudflare Pages **FAILURE** (as reported in the execution pulse); Vercel API **SUCCESS**; Vercel Web **FAILURE**; Semaphore pipeline **FAILURE**. Combined commit-status contexts independently show the Semaphore failure and Vercel API/Web states on this SHA.
+- This checkpoint makes no claim that the read-only acceptance failure is caused by the isolated-demo spec mismatch; the two results are recorded separately.
+- No spec edit, gate widening, feature work, provider write, deployment, migration, main write, Ready transition or merge. PR remains HOLD.
