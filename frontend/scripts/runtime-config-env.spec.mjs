@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createRuntimeConfigFromEnv, exactProductionOrigin, resolveDemoApiOrigin, RUNTIME_CONFIG_ENV_NAMES, serializeRuntimeConfig, ORIGIN_POLICY } from './runtime-config-env.mjs';
+import { buildConnectSrc, createRuntimeConfigFromEnv, exactProductionOrigin, resolveDemoApiOrigin, RUNTIME_CONFIG_ENV_NAMES, serializeRuntimeConfig, ORIGIN_POLICY } from './runtime-config-env.mjs';
 
 const completeEnv = {
   AIBA_DEPLOYMENT_MODE: 'development',
@@ -42,6 +42,17 @@ test('one exact API origin from the shared policy feeds runtime config and rejec
     approved + '?x=1', approved.replace('https:', 'http:'),
     approved.replace('://', '://user:pass@'),
   ]) assert.throws(() => resolveDemoApiOrigin(value));
+});
+
+test('generated CSP and runtime config use the same one exact API origin', () => {
+  const apiOrigin = ORIGIN_POLICY.demoPreview.apiOrigins[0];
+  const env = { ...completeEnv, AIBA_DEPLOYMENT_MODE: 'demo', AIBA_RUNTIME_API_BASE_URL: apiOrigin };
+  const runtime = createRuntimeConfigFromEnv(env);
+  const connectSrc = buildConnectSrc(runtime);
+  assert.equal(runtime.apiBaseUrl, apiOrigin);
+  assert.ok(connectSrc.split(' ').includes(apiOrigin));
+  assert.equal(connectSrc.includes('*'), false);
+  assert.throws(() => buildConnectSrc({ apiBaseUrl: 'https://*.example.test' }));
 });
 
 test('missing local development environment produces placeholders only', () => {
