@@ -36,12 +36,20 @@ writeFileSync(resolve(frontendRoot, 'src/app/deployment-config.ts'), runtimeConf
 const deploymentMode = resolveDeploymentMode(process.env);
 const generatedPolicy = [
   '// Generated from backend/app/origin-policy.json; do not edit.',
-  `export const DEPLOYMENT_MODE: 'development' | 'demo' | 'production' = '${deploymentMode}';`,
-  `export const DEMO_API_ORIGINS = ${JSON.stringify(ORIGIN_POLICY.demoPreview.apiOrigins)} as const;`,
-  `export const PROBE_HEADER = '${ORIGIN_POLICY.probeHeader}' as const;`,
+  `export const DEPLOYMENT_MODE = '${deploymentMode}';`,
+  `export const DEMO_API_ORIGINS = Object.freeze(${JSON.stringify(ORIGIN_POLICY.demoPreview.apiOrigins)});`,
+  `export const PROBE_HEADER = '${ORIGIN_POLICY.probeHeader}';`,
   '',
 ].join('\n');
-writeFileSync(resolve(frontendRoot, 'src/app/origin-policy.ts'), generatedPolicy, 'utf8');
+writeFileSync(resolve(frontendRoot, 'src/app/origin-policy.mjs'), generatedPolicy, 'utf8');
+const generatedPolicyTypes = [
+  '// Generated from backend/app/origin-policy.json; do not edit.',
+  "export declare const DEPLOYMENT_MODE: 'development' | 'demo' | 'production';",
+  'export declare const DEMO_API_ORIGINS: readonly string[];',
+  'export declare const PROBE_HEADER: string;',
+  '',
+].join('\n');
+writeFileSync(resolve(frontendRoot, 'src/app/origin-policy.d.mts'), generatedPolicyTypes, 'utf8');
 
 const connectSrc = ["'self'", runtimeConfig.apiBaseUrl, ...ORIGIN_POLICY.connectSrcStatic].filter(Boolean).join(' ');
 const connectPattern = /connect-src [^;]+;/;
