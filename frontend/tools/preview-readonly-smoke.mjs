@@ -37,15 +37,22 @@ async function get(url, label, attempts = 40) {
 
 const rootResponse = await get(`${webOrigin}/`, 'Cloudflare PR preview');
 const csp = rootResponse.headers.get('content-security-policy') || '';
-if (!csp) throw new Error('Preview root response has no Content-Security-Policy header.');
-// Multiple CSP header fields may be coalesced into a comma-separated value.
-const connectSources = csp
-  .split(',')
-  .flatMap(policy => policy.split(';'))
-  .filter(directive => /^\s*connect-src\s/i.test(directive))
-  .flatMap(directive => directive.trim().split(/\s+/).slice(1));
-if (!connectSources.includes(apiOrigin) || connectSources.includes('*')) {
-  throw new Error('Served CSP connect-src does not contain the exact approved API origin (wildcards are forbidden).');
+const reportOnlyCsp = rootResponse.headers.get('content-security-policy-report-only') || '';
+await mkdir('artifacts/preview-readonly', { recursive: true });
+if (!csp) throw new Error('Preview root response has no enforced Content-Security-Policy header.');
+// Headers.get() may coalesce multiple CSP policies; extract every connect-src directive.
+const connectSources = [...csp.matchAll(/connect-src\\s+([^;]*)/gi)]
+  .flatMap(match => match[1].split(/[\\s,]+/).filter(Boolean));
+const cspDiagnostic = {
+  enforcedPolicyPresent: Boolean(csp),
+  reportOnlyPolicyPresent: Boolean(reportOnlyCsp),
+  expectedApiOrigin: apiOrigin,
+  connectSources,
+  wildcardSources: connectSources.filter(source => source.includes('*')),
+};
+if (!connectSources.includes(apiOrigin) || cspDiagnostic.wildcardSources.length) {
+  await writeFile('artifacts/preview-readonly/csp-diagnostic.json', JSON.stringify(cspDiagnostic, null, 2));
+  throw new Error(`Served enforced CSP connect-src mismatch: ${JSON.stringify(cspDiagnostic)}`);
 }
 const runtimeResponse = await get(`${webOrigin}/runtime-config.json`, 'runtime-config.json');
 const runtime = await runtimeResponse.json();
