@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
-import { assertSkipWriteFlag, guardReadOnlyRoute, isIsolatedDemoAuthorized, isolatedDemoGateReason, recordBrowserStepsNotRun, readOnlyGet } from '../scripts/preview-readonly-policy.mjs';
+import { assertSkipWriteFlag, guardReadOnlyRoute, isIsolatedDemoAuthorized, isolatedDemoGateReason, recordBrowserStepsNotRun, readOnlyGet, runIsolatedDemoBrowser } from '../scripts/preview-readonly-policy.mjs';
 import { ORIGIN_POLICY } from '../scripts/runtime-config-env.mjs';
 
 const webOrigin = (process.env.AIBA_PREVIEW_WEB_URL || '').trim();
@@ -130,20 +130,18 @@ const isolatedDemoSignal = process.env.AIBA_ISOLATED_DEMO_AUTHORIZED || '';
 const browserGateOpen = isIsolatedDemoAuthorized(isolatedDemoSignal, apiEnvironment);
 const browserGateReason = isolatedDemoGateReason(isolatedDemoSignal, apiEnvironment);
 evidence.isolatedDemoBrowserGate = browserGateOpen ? 'OPEN — explicit authorization and API environment=demo' : browserGateReason;
-const browser = await chromium.launch({ headless: true });
-try {
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
-  await page.route('**/*', route => guardReadOnlyRoute(route, evidence, { blockBrowserNetwork: !browserGateOpen, blockPreflight: !browserGateOpen, apiOrigin }));
+const browserRun = await runIsolatedDemoBrowser(isolatedDemoSignal, apiEnvironment, async () => {
+  const browser = await chromium.launch({ headless: true });
   try {
-    const pageResponse = await page.goto(webOrigin, { waitUntil: 'domcontentloaded', timeout: 60000 });
-    if (!pageResponse || pageResponse.status() !== 200) throw new Error('Preview browser navigation did not return HTTP 200.');
-    await page.locator('.version-pill').waitFor({ state: 'visible', timeout: 30000 });
-    const versionTitle = await page.locator('.version-pill').getAttribute('title');
-    evidence.uiCommit = versionTitle || 'missing';
-    if (!versionTitle?.includes(`UI commit ${expectedCommit}`)) throw new Error('Preview UI commit does not match the expected PR head.');
-    if (!browserGateOpen) {
-      recordBrowserStepsNotRun(evidence, browserGateReason);
-    } else {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
+    await page.route('**/*', route => guardReadOnlyRoute(route, evidence, { apiOrigin }));
+    try {
+      const pageResponse = await page.goto(webOrigin, { waitUntil: 'domcontentloaded', timeout: 60000 });
+      if (!pageResponse || pageResponse.status() !== 200) throw new Error('Preview browser navigation did not return HTTP 200.');
+      await page.locator('.version-pill').waitFor({ state: 'visible', timeout: 30000 });
+      const versionTitle = await page.locator('.version-pill').getAttribute('title');
+      evidence.uiCommit = versionTitle || 'missing';
+      if (!versionTitle?.includes(`UI commit ${expectedCommit}`)) throw new Error('Preview UI commit does not match the expected PR head.');
       evidence.screenshots390x844 = 'CAPTURED — signed-out read-only view';
       await page.screenshot({ path: `${out}/390x844.png`, animations: 'disabled' });
       await page.setViewportSize({ width: 1440, height: 900 });
@@ -164,14 +162,15 @@ try {
         evidence.browserCors = `FAIL: ${String(error)}`;
         failures.push(evidence.browserCors);
       }
+    } catch (error) {
+      failures.push(`Browser preview: ${String(error)}`);
+      evidence.browser = `FAIL: ${String(error)}`;
     }
-  } catch (error) {
-    failures.push(`Browser preview: ${String(error)}`);
-    evidence.browser = `FAIL: ${String(error)}`;
+  } finally {
+    await browser.close();
   }
-} finally {
-  await browser.close();
-}
+});
+if (!browserRun.ran) recordBrowserStepsNotRun(evidence, browserRun.reason);
 
 evidence.skipWriteZeroWriteCapture = {
   explicitNodeRequests: getRequests,

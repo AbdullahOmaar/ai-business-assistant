@@ -61,3 +61,11 @@ export async function guardReadOnlyRoute(route, evidence, options = {}) {
   await route.abort('blockedbyclient');
   return 'aborted';
 }
+
+export async function runIsolatedDemoBrowser(signal, apiEnvironment, callback) {
+  if (!isIsolatedDemoAuthorized(signal, apiEnvironment)) {
+    return { ran: false, reason: isolatedDemoGateReason(signal, apiEnvironment) };
+  }
+  await callback();
+  return { ran: true, reason: isolatedDemoGateReason(signal, apiEnvironment) };
+}

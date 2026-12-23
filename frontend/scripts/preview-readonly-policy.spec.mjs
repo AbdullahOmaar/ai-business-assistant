@@ -8,6 +8,7 @@ import {
   isolatedDemoGateReason,
   readOnlyGet,
   recordBrowserStepsNotRun,
+  runIsolatedDemoBrowser,
 } from './preview-readonly-policy.mjs';
 
 test('preview runner refuses to start unless --skip-write is explicit', () => {
@@ -96,4 +97,35 @@ test('closed gate blocks API GET and OPTIONS preflight without issuing browser r
   assert.equal(evidence.browserApiRequestsBlocked.length, 3);
   assert.deepEqual(evidence.writeMethodsObserved, []);
   assert.equal(evidence.writesIssuedByRunner, 0);
+});
+
+test('production with explicit authorization never invokes the browser callback', async () => {
+  let invoked = false;
+  const result = await runIsolatedDemoBrowser('true', 'production', async () => { invoked = true; });
+  assert.equal(invoked, false);
+  assert.equal(result.ran, false);
+  assert.match(result.reason, /environment is "production"/);
+});
+
+test('production without authorization never invokes the browser callback', async () => {
+  let invoked = false;
+  const result = await runIsolatedDemoBrowser('', 'production', async () => { invoked = true; });
+  assert.equal(invoked, false);
+  assert.equal(result.ran, false);
+});
+
+test('demo without explicit authorization never invokes the browser callback', async () => {
+  let invoked = false;
+  const result = await runIsolatedDemoBrowser('', 'demo', async () => { invoked = true; });
+  assert.equal(invoked, false);
+  assert.equal(result.ran, false);
+  assert.match(result.reason, /not explicitly set to true/);
+});
+
+test('demo with explicit authorization invokes the browser callback', async () => {
+  let invoked = false;
+  const result = await runIsolatedDemoBrowser('true', 'demo', async () => { invoked = true; });
+  assert.equal(invoked, true);
+  assert.equal(result.ran, true);
+  assert.match(result.reason, /^OPEN/);
 });
