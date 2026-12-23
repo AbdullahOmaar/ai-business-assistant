@@ -1,0 +1,63 @@
+name: AIBA-10101 Cloudflare build reproduction (temporary)
+
+on:
+  push:
+    branches:
+      - aiba/platform-tenant-identity-theme
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aiba-10101-cloudflare-repro-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  reproduce:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/aiba/platform-tenant-identity-theme' && github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      AIBA_DEPLOYMENT_MODE: demo
+      AIBA_RUNTIME_API_BASE_URL: https://ai-business-assistant-api.vercel.app
+      AIBA_RUNTIME_FIREBASE_API_KEY: ci-placeholder-not-a-real-key
+      AIBA_RUNTIME_FIREBASE_AUTH_DOMAIN: ci-placeholder.invalid
+      AIBA_RUNTIME_FIREBASE_PROJECT_ID: ci-placeholder
+      AIBA_RUNTIME_FIREBASE_APP_ID: 1:000000000000:web:0000000000000000000000
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+      - name: Verify exact source SHA
+        run: test "$(git rev-parse HEAD)" = "${{ github.sha }}"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Reproduce repository frontend build command with demo runtime configuration
+        working-directory: frontend
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "SOURCE_SHA=${GITHUB_SHA}"
+            echo "NODE_VERSION=$(node --version)"
+            echo "NPM_VERSION=$(npm --version)"
+            echo "AIBA_DEPLOYMENT_MODE=${AIBA_DEPLOYMENT_MODE}"
+            echo "AIBA_RUNTIME_API_BASE_URL=${AIBA_RUNTIME_API_BASE_URL}"
+            echo "Firebase settings: non-secret CI placeholders only (no production values)"
+            echo "COMMAND: npm ci --no-audit --no-fund"
+            npm ci --no-audit --no-fund
+            echo "COMMAND: npm run prebuild"
+            npm run prebuild
+            echo "COMMAND: npx ng build"
+            npx ng build
+          } 2>&1 | tee ../aiba-10101-cloudflare-build.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: aiba-10101-cloudflare-build-log
+          path: aiba-10101-cloudflare-build.log
+          if-no-files-found: error
+          retention-days: 7
