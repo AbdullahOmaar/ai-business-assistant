@@ -40,7 +40,7 @@ const generatedPolicy = [
   `export const DEMO_API_ORIGINS = ${JSON.stringify(ORIGIN_POLICY.demoPreview.apiOrigins)} as const;`,
   `export const PROBE_HEADER = '${ORIGIN_POLICY.probeHeader}' as const;`,
   '',
-].join('\\n');
+].join('\n');
 writeFileSync(resolve(frontendRoot, 'src/app/origin-policy.ts'), generatedPolicy, 'utf8');
 
 const connectSrc = ["'self'", runtimeConfig.apiBaseUrl, ...ORIGIN_POLICY.connectSrcStatic].filter(Boolean).join(' ');
@@ -54,7 +54,7 @@ const vercel = JSON.parse(readFileSync(vercelPath, 'utf8'));
 const csp = vercel.headers?.[0]?.headers?.find(item => item.key === 'Content-Security-Policy');
 if (!csp || !connectPattern.test(csp.value)) throw new Error('Vercel CSP connect-src directive is missing.');
 csp.value = csp.value.replace(connectPattern, `connect-src ${connectSrc};`);
-writeFileSync(vercelPath, `${JSON.stringify(vercel, null, 2)}\\n`, 'utf8');
+writeFileSync(vercelPath, `${JSON.stringify(vercel, null, 2)}\n`, 'utf8');
 writeFileSync(
   resolve(frontendRoot, 'public/runtime-config.json'),
   serializeRuntimeConfig(runtimeConfig),

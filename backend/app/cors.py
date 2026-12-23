@@ -24,7 +24,7 @@ def _exact_https_origin(value: str, *, provider_alias: bool = False) -> str:
         raise ValueError("Origin must be an exact HTTPS origin.")
     if not provider_alias and parsed.hostname.lower().endswith((".vercel.app", ".pages.dev")):
         raise ValueError("Production origin must use an exact custom domain.")
-    return parsed.origin
+    return f"{parsed.scheme}://{parsed.netloc}"
 
 
 def load_origin_policy() -> dict:
@@ -56,7 +56,7 @@ def _development_origins() -> list[str]:
             raise ValueError("Development CORS values must be exact origins.")
         if parsed.scheme == "http" and parsed.hostname not in ("localhost", "127.0.0.1", "::1"):
             raise ValueError("Non-local development origins must use HTTPS.")
-        values.append(parsed.origin)
+        values.append(f"{parsed.scheme}://{parsed.netloc}")
     return list(dict.fromkeys(values))
 
 
