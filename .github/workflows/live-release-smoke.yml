@@ -3,6 +3,9 @@ name: Live release smoke and screenshots
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
   workflow_dispatch:
 
 permissions:
@@ -15,7 +18,7 @@ concurrency:
 jobs:
   live:
     name: live-browser-acceptance
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -88,5 +91,40 @@ jobs:
         with:
           name: aiba-live-browser-acceptance
           path: frontend/artifacts/
+          if-no-files-found: warn
+          retention-days: 14
+
+  preview-readonly:
+    name: pr-preview-readonly-acceptance
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'aiba/platform-tenant-identity-theme' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      AIBA_PREVIEW_WEB_URL: https://aiba-platform-tenant-identit.ai-business-assistant-web.pages.dev
+      AIBA_PREVIEW_API_URL: https://ai-business-assistant-api.vercel.app
+      AIBA_EXPECTED_COMMIT: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Verify exact PR head checkout
+        run: test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6.1.0
+        with:
+          node-version: "22"
+      - name: Install browser runner without changing project dependencies
+        working-directory: frontend
+        run: |
+          npm ci
+          npm install --no-save --package-lock=false playwright@1.57.0
+          npx playwright install --with-deps chromium
+      - name: Run exact-origin read-only Preview acceptance
+        working-directory: frontend
+        run: node tools/preview-readonly-smoke.mjs --skip-write
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: aiba-pr-preview-readonly-acceptance
+          path: frontend/artifacts/preview-readonly/
           if-no-files-found: warn
           retention-days: 14
