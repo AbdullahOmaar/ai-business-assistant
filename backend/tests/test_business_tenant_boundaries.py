@@ -2024,3 +2024,62 @@ def test_supplier_create_denies_non_members_without_side_effects_and_allows_memb
         else:
             app.state.principal_resolver = previous_resolver
         engine.dispose()
+
+
+def test_synthetic_tenant_a_and_b_cannot_cross_read_or_mutate():
+    """Two isolated synthetic tenants must not read or mutate one another."""
+    engine = create_engine(
+        "sqlite+pysqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    previous_factory = getattr(app.state, "session_factory", None)
+    previous_resolver = getattr(app.state, "principal_resolver", None)
+    app.state.session_factory = sessionmaker(bind=engine, expire_on_commit=False)
+    try:
+        client = TestClient(app)
+        app.state.principal_resolver = lambda request: AuthenticatedPrincipal("synthetic-tenant-a")
+        tenant_a = client.post("/api/v1/businesses", json={"name": "AIBA-SYNTHETIC-TENANT-A", "currency_code": "EGP"})
+        assert tenant_a.status_code == 201
+        tenant_a_id = tenant_a.json()["id"]
+        customer_a = client.post(f"/api/v1/businesses/{tenant_a_id}/customers", json={"name": "AIBA-SYNTHETIC-CUSTOMER-A"})
+        assert customer_a.status_code == 201
+        customer_a_id = customer_a.json()["id"]
+
+        app.state.principal_resolver = lambda request: AuthenticatedPrincipal("synthetic-tenant-b")
+        tenant_b = client.post("/api/v1/businesses", json={"name": "AIBA-SYNTHETIC-TENANT-B", "currency_code": "EGP"})
+        assert tenant_b.status_code == 201
+        tenant_b_id = tenant_b.json()["id"]
+        customer_b = client.post(f"/api/v1/businesses/{tenant_b_id}/customers", json={"name": "AIBA-SYNTHETIC-CUSTOMER-B"})
+        assert customer_b.status_code == 201
+        customer_b_id = customer_b.json()["id"]
+
+        assert client.get(f"/api/v1/businesses/{tenant_b_id}").status_code == 200
+        assert client.get(f"/api/v1/businesses/{tenant_a_id}").status_code == 403
+        assert client.get(f"/api/v1/businesses/{tenant_a_id}/customers/{customer_a_id}").status_code == 403
+        denied_a = client.patch(f"/api/v1/businesses/{tenant_a_id}/customers/{customer_a_id}", json={"name": "AIBA-CROSS-TENANT-MUTATION"})
+        assert denied_a.status_code == 403
+
+        app.state.principal_resolver = lambda request: AuthenticatedPrincipal("synthetic-tenant-a")
+        assert client.get(f"/api/v1/businesses/{tenant_a_id}").status_code == 200
+        assert client.get(f"/api/v1/businesses/{tenant_b_id}").status_code == 403
+        assert client.get(f"/api/v1/businesses/{tenant_b_id}/customers/{customer_b_id}").status_code == 403
+        denied_b = client.patch(f"/api/v1/businesses/{tenant_b_id}/customers/{customer_b_id}", json={"name": "AIBA-CROSS-TENANT-MUTATION"})
+        assert denied_b.status_code == 403
+
+        assert client.get(f"/api/v1/businesses/{tenant_a_id}/customers/{customer_a_id}").json()["name"] == "AIBA-SYNTHETIC-CUSTOMER-A"
+        app.state.principal_resolver = lambda request: AuthenticatedPrincipal("synthetic-tenant-b")
+        assert client.get(f"/api/v1/businesses/{tenant_b_id}/customers/{customer_b_id}").json()["name"] == "AIBA-SYNTHETIC-CUSTOMER-B"
+    finally:
+        if previous_factory is None:
+            if hasattr(app.state, "session_factory"):
+                del app.state.session_factory
+        else:
+            app.state.session_factory = previous_factory
+        if previous_resolver is None:
+            if hasattr(app.state, "principal_resolver"):
+                del app.state.principal_resolver
+        else:
+            app.state.principal_resolver = previous_resolver
+        engine.dispose()
