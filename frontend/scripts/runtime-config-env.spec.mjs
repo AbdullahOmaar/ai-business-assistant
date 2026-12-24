@@ -1,8 +1,26 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { buildConnectSrc, createRuntimeConfigFromEnv, exactProductionOrigin, resolveDemoApiOrigin, RUNTIME_CONFIG_ENV_NAMES, serializeRuntimeConfig, ORIGIN_POLICY } from './runtime-config-env.mjs';
 
 const NEW_API_PREVIEW_ORIGIN = 'https://ai-business-assistant-api-git-aiba-pl-ca9777-abdullahomarrefaat.vercel.app';
+
+test('Vercel static CSP contains every exact API origin from shared policy and no wildcard', () => {
+  const frontendRoot = fileURLToPath(new URL('..', import.meta.url));
+  const vercel = JSON.parse(readFileSync(resolve(frontendRoot, 'vercel.json'), 'utf8'));
+  const csp = vercel.headers?.[0]?.headers?.find(item => item.key === 'Content-Security-Policy')?.value;
+  assert.equal(typeof csp, 'string');
+  const connectSrcMatch = csp.match(/(?:^|;)\\s*connect-src\\s+([^;]+)/);
+  assert.ok(connectSrcMatch, 'Vercel CSP connect-src directive must exist');
+  const sources = connectSrcMatch[1].trim().split(/\\s+/);
+  for (const approved of ORIGIN_POLICY.demoPreview.apiOrigins) {
+    assert.ok(sources.includes(approved), `Missing exact API origin in Vercel CSP: ${approved}`);
+  }
+  assert.equal(sources.some(source => source.includes('*')), false, 'CSP connect-src must not contain wildcard sources');
+});
+
 
 const completeEnv = {
   AIBA_DEPLOYMENT_MODE: 'development',
