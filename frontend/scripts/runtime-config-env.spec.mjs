@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildConnectSrc, createRuntimeConfigFromEnv, exactProductionOrigin, resolveDemoApiOrigin, RUNTIME_CONFIG_ENV_NAMES, serializeRuntimeConfig, ORIGIN_POLICY } from './runtime-config-env.mjs';
@@ -9,7 +10,8 @@ const NEW_API_PREVIEW_ORIGIN = 'https://ai-business-assistant-api-git-aiba-pl-ca
 
 test('Vercel static CSP contains every exact API origin from shared policy and no wildcard', () => {
   const frontendRoot = fileURLToPath(new URL('..', import.meta.url));
-  const vercel = JSON.parse(readFileSync(resolve(frontendRoot, 'vercel.json'), 'utf8'));
+  const vercelSource = execFileSync('git', ['show', 'HEAD:frontend/vercel.json'], { cwd: frontendRoot, encoding: 'utf8' });
+  const vercel = JSON.parse(vercelSource);
   const csp = vercel.headers?.[0]?.headers?.find(item => item.key === 'Content-Security-Policy')?.value;
   assert.equal(typeof csp, 'string');
   const connectSrcDirective = csp.split(';').map(part => part.trim()).find(part => part.startsWith('connect-src '));
