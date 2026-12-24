@@ -1,6 +1,31 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assertSkipWriteFlag, getApiDeploymentMode, guardReadOnlyRoute, isIsolatedDemoAuthorized, isReadOnlyMethod, isolatedDemoGateReason, readOnlyGet, recordBrowserStepsNotRun, runIsolatedDemoBrowser } from './preview-readonly-policy.mjs';
+import { assertSkipWriteFlag, resolvePreviewApiOrigin, getApiDeploymentMode, guardReadOnlyRoute, isIsolatedDemoAuthorized, isReadOnlyMethod, isolatedDemoGateReason, readOnlyGet, recordBrowserStepsNotRun, runIsolatedDemoBrowser } from './preview-readonly-policy.mjs';
+
+
+const previewPolicy = { demoPreview: { apiOrigins: [
+  'https://ai-business-assistant-api.vercel.app',
+  'https://ai-business-assistant-api-git-aiba-pl-ca9777-abdullahomarrefaat.vercel.app',
+] } };
+
+test('preview API origin is selected from runtime config and accepts either exact approved origin', () => {
+  for (const apiBaseUrl of previewPolicy.demoPreview.apiOrigins) {
+    assert.equal(resolvePreviewApiOrigin({ apiBaseUrl }, previewPolicy), apiBaseUrl);
+  }
+});
+
+test('preview API origin rejects missing, malformed, unlisted, path, scheme and wildcard values', () => {
+  for (const apiBaseUrl of [
+    '', 'not-a-url', 'https://unlisted.example.test',
+    'https://ai-business-assistant-api.vercel.app/path',
+    'http://ai-business-assistant-api.vercel.app',
+    'https://*.vercel.app',
+    'https://user:pass@ai-business-assistant-api.vercel.app',
+    'https://ai-business-assistant-api.vercel.app?x=1',
+  ]) assert.throws(() => resolvePreviewApiOrigin({ apiBaseUrl }, previewPolicy));
+  assert.throws(() => resolvePreviewApiOrigin({ apiBaseUrl: previewPolicy.demoPreview.apiOrigins[0] },
+    { demoPreview: { apiOrigins: [] } }));
+});
 
 test('preview runner refuses to start unless --skip-write is explicit', () => {
   assert.doesNotThrow(() => assertSkipWriteFlag(['node', 'preview-readonly-smoke.mjs', '--skip-write']));
