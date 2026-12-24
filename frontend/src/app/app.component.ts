@@ -2007,7 +2007,7 @@ export class AppComponent implements OnInit, OnDestroy {
       this.currentAuthEmail = user.email ?? null;
       this.signedIn = true;
       this.userEmail = user.email || this.t('common.signedInUser');
-      await this.checkPlatformAdminAccess();
+      void this.checkPlatformAdminAccess();
       await this.loadBusinesses();
     } catch (error) {
       this.error = this.message(error, 'auth');
@@ -2047,8 +2047,8 @@ export class AppComponent implements OnInit, OnDestroy {
     this.currentAuthEmail = user.email ?? null;
     this.signedIn = true;
     this.userEmail = user.email || this.t('common.signedInUser');
-    await this.checkPlatformAdminAccess();
-    await this.loadBusinesses();
+    void this.checkPlatformAdminAccess();
+      await this.loadBusinesses();
   }
 
   openExperienceCenter(): void {
@@ -2844,8 +2844,8 @@ export class AppComponent implements OnInit, OnDestroy {
       if (user) {
         this.signedIn = true;
         this.userEmail = user.email || this.t('common.signedInUser');
-        await this.checkPlatformAdminAccess();
-        await this.loadBusinesses();
+        void this.checkPlatformAdminAccess();
+      await this.loadBusinesses();
       }
     } catch (error) {
       this.error = this.message(error);
