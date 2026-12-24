@@ -1227,7 +1227,7 @@ export class AppComponent implements OnInit, OnDestroy {
   private currentAuthUid: string | null = null;
   private currentAuthEmail: string | null = null;
   private businessListRequestVersion = 0;
-  private staleWorkspaceCacheActive = false;
+  staleWorkspaceCacheActive = false;
   private staleWorkspaceCacheBusinessId: string | null = null;
   private authTransitionVersion = 0;
   private pendingAuthSnapshot: AuthUserSnapshot | null | undefined;

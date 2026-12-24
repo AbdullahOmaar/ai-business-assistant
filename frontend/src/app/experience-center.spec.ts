@@ -67,7 +67,7 @@ test('the center is reachable from the auth screen and renders only while signed
   assert.ok(app.includes('(experienceCenterRequest)="openExperienceCenter()"'));
   // The shell renders the center inside the signed-out branch, before
   // the auth screen, and the signed-in workspace branch is untouched.
-  const signedOutBranch = app.indexOf('@if (!initialized || startupFailed || setupNeeded || !signedIn)');
+  const signedOutBranch = app.indexOf('@if (!initialized || (startupFailed && !staleWorkspaceCacheActive) || setupNeeded || !signedIn)');
   const centerRender = app.indexOf('<aba-experience-center');
   const authRender = app.indexOf('<aba-auth-screen');
   const workspaceBranch = app.indexOf('<aside class="sidebar"');

@@ -25,8 +25,8 @@ test('workspace list performs three increasing timeout retries and guards every 
   assert.match(retry, /retryDelaysMs = \[500, 1_000, 2_000\]/);
   assert.match(retry, /attempt <= retryDelaysMs\.length/);
   assert.match(retry, /if \(!this\.isTimeoutError\(error\) \|\| attempt === retryDelaysMs\.length\) throw error;/);
-  assert.ok(retry.indexOf('await new Promise(resolve => setTimeout(resolve, retryDelaysMs[attempt]))') <
-    retry.lastIndexOf('try {'));
+  assert.ok(retry.indexOf('await new Promise(resolve => setTimeout(resolve, retryDelaysMs[attempt]))') >
+    retry.indexOf('if (!this.isTimeoutError(error)'));
   assert.match(retry, /requestVersion !== this\.businessListRequestVersion/);
   assert.match(retry, /!this\.signedIn \|\| requestUid !== this\.currentAuthUid/);
 });
