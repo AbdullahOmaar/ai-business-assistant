@@ -101,9 +101,9 @@ test('accepts a delayed response only while identity, role, workspace, and custo
 const appComponentSource = readFileSync(new URL('./app.component.ts', import.meta.url), 'utf8');
 
 test('workspace restoration never waits for optional platform-admin access', () => {
-  const sequences = appComponentSource.match(/void this\.checkPlatformAdminAccess\\(\\);\\s*await this\.loadBusinesses\\(\\);/g) || [];
+  const sequences = appComponentSource.match(/void this\.checkPlatformAdminAccess\(\);\s*await this\.loadBusinesses\(\);/g) || [];
   assert.equal(sequences.length, 3, 'startup, password sign-in, and demo sign-in restore workspaces independently');
-  assert.doesNotMatch(appComponentSource, /await this\.checkPlatformAdminAccess\\(\\)/);
+  assert.doesNotMatch(appComponentSource, /await this\.checkPlatformAdminAccess\(\)/);
 });
 
 
