@@ -130,6 +130,9 @@ test('runtime-config response distinguishes exact Vercel SSO protection from oth
   assert.equal(classifyPreviewRuntimeConfigResponse(response(302, 'https://vercel.com/sso-api?url=https%3A%2F%2Fpreview.example')).status, 'BLOCKED');
   assert.equal(classifyPreviewRuntimeConfigResponse(response(307, 'https://vercel.com/sso-api/')).status, 'BLOCKED');
   assert.equal(classifyPreviewRuntimeConfigResponse(response(302, 'https://attacker.example/sso-api')).status, 'FAIL');
+  assert.equal(classifyPreviewRuntimeConfigResponse(response(302, 'https://vercel.com.evil.test/sso-api')).status, 'FAIL');
+  assert.equal(classifyPreviewRuntimeConfigResponse(response(302, 'https://evil-vercel.com/sso-api')).status, 'FAIL');
+  assert.equal(classifyPreviewRuntimeConfigResponse(response(302, 'http://vercel.com/sso-api')).status, 'FAIL');
   assert.equal(classifyPreviewRuntimeConfigResponse(response(302, 'https://vercel.com/login')).status, 'FAIL');
   assert.equal(classifyPreviewRuntimeConfigResponse(response(503, '')).status, 'FAIL');
   assert.equal(classifyPreviewRuntimeConfigResponse(response(200, '', true)).status, 'READY');

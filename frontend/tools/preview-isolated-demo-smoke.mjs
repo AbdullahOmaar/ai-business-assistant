@@ -28,6 +28,7 @@ async function getJson(url, label) {
 }
 const runtimeConfig = await getJson(`${webOrigin}/runtime-config.json`, 'Preview runtime-config.json');
 apiOrigin = resolvePreviewApiOrigin(runtimeConfig, ORIGIN_POLICY);
+evidence.apiOrigin = apiOrigin;
 try {
   const version = await getJson(`${apiOrigin}/version`, 'API /version');
   const mode = getApiDeploymentMode(version);
