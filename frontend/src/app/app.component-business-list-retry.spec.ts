@@ -36,7 +36,7 @@ test('second timeout is surfaced through the existing failure path without clear
 });
 
 test('membership listing remains one joined server query rather than a per-business fetch loop', () => {
-  const backend = readFileSync(new URL('../../../../backend/app/core_features_api.py', import.meta.url), 'utf8');
+  const backend = readFileSync(new URL('../../../backend/app/core_features_api.py', import.meta.url), 'utf8');
   const start = backend.indexOf('@router.get("/businesses")');
   const end = backend.indexOf('@router.get("/businesses/{business_id}/memberships")', start);
   assert.ok(start >= 0 && end > start);
