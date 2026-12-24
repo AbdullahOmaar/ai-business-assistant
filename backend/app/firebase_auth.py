@@ -241,6 +241,9 @@ def firebase_principal_resolver(request: Request) -> AuthenticatedPrincipal:
             uid = claims.get("sub")
             if not isinstance(uid, str) or not uid.strip():
                 raise HTTPException(status_code=401, detail="Firebase ID token has no valid user subject.")
+        # Apply the public-demo privilege boundary after either verifier. The
+        # Admin SDK path must not bypass the guard used by the JWKS fallback.
+        if os.getenv("AIBA_DEPLOYMENT_MODE", "").strip().lower() == "demo":
             _ensure_demo_principal_not_privileged(request, project_id, uid)
     except HTTPException:
         raise

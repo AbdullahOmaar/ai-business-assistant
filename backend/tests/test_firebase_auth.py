@@ -121,6 +121,55 @@ def test_firebase_resolver_prefers_admin_sdk_and_keeps_revocation_check(monkeypa
     assert calls["check_revoked"] is True
 
 
+def test_firebase_admin_path_rejects_configured_platform_super_admin(monkeypatch):
+    import firebase_admin.auth
+
+    monkeypatch.setenv("FIREBASE_PROJECT_ID", "test-project")
+    monkeypatch.setenv("AIBA_DEPLOYMENT_MODE", "demo")
+    monkeypatch.setenv("PLATFORM_SUPER_ADMIN_UIDS", "firebase:test-project:user-123")
+    monkeypatch.setattr(firebase_auth, "_firebase_app", lambda: object())
+    monkeypatch.setattr(
+        firebase_admin.auth,
+        "verify_id_token",
+        lambda _token, *, app, check_revoked: {
+            "uid": "user-123",
+            "aud": "test-project",
+            "iss": "https://securetoken.google.com/test-project",
+        },
+    )
+    with pytest.raises(HTTPException) as error:
+        firebase_auth.firebase_principal_resolver(
+            _request([(b"authorization", b"Bearer valid-token")])
+        )
+    assert error.value.status_code == 403
+
+
+def test_firebase_admin_path_rejects_active_delegated_platform_role(monkeypatch):
+    import firebase_admin.auth
+
+    monkeypatch.setenv("FIREBASE_PROJECT_ID", "test-project")
+    monkeypatch.setenv("AIBA_DEPLOYMENT_MODE", "demo")
+    monkeypatch.delenv("PLATFORM_SUPER_ADMIN_UIDS", raising=False)
+    monkeypatch.setattr(firebase_auth, "_firebase_app", lambda: object())
+    monkeypatch.setattr(
+        firebase_admin.auth,
+        "verify_id_token",
+        lambda _token, *, app, check_revoked: {
+            "uid": "user-123",
+            "aud": "test-project",
+            "iss": "https://securetoken.google.com/test-project",
+        },
+    )
+    with pytest.raises(HTTPException) as error:
+        firebase_auth.firebase_principal_resolver(
+            _request(
+                [(b"authorization", b"Bearer valid-token")],
+                delegated_role="active-role",
+            )
+        )
+    assert error.value.status_code == 403
+
+
 def test_firebase_resolver_accepts_valid_public_jwks_token(monkeypatch, jwks_key):
     monkeypatch.setenv("FIREBASE_PROJECT_ID", "test-project")
     token = _signed_token(jwks_key)
