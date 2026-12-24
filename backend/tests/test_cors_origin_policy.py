@@ -7,6 +7,11 @@ from starlette.testclient import TestClient
 from app.cors import cors_settings, load_origin_policy
 
 
+NEW_WEB_PREVIEW_ORIGIN = (
+    "https://ai-business-assistant-web-git-aiba-pl-c6b9d8-abdullahomarrefaat.vercel.app"
+)
+
+
 def _client(origins: list[str]) -> TestClient:
     app = FastAPI()
     app.add_middleware(
@@ -24,6 +29,7 @@ def test_demo_uses_only_exact_shared_web_aliases(monkeypatch) -> None:
     monkeypatch.delenv("CORS_ALLOWED_ORIGINS", raising=False)
     origins = cors_settings()
     assert origins == load_origin_policy()["demoPreview"]["webOrigins"]
+    assert NEW_WEB_PREVIEW_ORIGIN in origins
     client = _client(origins)
     for origin in origins:
         response = client.options("/health", headers={
@@ -45,6 +51,12 @@ def test_demo_rejects_unlisted_provider_aliases_and_lookalikes(monkeypatch) -> N
         "http://ai-business-assistant-web.pages.dev",
         "https://ai-business-assistant-web.pages.dev/path",
         "https://ai-business-assistant-web.pages.dev?x=1",
+        "https://ai-business-assistant-web-git-aiba-pl-c6b9d8-abdullahomarrefaat.vercel.app.attacker.example",
+        "https://sub.ai-business-assistant-web-git-aiba-pl-c6b9d8-abdullahomarrefaat.vercel.app",
+        "https://ai-business-assistant-web-git-aiba-pl-other-abdullahomarrefaat.vercel.app",
+        "http://ai-business-assistant-web-git-aiba-pl-c6b9d8-abdullahomarrefaat.vercel.app",
+        "https://ai-business-assistant-web-git-aiba-pl-c6b9d8-abdullahomarrefaat.vercel.app/path",
+        "https://ai-business-assistant-web-git-aiba-pl-c6b9d8-abdullahomarrefaat.vercel.app?x=1",
     ):
         response = client.options("/health", headers={
             "Origin": origin,

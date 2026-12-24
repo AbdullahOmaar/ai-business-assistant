@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildConnectSrc, createRuntimeConfigFromEnv, exactProductionOrigin, resolveDemoApiOrigin, RUNTIME_CONFIG_ENV_NAMES, serializeRuntimeConfig, ORIGIN_POLICY } from './runtime-config-env.mjs';
 
+const NEW_API_PREVIEW_ORIGIN = 'https://ai-business-assistant-api-git-aiba-pl-ca9777-abdullahomarrefaat.vercel.app';
+
 const completeEnv = {
   AIBA_DEPLOYMENT_MODE: 'development',
   AIBA_RUNTIME_API_BASE_URL: 'https://api.example.test',
@@ -18,6 +20,7 @@ test('production and preview without explicit mode fail closed', () => {
 });
 
 test('demo mode accepts only exact aliases from shared policy', () => {
+  assert.ok(ORIGIN_POLICY.demoPreview.apiOrigins.includes(NEW_API_PREVIEW_ORIGIN));
   const env = { ...completeEnv, AIBA_DEPLOYMENT_MODE: 'demo',
     AIBA_RUNTIME_API_BASE_URL: ORIGIN_POLICY.demoPreview.apiOrigins[0] };
   assert.equal(createRuntimeConfigFromEnv(env).apiBaseUrl, env.AIBA_RUNTIME_API_BASE_URL);
@@ -31,28 +34,40 @@ test('demo mode accepts only exact aliases from shared policy', () => {
   ]) assert.throws(() => createRuntimeConfigFromEnv({ ...env, AIBA_RUNTIME_API_BASE_URL: value }));
 });
 
-test('one exact API origin from the shared policy feeds runtime config and rejects wildcard/mismatch', () => {
-  assert.equal(ORIGIN_POLICY.demoPreview.apiOrigins.length, 1);
-  const approved = ORIGIN_POLICY.demoPreview.apiOrigins[0];
-  assert.equal(resolveDemoApiOrigin(approved), approved);
-  const env = { ...completeEnv, AIBA_DEPLOYMENT_MODE: 'demo', AIBA_RUNTIME_API_BASE_URL: approved };
-  assert.equal(createRuntimeConfigFromEnv(env).apiBaseUrl, approved);
+test('both exact API origins from shared policy feed runtime config and CSP', () => {
+  assert.deepEqual(ORIGIN_POLICY.demoPreview.apiOrigins, [
+    'https://ai-business-assistant-api.vercel.app', NEW_API_PREVIEW_ORIGIN,
+  ]);
+  for (const approved of ORIGIN_POLICY.demoPreview.apiOrigins) {
+    assert.equal(resolveDemoApiOrigin(approved), approved);
+    const env = { ...completeEnv, AIBA_DEPLOYMENT_MODE: 'demo', AIBA_RUNTIME_API_BASE_URL: approved };
+    const runtime = createRuntimeConfigFromEnv(env);
+    const connectSrc = buildConnectSrc(runtime);
+    assert.equal(runtime.apiBaseUrl, approved);
+    assert.ok(connectSrc.split(' ').includes(approved));
+    assert.equal(connectSrc.includes('*'), false);
+  }
   for (const value of [
-    'https://*.example.test', 'https://other.example.test', approved + '/path',
-    approved + '?x=1', approved.replace('https:', 'http:'),
-    approved.replace('://', '://user:pass@'),
+    'https://*.example.test', 'https://unlisted.example.test',
+    ...ORIGIN_POLICY.demoPreview.apiOrigins.flatMap(approved => [
+      approved + '.attacker.example',
+      approved.replace('://', '://sub.'),
+      approved.replace(/^(https:\/\/[^/]+).*$/, '$1/path'),
+      approved + '?x=1',
+      approved.replace('https:', 'http:'),
+      approved.replace('://', '://user:pass@'),
+    ]),
+    'https://ai-business-assistant-api-git-aiba-pl-other-abdullahomarrefaat.vercel.app',
   ]) assert.throws(() => resolveDemoApiOrigin(value));
+  assert.throws(() => buildConnectSrc({ apiBaseUrl: 'https://*.example.test' }));
 });
 
-test('generated CSP and runtime config use the same one exact API origin', () => {
-  const apiOrigin = ORIGIN_POLICY.demoPreview.apiOrigins[0];
-  const env = { ...completeEnv, AIBA_DEPLOYMENT_MODE: 'demo', AIBA_RUNTIME_API_BASE_URL: apiOrigin };
-  const runtime = createRuntimeConfigFromEnv(env);
-  const connectSrc = buildConnectSrc(runtime);
-  assert.equal(runtime.apiBaseUrl, apiOrigin);
-  assert.ok(connectSrc.split(' ').includes(apiOrigin));
-  assert.equal(connectSrc.includes('*'), false);
-  assert.throws(() => buildConnectSrc({ apiBaseUrl: 'https://*.example.test' }));
+test('shared demo policy adds only the two requested exact Preview aliases', () => {
+  assert.deepEqual(ORIGIN_POLICY.demoPreview.webOrigins, [
+    'https://ai-business-assistant-web.pages.dev',
+    'https://aiba-platform-tenant-identit.ai-business-assistant-web.pages.dev',
+    'https://ai-business-assistant-web-git-aiba-pl-c6b9d8-abdullahomarrefaat.vercel.app',
+  ]);
 });
 
 test('missing local development environment produces placeholders only', () => {
