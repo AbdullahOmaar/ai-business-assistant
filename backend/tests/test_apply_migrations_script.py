@@ -51,15 +51,14 @@ def test_apply_migrations_refuses_non_postgres_url() -> None:
     assert "DATABASE_URL" in (result.stdout + result.stderr)
 
 def test_apply_migrations_skips_on_preview_deployments() -> None:
-    """A preview deployment shares Production's DATABASE_URL, so it must
-    never migrate: VERCEL_ENV=preview exits 0 and prints "skipped" before
-    any Alembic command runs — it does not even need a database URL."""
+    """A generic Preview without explicit demo opt-in exits safely before
+    any Alembic command runs, without needing a database URL."""
     env = {k: v for k, v in os.environ.items() if k != "DATABASE_URL"}
     env["VERCEL_ENV"] = "preview"
     result = run_script(env)
     assert result.returncode == 0
     assert "skipped" in result.stdout
-    assert "VERCEL_ENV=preview" in result.stdout
+    assert "Preview migration opt-in is disabled" in result.stdout
     assert "alembic" not in result.stdout.lower()
 
 
@@ -89,13 +88,13 @@ def test_demo_preview_requires_exact_neon_host_and_database_allowlist() -> None:
         "VERCEL_ENV": "preview",
         "AIBA_DEPLOYMENT_MODE": "demo",
         "AIBA_DEMO_MIGRATIONS_ENABLED": "true",
-        "DATABASE_URL": "postgresql+psycopg://user:password@ep-demo-123.eu-central-1.aws.neon.tech/aiba_demo",
-        "AIBA_DEMO_DATABASE_HOST": "ep-demo-123.eu-central-1.aws.neon.tech",
+        "DATABASE_URL": "postgresql+psycopg://fake_user:fake_password@demo-db.example.invalid.neon.tech/aiba_demo",
+        "AIBA_DEMO_DATABASE_HOST": "demo-db.example.invalid.neon.tech",
         "AIBA_DEMO_DATABASE_NAME": "aiba_demo",
     }
     module.validate_demo_preview_database(valid)
 
-    wrong_host = dict(valid, DATABASE_URL=valid["DATABASE_URL"].replace("ep-demo-123", "ep-production-456"))
+    wrong_host = dict(valid, DATABASE_URL=valid["DATABASE_URL"].replace("demo-db", "production-db"))
     with pytest.raises(ValueError, match="exact Neon allowlist"):
         module.validate_demo_preview_database(wrong_host)
 
@@ -110,8 +109,8 @@ def test_demo_preview_runs_upgrade_head_only_after_all_guards(monkeypatch, tmp_p
         "VERCEL_ENV": "preview",
         "AIBA_DEPLOYMENT_MODE": "demo",
         "AIBA_DEMO_MIGRATIONS_ENABLED": "true",
-        "DATABASE_URL": "postgresql+psycopg://user:password@ep-demo-123.eu-central-1.aws.neon.tech/aiba_demo",
-        "AIBA_DEMO_DATABASE_HOST": "ep-demo-123.eu-central-1.aws.neon.tech",
+        "DATABASE_URL": "postgresql+psycopg://fake_user:fake_password@demo-db.example.invalid.neon.tech/aiba_demo",
+        "AIBA_DEMO_DATABASE_HOST": "demo-db.example.invalid.neon.tech",
         "AIBA_DEMO_DATABASE_NAME": "aiba_demo",
     }
     for key, value in env.items():
