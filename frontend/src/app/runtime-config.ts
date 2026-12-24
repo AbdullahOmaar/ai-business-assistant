@@ -4,6 +4,8 @@ export interface RuntimeConfig {
   apiBaseUrl: string;
   firebase: { apiKey: string; authDomain: string; projectId: string; appId: string; };
   sentry: { dsn: string; environment: string; };
+  /** Public credentials for a dedicated synthetic demo account only. */
+  demo?: { email: string; password: string };
 }
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -49,6 +51,16 @@ export function validateRuntimeConfig(value: unknown): RuntimeConfig {
   const rawFirebase = value['firebase'];
   if (rawFirebase !== undefined && rawFirebase !== null && !isRecord(rawFirebase)) throw new Error('Runtime configuration is invalid.');
   const firebase = isRecord(rawFirebase) ? rawFirebase : {};
+  const rawDemo = value['demo'];
+  if (rawDemo !== undefined && rawDemo !== null && !isRecord(rawDemo)) throw new Error('Runtime configuration is invalid.');
+  const demo = isRecord(rawDemo) ? rawDemo : {};
+  const demoEmail = optionalString(demo['email']);
+  const rawDemoPassword = demo['password'];
+  if (rawDemoPassword !== undefined && rawDemoPassword !== null && typeof rawDemoPassword !== 'string') {
+    throw new Error('Runtime configuration is invalid.');
+  }
+  const demoPassword = typeof rawDemoPassword === 'string' ? rawDemoPassword : '';
+  if (Boolean(demoEmail) !== Boolean(demoPassword.trim())) throw new Error('Runtime configuration is invalid.');
   const rawSentry = value['sentry'];
   if (rawSentry !== undefined && rawSentry !== null && !isRecord(rawSentry)) throw new Error('Runtime configuration is invalid.');
   const sentry = isRecord(rawSentry) ? rawSentry : {};
@@ -56,6 +68,7 @@ export function validateRuntimeConfig(value: unknown): RuntimeConfig {
     apiBaseUrl: validatedApiOrigin(value['apiBaseUrl']),
     firebase: { apiKey: optionalString(firebase['apiKey']), authDomain: optionalString(firebase['authDomain']),
       projectId: optionalString(firebase['projectId']), appId: optionalString(firebase['appId']) },
+    ...(demoEmail ? { demo: { email: demoEmail, password: demoPassword } } : {}),
     sentry: { dsn: optionalString(sentry['dsn']), environment: optionalString(sentry['environment']) },
   };
   if (DEPLOYMENT_MODE !== 'development' &&

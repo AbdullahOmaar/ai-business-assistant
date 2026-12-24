@@ -15,6 +15,8 @@ export const RUNTIME_CONFIG_ENV_NAMES = Object.freeze([
   'AIBA_RUNTIME_FIREBASE_AUTH_DOMAIN',
   'AIBA_RUNTIME_FIREBASE_PROJECT_ID',
   'AIBA_RUNTIME_FIREBASE_APP_ID',
+  'AIBA_RUNTIME_DEMO_EMAIL',
+  'AIBA_RUNTIME_DEMO_PASSWORD',
   'AIBA_RUNTIME_SENTRY_DSN',
   'AIBA_RUNTIME_SENTRY_ENVIRONMENT',
 ]);
@@ -90,6 +92,14 @@ export function buildConnectSrc(runtimeConfig, policy = ORIGIN_POLICY) {
 
 export function createRuntimeConfigFromEnv(env = {}) {
   const mode = resolveDeploymentMode(env);
+  const demoEmail = String(env.AIBA_RUNTIME_DEMO_EMAIL ?? '').trim();
+  const demoPassword = String(env.AIBA_RUNTIME_DEMO_PASSWORD ?? '');
+  if (Boolean(demoEmail) !== Boolean(demoPassword.trim())) {
+    throw new Error('Demo email and password must be configured together.');
+  }
+  if (demoEmail && mode !== 'demo') {
+    throw new Error('Public demo credentials are allowed only in demo deployment mode.');
+  }
   if (mode === 'development' && !String(env.AIBA_RUNTIME_API_BASE_URL ?? '').trim() &&
       Object.values(FIREBASE_ENV).every(key => !String(env[key] ?? '').trim())) return EMPTY_RUNTIME_CONFIG;
   const firebase = Object.fromEntries(Object.entries(FIREBASE_ENV)
@@ -118,6 +128,9 @@ export function createRuntimeConfigFromEnv(env = {}) {
     }
     apiBaseUrl = apiValue;
   }
+  // These are intentionally public credentials for a dedicated synthetic demo
+  // identity; never use a real user's password or enable them in production mode.
   return { ...EMPTY_RUNTIME_CONFIG, apiBaseUrl, firebase,
+    ...(demoEmail ? { demo: { email: demoEmail, password: demoPassword } } : {}),
     sentry: { dsn, environment: dsn ? environment : '' } };
 }

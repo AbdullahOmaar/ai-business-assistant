@@ -2034,14 +2034,15 @@ export class AppComponent implements OnInit, OnDestroy {
     }
   }
 
-  // The one demo-login flow (docs/PUBLIC_DEMO_ACCESS.md): the API
-  // mints a Firebase custom token for the shared demo identity and the
-  // visitor lands in the demo workspace under ordinary tenant
-  // authorization. There is no other demo auth path; the auth screen
-  // and the Experience Center both run through here.
+  // Prefer direct Firebase email/password sign-in when public credentials
+  // for the isolated synthetic demo account are configured. These values are
+  // public by design and must never identify a real user or privileged account.
+  // Otherwise preserve the existing server-minted custom-token flow.
   private async runDemoLogin(): Promise<void> {
-    const session = await this.api.createDemoSession();
-    const user = await this.auth.signInWithCustomToken(session.custom_token);
+    const config = await this.auth.getRuntimeConfig();
+    const user = config.demo?.email && config.demo.password
+      ? await this.auth.signIn(config.demo.email, config.demo.password)
+      : await this.auth.signInWithCustomToken((await this.api.createDemoSession()).custom_token);
     this.currentAuthUid = user.uid;
     this.currentAuthEmail = user.email ?? null;
     this.signedIn = true;

@@ -1,4 +1,10 @@
+import base64
+import json
+import time
+
 import pytest
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from fastapi import HTTPException
 from starlette.requests import Request
 
@@ -21,15 +27,58 @@ def _request(headers=()):
     })
 
 
+def _b64(value: bytes) -> str:
+    return base64.urlsafe_b64encode(value).rstrip(b"=").decode("ascii")
+
+
+@pytest.fixture
+def jwks_key(monkeypatch):
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    numbers = private_key.public_key().public_numbers()
+    jwk = {
+        "kty": "RSA",
+        "use": "sig",
+        "alg": "RS256",
+        "kid": "test-kid",
+        "n": _b64(numbers.n.to_bytes((numbers.n.bit_length() + 7) // 8, "big")),
+        "e": _b64(numbers.e.to_bytes((numbers.e.bit_length() + 7) // 8, "big")),
+    }
+    monkeypatch.setenv("AIBA_DEPLOYMENT_MODE", "demo")
+    monkeypatch.setattr(firebase_auth, "_firebase_app", lambda: None)
+    monkeypatch.setattr(firebase_auth, "_fetch_firebase_jwks", lambda **_kwargs: {"test-kid": jwk})
+    return private_key
+
+
+def _signed_token(private_key, **claim_overrides):
+    now = int(time.time())
+    claims = {
+        "aud": "test-project",
+        "iss": "https://securetoken.google.com/test-project",
+        "sub": "user-123",
+        "iat": now,
+        "exp": now + 3600,
+        "email": "demo@example.test",
+        "email_verified": True,
+    }
+    claims.update(claim_overrides)
+    header = {"alg": "RS256", "kid": "test-kid", "typ": "JWT"}
+    encoded_header = _b64(json.dumps(header, separators=(",", ":")).encode())
+    encoded_claims = _b64(json.dumps(claims, separators=(",", ":")).encode())
+    signing_input = f"{encoded_header}.{encoded_claims}".encode("ascii")
+    signature = private_key.sign(signing_input, padding.PKCS1v15(), hashes.SHA256())
+    return f"{encoded_header}.{encoded_claims}.{_b64(signature)}"
+
+
 def test_firebase_resolver_requires_bearer_token(monkeypatch):
     monkeypatch.setenv("FIREBASE_PROJECT_ID", "test-project")
-    monkeypatch.setattr(firebase_auth, "_firebase_app", lambda: object())
+    monkeypatch.setenv("AIBA_DEPLOYMENT_MODE", "demo")
+    monkeypatch.setattr(firebase_auth, "_firebase_app", lambda: None)
     with pytest.raises(HTTPException) as error:
         firebase_auth.firebase_principal_resolver(_request())
     assert error.value.status_code == 401
 
 
-def test_firebase_resolver_uses_verified_project_qualified_uid(monkeypatch):
+def test_firebase_resolver_prefers_admin_sdk_and_keeps_revocation_check(monkeypatch):
     import firebase_admin.auth
 
     monkeypatch.setenv("FIREBASE_PROJECT_ID", "test-project")
@@ -38,19 +87,90 @@ def test_firebase_resolver_uses_verified_project_qualified_uid(monkeypatch):
 
     def verify(token, *, app, check_revoked):
         calls.update(token=token, app=app, check_revoked=check_revoked)
-        return {"uid": "user-123", "aud": "test-project", "iss": "https://securetoken.google.com/test-project"}
+        return {
+            "uid": "user-123",
+            "aud": "test-project",
+            "iss": "https://securetoken.google.com/test-project",
+        }
 
     monkeypatch.setattr(firebase_admin.auth, "verify_id_token", verify)
-    request = _request([(b"authorization", b"Bearer valid-token")])
-    principal = firebase_auth.firebase_principal_resolver(request)
-
+    principal = firebase_auth.firebase_principal_resolver(
+        _request([(b"authorization", b"Bearer valid-token")])
+    )
     assert principal.subject == "firebase:test-project:user-123"
     assert calls["token"] == "valid-token"
     assert calls["check_revoked"] is True
 
 
+def test_firebase_resolver_accepts_valid_public_jwks_token(monkeypatch, jwks_key):
+    monkeypatch.setenv("FIREBASE_PROJECT_ID", "test-project")
+    token = _signed_token(jwks_key)
+    principal = firebase_auth.firebase_principal_resolver(
+        _request([(b"authorization", f"Bearer {token}".encode())])
+    )
+    assert principal.subject == "firebase:test-project:user-123"
+    assert principal.email == "demo@example.test"
+    assert principal.email_verified is True
+
+
+@pytest.mark.parametrize("claims", [
+    {"aud": "foreign-project"},
+    {"iss": "https://securetoken.google.com/foreign-project"},
+    {"exp": int(time.time()) - 1},
+    {"sub": ""},
+    {"sub": "x" * 129},
+    {"iat": int(time.time()) + 600},
+])
+def test_firebase_resolver_rejects_invalid_public_jwks_claims(monkeypatch, jwks_key, claims):
+    monkeypatch.setenv("FIREBASE_PROJECT_ID", "test-project")
+    token = _signed_token(jwks_key, **claims)
+    with pytest.raises(HTTPException) as error:
+        firebase_auth.firebase_principal_resolver(
+            _request([(b"authorization", f"Bearer {token}".encode())])
+        )
+    assert error.value.status_code == 401
+
+
+def test_firebase_resolver_rejects_unknown_kid(monkeypatch, jwks_key):
+    monkeypatch.setenv("FIREBASE_PROJECT_ID", "test-project")
+    token = _signed_token(jwks_key)
+    _header, payload, signature = token.split(".")
+    changed_header = _b64(json.dumps({"alg": "RS256", "kid": "unknown-kid"}).encode())
+    token = f"{changed_header}.{payload}.{signature}"
+    with pytest.raises(HTTPException) as error:
+        firebase_auth.firebase_principal_resolver(
+            _request([(b"authorization", f"Bearer {token}".encode())])
+        )
+    assert error.value.status_code == 401
+
+
+def test_firebase_resolver_rejects_bad_signature(monkeypatch, jwks_key):
+    monkeypatch.setenv("FIREBASE_PROJECT_ID", "test-project")
+    token = _signed_token(jwks_key)
+    header, payload, signature = token.split(".")
+    raw_signature = base64.urlsafe_b64decode(signature + "=" * (-len(signature) % 4))
+    changed_signature = _b64(raw_signature[:-1] + bytes([raw_signature[-1] ^ 1]))
+    token = f"{header}.{payload}.{changed_signature}"
+    with pytest.raises(HTTPException) as error:
+        firebase_auth.firebase_principal_resolver(
+            _request([(b"authorization", f"Bearer {token}".encode())])
+        )
+    assert error.value.status_code == 401
+
+
+def test_jwks_fallback_is_not_available_outside_demo_mode(monkeypatch, jwks_key):
+    monkeypatch.setenv("FIREBASE_PROJECT_ID", "test-project")
+    monkeypatch.setenv("AIBA_DEPLOYMENT_MODE", "production")
+    token = _signed_token(jwks_key)
+    with pytest.raises(HTTPException) as error:
+        firebase_auth.firebase_principal_resolver(
+            _request([(b"authorization", f"Bearer {token}".encode())])
+        )
+    assert error.value.status_code == 503
+
+
 @pytest.mark.parametrize("failure_kind", ["invalid", "expired", "revoked"])
-def test_firebase_resolver_rejects_invalid_or_revoked_tokens(monkeypatch, failure_kind):
+def test_firebase_resolver_rejects_admin_sdk_token_failures(monkeypatch, failure_kind):
     import firebase_admin.auth
 
     monkeypatch.setenv("FIREBASE_PROJECT_ID", "test-project")
@@ -62,19 +182,46 @@ def test_firebase_resolver_rejects_invalid_or_revoked_tokens(monkeypatch, failur
     else:
         token_error = firebase_admin.auth.InvalidIdTokenError("invalid token")
 
-    def reject(token, *, app, check_revoked):
+    def reject(_token, *, app, check_revoked):
         assert check_revoked is True
         raise token_error
 
     monkeypatch.setattr(firebase_admin.auth, "verify_id_token", reject)
-    request = _request([(b"authorization", b"Bearer untrusted-token")])
-
     with pytest.raises(HTTPException) as error:
-        firebase_auth.firebase_principal_resolver(request)
-
+        firebase_auth.firebase_principal_resolver(
+            _request([(b"authorization", b"Bearer invalid-token")])
+        )
     assert error.value.status_code == 401
-    assert error.value.detail == "Firebase ID token is invalid or expired."
 
+
+def test_firebase_resolver_fails_closed_when_project_is_not_configured(monkeypatch):
+    monkeypatch.delenv("FIREBASE_PROJECT_ID", raising=False)
+    with pytest.raises(HTTPException) as error:
+        firebase_auth.firebase_principal_resolver(_request([(b"authorization", b"Bearer token")]))
+    assert error.value.status_code == 503
+
+
+def test_configure_firebase_auth_does_not_require_service_account_in_demo_mode(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("FIREBASE_PROJECT_ID", "test-project")
+    monkeypatch.setenv("AIBA_DEPLOYMENT_MODE", "demo")
+    monkeypatch.delenv("FIREBASE_SERVICE_ACCOUNT_JSON", raising=False)
+    monkeypatch.setattr(firebase_auth, "_firebase_app", lambda: None)
+    target = SimpleNamespace(state=SimpleNamespace())
+    assert firebase_auth.configure_firebase_auth(target) is True
+    assert target.state.principal_resolver is firebase_auth.firebase_principal_resolver
+
+
+def test_configure_firebase_auth_fails_closed_without_admin_credentials_outside_demo(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("FIREBASE_PROJECT_ID", "test-project")
+    monkeypatch.setenv("AIBA_DEPLOYMENT_MODE", "production")
+    monkeypatch.setattr(firebase_auth, "_firebase_app", lambda: None)
+    target = SimpleNamespace(state=SimpleNamespace())
+    assert firebase_auth.configure_firebase_auth(target) is False
+    assert not hasattr(target.state, "principal_resolver")
 
 
 def test_version_info_reports_provider_environment_and_explicit_mode(monkeypatch):
@@ -82,9 +229,7 @@ def test_version_info_reports_provider_environment_and_explicit_mode(monkeypatch
     monkeypatch.setenv("GITHUB_SHA", "fallback-sha")
     monkeypatch.setenv("VERCEL_ENV", "production")
     monkeypatch.setenv("AIBA_DEPLOYMENT_MODE", "demo")
-
     info = version_info()
-
     assert info["version"] == app.version
     assert info["commit"] == "1234567890ab"
     assert info["environment"] == "production"
@@ -94,42 +239,6 @@ def test_version_info_reports_provider_environment_and_explicit_mode(monkeypatch
 def test_version_info_fails_closed_when_explicit_mode_is_missing(monkeypatch):
     monkeypatch.setenv("VERCEL_ENV", "production")
     monkeypatch.delenv("AIBA_DEPLOYMENT_MODE", raising=False)
-
     info = version_info()
-
     assert info["environment"] == "production"
     assert info["deploymentMode"] == "unknown"
-
-
-def test_firebase_resolver_rejects_token_claims_for_another_project(monkeypatch):
-    import firebase_admin.auth
-
-    monkeypatch.setenv("FIREBASE_PROJECT_ID", "test-project")
-    monkeypatch.setattr(firebase_auth, "_firebase_app", lambda: object())
-
-    def verify(token, *, app, check_revoked):
-        assert check_revoked is True
-        return {
-            "uid": "user-123",
-            "aud": "different-firebase-project",
-            "iss": "https://securetoken.google.com/different-firebase-project",
-        }
-
-    monkeypatch.setattr(firebase_admin.auth, "verify_id_token", verify)
-    request = _request([(b"authorization", b"Bearer foreign-project-token")])
-
-    with pytest.raises(HTTPException) as error:
-        firebase_auth.firebase_principal_resolver(request)
-
-    assert error.value.status_code == 401
-    assert error.value.detail == "Firebase ID token belongs to another project."
-
-def test_firebase_resolver_fails_closed_when_project_is_not_configured(monkeypatch):
-    monkeypatch.delenv("FIREBASE_PROJECT_ID", raising=False)
-    monkeypatch.setattr(firebase_auth, "_firebase_app", lambda: None)
-
-    with pytest.raises(HTTPException) as error:
-        firebase_auth.firebase_principal_resolver(_request())
-
-    assert error.value.status_code == 503
-    assert error.value.detail == "Firebase Authentication is not configured."

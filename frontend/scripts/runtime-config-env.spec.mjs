@@ -107,6 +107,17 @@ test('partial Firebase configuration is rejected', () => {
   assert.throws(() => createRuntimeConfigFromEnv({ AIBA_RUNTIME_FIREBASE_API_KEY: 'test-only' }), /configured together/);
 });
 
+test('public demo credentials are emitted only as a complete pair in demo mode', () => {
+  const demoEnv = { ...completeEnv, AIBA_DEPLOYMENT_MODE: 'demo',
+    AIBA_RUNTIME_API_BASE_URL: ORIGIN_POLICY.demoPreview.apiOrigins[0],
+    AIBA_RUNTIME_DEMO_EMAIL: 'demo@example.test', AIBA_RUNTIME_DEMO_PASSWORD: 'synthetic-only-password' };
+  assert.deepEqual(createRuntimeConfigFromEnv(demoEnv).demo,
+    { email: 'demo@example.test', password: 'synthetic-only-password' });
+  assert.throws(() => createRuntimeConfigFromEnv({ ...demoEnv, AIBA_RUNTIME_DEMO_PASSWORD: '' }), /configured together/);
+  assert.throws(() => createRuntimeConfigFromEnv({ ...completeEnv,
+    AIBA_RUNTIME_DEMO_EMAIL: 'demo@example.test', AIBA_RUNTIME_DEMO_PASSWORD: 'synthetic-only-password' }), /only in demo/);
+});
+
 test('production API origin must be an exact HTTPS custom origin', () => {
   assert.equal(exactProductionOrigin('https://api.example.test'), 'https://api.example.test');
   for (const value of [
@@ -128,6 +139,7 @@ test('documents only approved environment variable names', () => {
     'AIBA_DEPLOYMENT_MODE', 'AIBA_PRODUCTION_WEB_ORIGIN', 'AIBA_RUNTIME_API_BASE_URL',
     'AIBA_RUNTIME_FIREBASE_API_KEY', 'AIBA_RUNTIME_FIREBASE_AUTH_DOMAIN',
     'AIBA_RUNTIME_FIREBASE_PROJECT_ID', 'AIBA_RUNTIME_FIREBASE_APP_ID',
+    'AIBA_RUNTIME_DEMO_EMAIL', 'AIBA_RUNTIME_DEMO_PASSWORD',
     'AIBA_RUNTIME_SENTRY_DSN', 'AIBA_RUNTIME_SENTRY_ENVIRONMENT',
   ]);
 });

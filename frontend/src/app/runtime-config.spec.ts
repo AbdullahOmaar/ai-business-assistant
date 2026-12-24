@@ -38,6 +38,16 @@ test('normalizes missing or null optional settings to the explicit setup-require
   });
 });
 
+test('accepts a complete public synthetic demo credential pair and rejects partial pairs', () => {
+  const config = validateRuntimeConfig({ ...completeConfig,
+    demo: { email: 'demo@example.test', password: ' synthetic-only-password ' } });
+  assert.deepEqual(config.demo, { email: 'demo@example.test', password: ' synthetic-only-password ' });
+  assert.throws(() => validateRuntimeConfig({ ...completeConfig, demo: { email: 'demo@example.test' } }),
+    { message: 'Runtime configuration is invalid.' });
+  assert.throws(() => validateRuntimeConfig({ ...completeConfig, demo: 'invalid' }),
+    { message: 'Runtime configuration is invalid.' });
+});
+
 test('rejects non-object Sentry settings and non-string Sentry fields', () => {
   for (const value of ['sentry', 42, true, []]) {
     assert.throws(() => validateRuntimeConfig({ sentry: value }), {
