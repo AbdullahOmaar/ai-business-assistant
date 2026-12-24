@@ -165,10 +165,9 @@ jobs:
           npm ci
           npm install --no-save --package-lock=false playwright@1.57.0
           npx playwright install --with-deps chromium
-      - name: Resolve exact Preview API origin from the shared policy
+      - name: Resolve exact Preview API origin (BLOCKED on Vercel SSO protection)
         working-directory: frontend
-        run: |
-          node --input-type=module -e "import { ORIGIN_POLICY } from './scripts/runtime-config-env.mjs'; import { resolvePreviewApiOrigin } from './scripts/preview-readonly-policy.mjs'; const response = await fetch(new URL('/runtime-config.json', process.env.AIBA_PREVIEW_WEB_URL), { redirect: 'error' }); if (!response.ok) throw new Error('Preview runtime config request failed with HTTP ' + response.status); const runtimeConfig = await response.json(); const origin = resolvePreviewApiOrigin(runtimeConfig, ORIGIN_POLICY); console.log('AIBA_PREVIEW_API_URL=' + origin);" >> "$GITHUB_ENV"
+        run: node tools/preview-readonly-preflight.mjs
       - name: Run exact-origin read-only Preview acceptance
         working-directory: frontend
         run: node tools/preview-readonly-smoke.mjs --skip-write

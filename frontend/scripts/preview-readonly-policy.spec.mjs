@@ -111,3 +111,26 @@ test('authorized demo invokes browser callback exactly when deploymentMode=demo'
   assert.equal(result.ran, true);
   assert.match(result.reason, /^OPEN/);
 });
+
+
+test('exact preview API resolver rejects deceptive sibling and suffix subdomains', () => {
+  for (const apiBaseUrl of [
+    'https://ai-business-assistant-api.vercel.app.evil.test',
+    'https://ai-business-assistant-api-git-aiba-pl-ca9777-abdullahomarrefaat.vercel.app.evil.test',
+    'https://evil-ai-business-assistant-api.vercel.app',
+    'https://ai-business-assistant-api-git-aiba-pl-ca9777-abdullahomarrefaat.vercel.app.attacker.invalid',
+  ]) assert.throws(() => resolvePreviewApiOrigin({ apiBaseUrl }, previewPolicy));
+});
+
+test('runtime-config response distinguishes exact Vercel SSO protection from other redirects and failures', async () => {
+  const { classifyPreviewRuntimeConfigResponse } = await import('./preview-readonly-policy.mjs');
+  const response = (status, location, ok = false) => ({
+    status, ok, headers: { get: name => name === 'location' ? location : null },
+  });
+  assert.equal(classifyPreviewRuntimeConfigResponse(response(302, 'https://vercel.com/sso-api?url=https%3A%2F%2Fpreview.example')).status, 'BLOCKED');
+  assert.equal(classifyPreviewRuntimeConfigResponse(response(307, 'https://vercel.com/sso-api/')).status, 'BLOCKED');
+  assert.equal(classifyPreviewRuntimeConfigResponse(response(302, 'https://attacker.example/sso-api')).status, 'FAIL');
+  assert.equal(classifyPreviewRuntimeConfigResponse(response(302, 'https://vercel.com/login')).status, 'FAIL');
+  assert.equal(classifyPreviewRuntimeConfigResponse(response(503, '')).status, 'FAIL');
+  assert.equal(classifyPreviewRuntimeConfigResponse(response(200, '', true)).status, 'READY');
+});

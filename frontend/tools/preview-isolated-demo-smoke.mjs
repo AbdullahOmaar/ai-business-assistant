@@ -1,14 +1,15 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { ORIGIN_POLICY } from '../scripts/runtime-config-env.mjs';
+import { resolvePreviewApiOrigin } from '../scripts/preview-readonly-policy.mjs';
 import { fetchCloudflarePreviewDeploymentSha, getApiDeploymentMode, isIsolatedDemoAuthorized, isolatedDemoRouteDecision, validateExactAllowedOrigin } from '../scripts/isolated-demo-acceptance.mjs';
 
 const webOrigin = (process.env.AIBA_PREVIEW_WEB_URL || '').trim();
 const expectedCommit = (process.env.AIBA_EXPECTED_COMMIT || '').trim();
-const apiOrigin = ORIGIN_POLICY.demoPreview.apiOrigins.length === 1 ? ORIGIN_POLICY.demoPreview.apiOrigins[0] : '';
+let apiOrigin = '';
 if (!/^[a-f0-9]{40}$/.test(expectedCommit)) throw new Error('AIBA_EXPECTED_COMMIT must be the full PR head SHA.');
 validateExactAllowedOrigin(webOrigin, ORIGIN_POLICY.demoPreview.webOrigins, 'Preview web origin');
-validateExactAllowedOrigin(apiOrigin, ORIGIN_POLICY.demoPreview.apiOrigins, 'Preview API origin');
+
 const out = 'artifacts/preview-isolated-demo';
 await mkdir(out, { recursive: true });
 const evidence = {
@@ -25,6 +26,8 @@ async function getJson(url, label) {
   if (!response.ok) throw new Error(`${label} returned HTTP ${response.status}.`);
   return response.json();
 }
+const runtimeConfig = await getJson(`${webOrigin}/runtime-config.json`, 'Preview runtime-config.json');
+apiOrigin = resolvePreviewApiOrigin(runtimeConfig, ORIGIN_POLICY);
 try {
   const version = await getJson(`${apiOrigin}/version`, 'API /version');
   const mode = getApiDeploymentMode(version);

@@ -88,3 +88,19 @@ export async function runIsolatedDemoBrowser(signal, apiDeploymentMode, callback
   await callback();
   return { ran: true, reason: isolatedDemoGateReason(signal, apiDeploymentMode) };
 }
+
+
+export function classifyPreviewRuntimeConfigResponse(response) {
+  const status = Number(response?.status);
+  const location = response?.headers?.get?.('location') || '';
+  if ([301, 302, 303, 307, 308].includes(status) && location) {
+    let target;
+    try { target = new URL(location); } catch { target = null; }
+    if (target && target.protocol === 'https:' && target.hostname.toLowerCase() === 'vercel.com' &&
+        target.pathname.replace(/\/+$/, '') === '/sso-api') {
+      return { status: 'BLOCKED', reason: 'Vercel Deployment Protection redirected the unauthenticated runtime-config request to Vercel SSO.' };
+    }
+  }
+  if (response?.ok === true) return { status: 'READY', reason: 'Runtime config response is available without a protection redirect.' };
+  return { status: 'FAIL', reason: `Preview runtime config request returned HTTP ${Number.isFinite(status) ? status : 'unknown'} without a recognized Vercel SSO redirect.` };
+}
