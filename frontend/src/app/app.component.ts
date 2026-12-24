@@ -1866,7 +1866,6 @@ export class AppComponent implements OnInit, OnDestroy {
       }
       void this.handleExternalAuthState(user);
     });
-    void this.loadApiVersion();
     void this.initializeApp();
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
       const handleControllerChange = createServiceWorkerUpdateHandler(
@@ -1934,9 +1933,9 @@ export class AppComponent implements OnInit, OnDestroy {
     this.userEmail = user.email || this.t('common.signedInUser');
     this.loading = true;
     try {
-      void this.checkPlatformAdminAccess();
       if (transitionVersion !== this.authTransitionVersion) return;
       await this.loadBusinesses();
+      this.startNonCriticalStartupRequests();
     } catch (error) {
       if (transitionVersion === this.authTransitionVersion) this.error = this.message(error, 'auth');
     } finally {
@@ -1980,6 +1979,13 @@ export class AppComponent implements OnInit, OnDestroy {
     }
   }
 
+  private startNonCriticalStartupRequests(): void {
+    // Workspace membership is the startup critical path. Optional control-plane
+    // and release metadata reads begin only after the workspace shell is selected.
+    void this.checkPlatformAdminAccess();
+    void this.loadApiVersion();
+  }
+
   private async checkPlatformAdminAccess(): Promise<void> {
     const requestUid = this.currentAuthUid;
     this.platformAdminAvailable = false;
@@ -2014,8 +2020,8 @@ export class AppComponent implements OnInit, OnDestroy {
       this.currentAuthEmail = user.email ?? null;
       this.signedIn = true;
       this.userEmail = user.email || this.t('common.signedInUser');
-      void this.checkPlatformAdminAccess();
       await this.loadBusinesses();
+      this.startNonCriticalStartupRequests();
     } catch (error) {
       this.error = this.message(error, 'auth');
     } finally {
@@ -2054,8 +2060,8 @@ export class AppComponent implements OnInit, OnDestroy {
     this.currentAuthEmail = user.email ?? null;
     this.signedIn = true;
     this.userEmail = user.email || this.t('common.signedInUser');
-    void this.checkPlatformAdminAccess();
-      await this.loadBusinesses();
+    await this.loadBusinesses();
+    this.startNonCriticalStartupRequests();
   }
 
   openExperienceCenter(): void {
@@ -2218,7 +2224,10 @@ export class AppComponent implements OnInit, OnDestroy {
       if (workspaceAccessChanged) this.clearWorkspaceData();
       if (workspaceAccessChanged && this.initialRouteApplied) this.syncWorkspaceUrl('overview', true);
       this.applyInitialWorkspaceRoute();
-      await this.loadWorkspaceData();
+      // Membership is enough to render the selected workspace. Fetch the
+      // dashboard and secondary resources after the shell can paint.
+      this.loading = false;
+      void this.loadWorkspaceData(false);
     } catch (error) {
       if (requestVersion !== this.businessListRequestVersion ||
           !this.signedIn || requestUid !== this.currentAuthUid) return;
@@ -2526,7 +2535,7 @@ export class AppComponent implements OnInit, OnDestroy {
     if (this.business?.id === id) this.unreadSummaryCount = items.filter(item => !item.read_at).length;
   }
 
-  async loadWorkspaceData(): Promise<void> {
+  async loadWorkspaceData(showGlobalLoading = true): Promise<void> {
     const loadVersion = this.workspaceLoadGuard.begin();
     this.customerPickerLoadGuard.invalidate();
     this.productPickerLoadGuard.invalidate();
@@ -2559,7 +2568,7 @@ export class AppComponent implements OnInit, OnDestroy {
       this.showPaymentForm = true;
       this.paymentIdempotencyKey = savedPaymentRetry.payload.idempotency_key;
     }
-    this.loading = !this.staleWorkspaceCacheActive;
+    this.loading = showGlobalLoading && !this.staleWorkspaceCacheActive;
     this.error = '';
     try {
       // Fetch entitlement metadata alongside tenant-safe baseline data. These
@@ -2959,8 +2968,8 @@ export class AppComponent implements OnInit, OnDestroy {
       if (user) {
         this.signedIn = true;
         this.userEmail = user.email || this.t('common.signedInUser');
-        void this.checkPlatformAdminAccess();
-      await this.loadBusinesses();
+        await this.loadBusinesses();
+        this.startNonCriticalStartupRequests();
       }
     } catch (error) {
       this.error = this.message(error);

@@ -7,7 +7,7 @@ const source = readFileSync(resolve(import.meta.dirname, 'auth.service.ts'), 'ut
 
 test('runtime configuration is fetched from the public no-store endpoint', () => {
   assert.match(source, /fetch\('\/runtime-config\.json', \{ cache: 'no-store', signal: controller\.signal \}\)/);
-  assert.match(source, /const timeoutId = setTimeout\(\(\) => controller\.abort\(\), 10_000\)/);
+  assert.match(source, /const timeoutId = setTimeout\(\(\) => controller\.abort\(\), 30_000\)/);
 });
 
 test('runtime config is parsed and validated before Firebase SDK initialization', () => {

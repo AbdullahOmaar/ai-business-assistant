@@ -27,7 +27,7 @@ export class AuthService {
   getRuntimeConfig(): Promise<RuntimeConfig> {
     if (!this.configPromise) {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 10_000);
+      const timeoutId = setTimeout(() => controller.abort(), 30_000);
       this.configPromise = fetch('/runtime-config.json', { cache: 'no-store', signal: controller.signal })
         .then(async response => {
           if (!response.ok) throw new Error('Runtime configuration could not be loaded.');
