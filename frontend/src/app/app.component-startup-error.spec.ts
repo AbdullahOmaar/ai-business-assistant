@@ -8,7 +8,7 @@ test('a verified workspace membership response clears a transient startup failur
   const loadStart = source.indexOf('async loadBusinesses(): Promise<void>');
   const loadEnd = source.indexOf('private restoreCachedWorkspace()', loadStart);
   const load = source.slice(loadStart, loadEnd);
-  const response = load.indexOf('const businesses = await this.api.listBusinesses()');
+  const response = load.indexOf('const businesses = await this.listBusinessesWithTimeoutRetry(requestVersion, requestUid)');
   const clear = load.indexOf('if (this.startupFailed)', response);
   const apply = load.indexOf('this.businesses = businesses', response);
   assert.ok(response >= 0 && clear > response && apply > clear);
