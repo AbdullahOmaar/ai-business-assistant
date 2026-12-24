@@ -2178,7 +2178,7 @@ export class AppComponent implements OnInit, OnDestroy {
     this.loading = !this.staleWorkspaceCacheActive;
     this.error = '';
     try {
-      const businesses = await this.api.listBusinesses();
+      const businesses = await this.listBusinessesWithTimeoutRetry(requestVersion, requestUid);
       if (requestVersion !== this.businessListRequestVersion ||
           !this.signedIn || requestUid !== this.currentAuthUid) return;
       // A verified membership response supersedes a transient startup
@@ -2239,6 +2239,24 @@ export class AppComponent implements OnInit, OnDestroy {
     } finally {
       // Slice B: release this operation's own count; the guard above still protects the data writes.
       this.loading = false;
+    }
+  }
+
+  private async listBusinessesWithTimeoutRetry(
+    requestVersion: number,
+    requestUid: string | null,
+  ): Promise<Business[]> {
+    try {
+      return await this.api.listBusinesses();
+    } catch (error) {
+      // Retry only transient request/response timeouts. A cached Home remains
+      // rendered while this bounded retry runs; never turn a timeout into an
+      // empty-workspace state until the retry has also failed.
+      if (!this.isTimeoutError(error)) throw error;
+      await new Promise(resolve => setTimeout(resolve, 750));
+      if (requestVersion !== this.businessListRequestVersion ||
+          !this.signedIn || requestUid !== this.currentAuthUid) throw error;
+      return this.api.listBusinesses();
     }
   }
 
