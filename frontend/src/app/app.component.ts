@@ -2473,33 +2473,47 @@ export class AppComponent implements OnInit, OnDestroy {
     this.loading = true;
     this.error = '';
     try {
-      // Resolve the tenant's module entitlements before requesting optional
-      // module data. A fresh workspace must still load its basic shell when
-      // optional entitlements are not included in its plan.
-      const featureSnapshot = await this.api.features(id).catch(() => null);
-      const invoicesEnabled = featureSnapshot?.features.invoices?.enabled ?? false;
-      const catalogEnabled = featureSnapshot?.features.catalog?.enabled ?? false;
-      const accountingEnabled = featureSnapshot?.features.accounting?.enabled ?? false;
-      const paymentsRequest = this.canAccessTab('payments') && accountingEnabled && invoicesEnabled ? this.api.payments(id) : Promise.resolve([]);
-      // 3A-256 C6: lazy generation on workspace load — the due summary is
-      // created (once per period) before the list loads, so the bell badge
-      // includes it without opening the notifications tab. A failed
-      // generation never breaks the workspace load.
-      await this.api.generateSummary(id).catch(() => null);
-      const [dashboard, customerPage, productPage, invoicePage, paymentPage, settings, employeePage, summaries, identityProfile] = await Promise.all([
-        accountingEnabled && invoicesEnabled ? this.api.dashboard(id) : Promise.resolve(null),
+      // Fetch entitlement metadata alongside tenant-safe baseline data. These
+      // reads are independent, so a cold API/Neon connection is paid once
+      // rather than serially for each request.
+      const featureSnapshotPromise = this.api.features(id).catch(() => null);
+      // Summary generation is advisory and must never sit on the critical
+      // path to the Home shell. Refresh the badge after it completes.
+      const summaryGenerationPromise = this.api.generateSummary(id).catch(() => null);
+      const [featureSnapshot, customerPage, settings, employeePage, identityProfile] = await Promise.all([
+        featureSnapshotPromise,
         this.api.customers(id),
-        catalogEnabled ? this.api.products(id) : Promise.resolve([]),
-        invoicesEnabled ? this.api.invoices(id) : Promise.resolve([]),
-        paymentsRequest,
         this.api.listSettings(id).catch(() => []),
         // 3A-920 step 4: the employees endpoint is owner-only; staff fail
         // closed to an empty drivers list (the block never offers anyone).
         this.api.employees(id).catch(() => []),
-        this.api.summaries(id).catch(() => []),
         this.api.businessIdentity(id).catch(() => null),
       ]);
+      const invoicesEnabled = featureSnapshot?.features.invoices?.enabled ?? false;
+      const catalogEnabled = featureSnapshot?.features.catalog?.enabled ?? false;
+      const accountingEnabled = featureSnapshot?.features.accounting?.enabled ?? false;
+      const paymentsRequest = this.canAccessTab('payments') && accountingEnabled && invoicesEnabled
+        ? this.api.payments(id)
+        : Promise.resolve([]);
+      const [dashboard, productPage, invoicePage, paymentPage, summaries] = await Promise.all([
+        accountingEnabled && invoicesEnabled ? this.api.dashboard(id) : Promise.resolve(null),
+        catalogEnabled ? this.api.products(id) : Promise.resolve([]),
+        invoicesEnabled ? this.api.invoices(id) : Promise.resolve([]),
+        paymentsRequest,
+        this.api.summaries(id).catch(() => []),
+      ]);
       if (!this.workspaceLoadGuard.isCurrent(loadVersion, this.business?.id, id)) return;
+      // A previous auth/config timeout is transient once this tenant's
+      // protected workspace data has loaded successfully.
+      this.error = '';
+      void summaryGenerationPromise.then(generated => {
+        if (!generated || !this.workspaceLoadGuard.isCurrent(loadVersion, this.business?.id, id)) return;
+        void this.api.summaries(id).then(items => {
+          if (this.workspaceLoadGuard.isCurrent(loadVersion, this.business?.id, id)) {
+            this.unreadSummaryCount = items.filter(item => !item.read_at).length;
+          }
+        }).catch(() => undefined);
+      });
       // 3A-920 step 3: the invoice editor's selling-unit selector renders
       // only while the switch is on; a failed settings read fails closed.
       this.businessFeatures = featureSnapshot;

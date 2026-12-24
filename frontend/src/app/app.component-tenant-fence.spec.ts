@@ -105,3 +105,22 @@ test('workspace restoration never waits for optional platform-admin access', () 
   assert.equal(sequences.length, 3, 'startup, password sign-in, and demo sign-in restore workspaces independently');
   assert.doesNotMatch(appComponentSource, /await this\\.checkPlatformAdminAccess\\(\\)/);
 });
+
+
+test('Home bootstrap overlaps independent reads and keeps summary generation off the critical path', () => {
+  const start = appComponentSource.indexOf('async loadWorkspaceData(): Promise<void>');
+  const end = appComponentSource.indexOf('async refreshAfterPayrollPayment(): Promise<void>', start);
+  assert.ok(start >= 0 && end > start, 'workspace loader must be available for the performance contract');
+  const loader = appComponentSource.slice(start, end);
+  const firstFanOut = loader.indexOf('const [featureSnapshot, customerPage, settings, employeePage, identityProfile] = await Promise.all([');
+  assert.ok(firstFanOut >= 0, 'entitlements and independent workspace reads must share the first fan-out');
+  for (const request of ['featureSnapshotPromise', 'this.api.customers(id)', 'this.api.listSettings(id)', 'this.api.employees(id)', 'this.api.businessIdentity(id)']) {
+    assert.ok(loader.indexOf(request, firstFanOut) >= 0, request + ' must start in the first parallel wave');
+  }
+  assert.doesNotMatch(loader, /await this\\.api\\.generateSummary\\(id\\)/,
+    'advisory summary generation must not delay the Home critical path');
+  assert.match(loader, /summaryGenerationPromise\\.then\\(generated =>/,
+    'the unread badge is refreshed after background generation');
+  assert.match(loader, /this\\.error = '';/,
+    'a successful protected workspace load clears a stale startup timeout banner');
+});

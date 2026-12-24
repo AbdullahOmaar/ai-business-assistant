@@ -435,3 +435,55 @@ def test_version_info_fails_closed_when_explicit_mode_is_missing(monkeypatch):
     info = version_info()
     assert info["environment"] == "production"
     assert info["deploymentMode"] == "unknown"
+
+
+
+def test_firebase_jwks_cache_reuses_keys_until_server_cache_control_expires(monkeypatch):
+    monkeypatch.setattr(firebase_auth, "_jwks_cache", {})
+    monkeypatch.setattr(firebase_auth, "_jwks_expires_at", 0.0)
+    clock = {"now": 100.0}
+    monkeypatch.setattr(firebase_auth.time, "monotonic", lambda: clock["now"])
+    calls = []
+
+    class Response:
+        headers = {"cache-control": "public, max-age=3600"}
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"keys": [{"kty": "RSA", "use": "sig", "alg": "RS256", "kid": "cached-key", "n": "AQ", "e": "AQAB"}]}
+
+    def fetch(_url, *, timeout):
+        calls.append(timeout)
+        return Response()
+
+    monkeypatch.setattr(firebase_auth.httpx, "get", fetch)
+    first = firebase_auth._fetch_firebase_jwks()
+    clock["now"] = 500.0
+    second = firebase_auth._fetch_firebase_jwks()
+    assert first is second
+    assert calls == [5.0]
+    clock["now"] = 3701.0
+    firebase_auth._fetch_firebase_jwks()
+    assert calls == [5.0, 5.0]
+
+
+def test_firebase_jwks_cache_caps_server_max_age(monkeypatch):
+    monkeypatch.setattr(firebase_auth, "_jwks_cache", {})
+    monkeypatch.setattr(firebase_auth, "_jwks_expires_at", 0.0)
+    clock = {"now": 10.0}
+    monkeypatch.setattr(firebase_auth.time, "monotonic", lambda: clock["now"])
+
+    class Response:
+        headers = {"cache-control": "public, max-age=86400"}
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"keys": [{"kty": "RSA", "use": "sig", "alg": "RS256", "kid": "bounded-key", "n": "AQ", "e": "AQAB"}]}
+
+    monkeypatch.setattr(firebase_auth.httpx, "get", lambda *_args, **_kwargs: Response())
+    firebase_auth._fetch_firebase_jwks()
+    assert firebase_auth._jwks_expires_at == 10.0 + firebase_auth._JWKS_MAX_TTL_SECONDS
