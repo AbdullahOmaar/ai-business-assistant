@@ -168,7 +168,7 @@ jobs:
       - name: Resolve exact Preview API origin from the shared policy
         working-directory: frontend
         run: |
-          node --input-type=module -e "import { ORIGIN_POLICY } from './scripts/runtime-config-env.mjs'; const origins = ORIGIN_POLICY.demoPreview.apiOrigins; if (origins.length !== 1) throw new Error('Expected exactly one approved Preview API origin.'); console.log('AIBA_PREVIEW_API_URL=' + origins[0]);" >> "$GITHUB_ENV"
+          node --input-type=module -e "import { ORIGIN_POLICY } from './scripts/runtime-config-env.mjs'; import { resolvePreviewApiOrigin } from './scripts/preview-readonly-policy.mjs'; const response = await fetch(new URL('/runtime-config.json', process.env.AIBA_PREVIEW_WEB_URL), { redirect: 'error' }); if (!response.ok) throw new Error('Preview runtime config request failed with HTTP ' + response.status); const runtimeConfig = await response.json(); const origin = resolvePreviewApiOrigin(runtimeConfig, ORIGIN_POLICY); console.log('AIBA_PREVIEW_API_URL=' + origin);" >> "$GITHUB_ENV"
       - name: Run exact-origin read-only Preview acceptance
         working-directory: frontend
         run: node tools/preview-readonly-smoke.mjs --skip-write
