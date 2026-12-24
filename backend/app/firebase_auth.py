@@ -173,14 +173,17 @@ def _verify_firebase_id_token_with_jwks(token: str, project_id: str) -> dict[str
 def _ensure_demo_principal_not_privileged(
     request: Request, project_id: str, uid: str, email: str | None, email_verified: bool
 ) -> None:
-    """Allow only the verified, explicitly configured demo identity."""
-    configured_email = os.getenv("DEMO_LOGIN_EMAIL", "").strip().casefold()
+    """Allow only the exact configured synthetic demo email; verification is not required in demo."""
+    configured_email = os.getenv("DEMO_LOGIN_EMAIL", "").strip()
     if not configured_email:
         raise HTTPException(
             status_code=503,
             detail="لم يتم إعداد هوية العرض التجريبي بشكل صحيح. يُرجى مراجعة الإعدادات.",
         )
-    if not email_verified or not isinstance(email, str) or email.strip().casefold() != configured_email:
+    # The signed Firebase token is still fully verified (issuer, audience,
+    # signature and lifetime). Only the email_verified profile flag is waived
+    # for the single exact synthetic identity configured for this demo.
+    if not isinstance(email, str) or email != configured_email:
         raise HTTPException(
             status_code=403,
             detail="هذا الحساب غير مصرح له بالدخول إلى بيئة العرض التجريبي.",

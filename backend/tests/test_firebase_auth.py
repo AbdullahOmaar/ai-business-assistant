@@ -165,6 +165,8 @@ def test_firebase_admin_path_rejects_configured_platform_super_admin(monkeypatch
             "uid": "user-123",
             "aud": "test-project",
             "iss": "https://securetoken.google.com/test-project",
+            "email": "demo@example.test",
+            "email_verified": False,
         },
     )
     with pytest.raises(HTTPException) as error:
@@ -189,6 +191,8 @@ def test_firebase_admin_path_rejects_active_delegated_platform_role(monkeypatch)
             "uid": "user-123",
             "aud": "test-project",
             "iss": "https://securetoken.google.com/test-project",
+            "email": "demo@example.test",
+            "email_verified": False,
         },
     )
     with pytest.raises(HTTPException) as error:
@@ -212,29 +216,35 @@ def test_firebase_resolver_accepts_valid_public_jwks_token(monkeypatch, jwks_key
     assert principal.email_verified is True
 
 
-def test_demo_identity_accepts_only_verified_configured_email(monkeypatch, jwks_key):
+def test_demo_identity_accepts_exact_configured_email_without_verified_flag(monkeypatch, jwks_key):
     monkeypatch.setenv("FIREBASE_PROJECT_ID", "test-project")
-    monkeypatch.setenv("DEMO_LOGIN_EMAIL", "Demo2@Example.Test")
-    token = _signed_token(jwks_key, email="demo2@example.test", email_verified=True)
+    monkeypatch.setenv("DEMO_LOGIN_EMAIL", "demo2@ai-business-assistant.example")
+    token = _signed_token(
+        jwks_key,
+        email="demo2@ai-business-assistant.example",
+        email_verified=False,
+    )
     principal = firebase_auth.firebase_principal_resolver(
         _request([(b"authorization", f"Bearer {token}".encode())])
     )
     assert principal.subject == "firebase:test-project:user-123"
-    assert principal.email == "demo2@example.test"
+    assert principal.email == "demo2@ai-business-assistant.example"
+    assert principal.email_verified is False
 
 
 @pytest.mark.parametrize(
-    "claims",
+    "email",
     [
-        {"email": "someone-else@example.test", "email_verified": True},
-        {"email": "demo2@example.test", "email_verified": False},
-        {"email": None, "email_verified": True},
+        "someone-else@ai-business-assistant.example",
+        "Demo2@ai-business-assistant.example",
+        "demo2@ai-business-assistant.example.attacker.test",
+        None,
     ],
 )
-def test_demo_identity_rejects_unmatched_or_unverified_email(monkeypatch, jwks_key, claims):
+def test_demo_identity_rejects_any_non_exact_email_even_when_verified(monkeypatch, jwks_key, email):
     monkeypatch.setenv("FIREBASE_PROJECT_ID", "test-project")
-    monkeypatch.setenv("DEMO_LOGIN_EMAIL", "demo2@example.test")
-    token = _signed_token(jwks_key, **claims)
+    monkeypatch.setenv("DEMO_LOGIN_EMAIL", "demo2@ai-business-assistant.example")
+    token = _signed_token(jwks_key, email=email, email_verified=True)
     with pytest.raises(HTTPException) as error:
         firebase_auth.firebase_principal_resolver(
             _request([(b"authorization", f"Bearer {token}".encode())])
