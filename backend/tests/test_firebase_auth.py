@@ -63,6 +63,7 @@ def jwks_key(monkeypatch):
         "e": _b64(numbers.e.to_bytes((numbers.e.bit_length() + 7) // 8, "big")),
     }
     monkeypatch.setenv("AIBA_DEPLOYMENT_MODE", "demo")
+    monkeypatch.setenv("DEMO_LOGIN_EMAIL", "demo@example.test")
     monkeypatch.setattr(firebase_auth, "_firebase_app", lambda: None)
     monkeypatch.setattr(firebase_auth, "_fetch_firebase_jwks", lambda **_kwargs: {"test-kid": jwk})
     return private_key
@@ -154,6 +155,7 @@ def test_firebase_admin_path_rejects_configured_platform_super_admin(monkeypatch
 
     monkeypatch.setenv("FIREBASE_PROJECT_ID", "test-project")
     monkeypatch.setenv("AIBA_DEPLOYMENT_MODE", "demo")
+    monkeypatch.setenv("DEMO_LOGIN_EMAIL", "demo@example.test")
     monkeypatch.setenv("PLATFORM_SUPER_ADMIN_UIDS", "firebase:test-project:user-123")
     monkeypatch.setattr(firebase_auth, "_firebase_app", lambda: object())
     monkeypatch.setattr(
@@ -177,6 +179,7 @@ def test_firebase_admin_path_rejects_active_delegated_platform_role(monkeypatch)
 
     monkeypatch.setenv("FIREBASE_PROJECT_ID", "test-project")
     monkeypatch.setenv("AIBA_DEPLOYMENT_MODE", "demo")
+    monkeypatch.setenv("DEMO_LOGIN_EMAIL", "demo@example.test")
     monkeypatch.delenv("PLATFORM_SUPER_ADMIN_UIDS", raising=False)
     monkeypatch.setattr(firebase_auth, "_firebase_app", lambda: object())
     monkeypatch.setattr(
@@ -207,6 +210,57 @@ def test_firebase_resolver_accepts_valid_public_jwks_token(monkeypatch, jwks_key
     assert principal.subject == "firebase:test-project:user-123"
     assert principal.email == "demo@example.test"
     assert principal.email_verified is True
+
+
+def test_demo_identity_accepts_only_verified_configured_email(monkeypatch, jwks_key):
+    monkeypatch.setenv("FIREBASE_PROJECT_ID", "test-project")
+    monkeypatch.setenv("DEMO_LOGIN_EMAIL", "Demo2@Example.Test")
+    token = _signed_token(jwks_key, email="demo2@example.test", email_verified=True)
+    principal = firebase_auth.firebase_principal_resolver(
+        _request([(b"authorization", f"Bearer {token}".encode())])
+    )
+    assert principal.subject == "firebase:test-project:user-123"
+    assert principal.email == "demo2@example.test"
+
+
+@pytest.mark.parametrize(
+    "claims",
+    [
+        {"email": "someone-else@example.test", "email_verified": True},
+        {"email": "demo2@example.test", "email_verified": False},
+        {"email": None, "email_verified": True},
+    ],
+)
+def test_demo_identity_rejects_unmatched_or_unverified_email(monkeypatch, jwks_key, claims):
+    monkeypatch.setenv("FIREBASE_PROJECT_ID", "test-project")
+    monkeypatch.setenv("DEMO_LOGIN_EMAIL", "demo2@example.test")
+    token = _signed_token(jwks_key, **claims)
+    with pytest.raises(HTTPException) as error:
+        firebase_auth.firebase_principal_resolver(
+            _request([(b"authorization", f"Bearer {token}".encode())])
+        )
+    assert error.value.status_code == 403
+    assert error.value.detail == "هذا الحساب غير مصرح له بالدخول إلى بيئة العرض التجريبي."
+
+
+def test_demo_identity_accepts_missing_platform_role_table_without_admin_sdk(monkeypatch, jwks_key):
+    from sqlalchemy.exc import OperationalError
+
+    monkeypatch.setenv("FIREBASE_PROJECT_ID", "test-project")
+    monkeypatch.setenv("DEMO_LOGIN_EMAIL", "demo@example.test")
+
+    class MissingRoleTableSession(_DemoSession):
+        def scalar(self, _query):
+            raise OperationalError(
+                "SELECT platform_role_grants",
+                {},
+                Exception('no such table: platform_role_grants'),
+            )
+
+    request = _request([(b"authorization", f"Bearer {_signed_token(jwks_key)}".encode())])
+    request.app.state.session_factory = lambda: MissingRoleTableSession()
+    principal = firebase_auth.firebase_principal_resolver(request)
+    assert principal.subject == "firebase:test-project:user-123"
 
 
 def test_jwks_demo_path_rejects_configured_platform_super_admin(monkeypatch, jwks_key):

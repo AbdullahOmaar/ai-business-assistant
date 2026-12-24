@@ -170,8 +170,22 @@ def _verify_firebase_id_token_with_jwks(token: str, project_id: str) -> dict[str
     return claims
 
 
-def _ensure_demo_principal_not_privileged(request: Request, project_id: str, uid: str) -> None:
-    """Keep the public-password demo identity out of platform-wide roles."""
+def _ensure_demo_principal_not_privileged(
+    request: Request, project_id: str, uid: str, email: str | None, email_verified: bool
+) -> None:
+    """Allow only the verified, explicitly configured demo identity."""
+    configured_email = os.getenv("DEMO_LOGIN_EMAIL", "").strip().casefold()
+    if not configured_email:
+        raise HTTPException(
+            status_code=503,
+            detail="لم يتم إعداد هوية العرض التجريبي بشكل صحيح. يُرجى مراجعة الإعدادات.",
+        )
+    if not email_verified or not isinstance(email, str) or email.strip().casefold() != configured_email:
+        raise HTTPException(
+            status_code=403,
+            detail="هذا الحساب غير مصرح له بالدخول إلى بيئة العرض التجريبي.",
+        )
+
     subject = f"firebase:{project_id}:{uid}"
     configured_admins = {
         item.strip()
@@ -179,26 +193,58 @@ def _ensure_demo_principal_not_privileged(request: Request, project_id: str, uid
         if item.strip()
     }
     if subject in configured_admins:
-        raise HTTPException(status_code=403, detail="The demo identity cannot have platform-wide access.")
+        raise HTTPException(
+            status_code=403,
+            detail="لا يمكن استخدام هوية العرض التجريبي بصلاحيات إدارة المنصة.",
+        )
 
     factory = getattr(request.app.state, "session_factory", None)
     if factory is None:
-        raise HTTPException(status_code=503, detail="Demo identity authorization is unavailable.")
+        raise HTTPException(
+            status_code=503,
+            detail="خدمة التحقق من صلاحيات هوية العرض التجريبي غير متاحة حاليًا.",
+        )
     try:
         from sqlalchemy import select
+        from sqlalchemy.exc import DBAPIError
         from app.models import PlatformRoleGrant
 
         with factory() as session:
-            delegated_role = session.scalar(
-                select(PlatformRoleGrant.id).where(
-                    PlatformRoleGrant.user_subject == subject,
-                    PlatformRoleGrant.is_active.is_(True),
-                ).limit(1)
-            )
+            try:
+                delegated_role = session.scalar(
+                    select(PlatformRoleGrant.id).where(
+                        PlatformRoleGrant.user_subject == subject,
+                        PlatformRoleGrant.is_active.is_(True),
+                    ).limit(1)
+                )
+            except DBAPIError as exc:
+                # Fresh preview databases may intentionally have no platform-role
+                # migration yet. Treat only a missing role table as "no delegated
+                # role"; all other database failures remain closed.
+                original = getattr(exc, "orig", exc)
+                code = getattr(original, "pgcode", None) or getattr(original, "sqlstate", None)
+                message = str(original).casefold()
+                missing_role_table = (
+                    code == "42P01"
+                    or ("no such table" in message and "platform_role_grants" in message)
+                    or ("platform_role_grants" in message and "does not exist" in message)
+                )
+                if missing_role_table:
+                    delegated_role = None
+                else:
+                    raise
+    except HTTPException:
+        raise
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Demo identity authorization is unavailable.") from exc
+        raise HTTPException(
+            status_code=503,
+            detail="تعذر التحقق من صلاحيات هوية العرض التجريبي حاليًا. يُرجى المحاولة لاحقًا.",
+        ) from exc
     if delegated_role is not None:
-        raise HTTPException(status_code=403, detail="The demo identity cannot have platform-wide access.")
+        raise HTTPException(
+            status_code=403,
+            detail="لا يمكن استخدام هوية العرض التجريبي بصلاحيات إدارة المنصة.",
+        )
 
 
 def firebase_principal_resolver(request: Request) -> AuthenticatedPrincipal:
@@ -250,7 +296,13 @@ def firebase_principal_resolver(request: Request) -> AuthenticatedPrincipal:
         # Apply the public-demo privilege boundary after either verifier. The
         # Admin SDK path must not bypass the guard used by the JWKS fallback.
         if os.getenv("AIBA_DEPLOYMENT_MODE", "").strip().lower() == "demo":
-            _ensure_demo_principal_not_privileged(request, project_id, uid)
+            _ensure_demo_principal_not_privileged(
+                request,
+                project_id,
+                uid,
+                claims.get("email"),
+                claims.get("email_verified") is True,
+            )
     except HTTPException:
         raise
     except (ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
