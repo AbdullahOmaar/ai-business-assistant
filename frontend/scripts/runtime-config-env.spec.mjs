@@ -12,9 +12,9 @@ test('Vercel static CSP contains every exact API origin from shared policy and n
   const vercel = JSON.parse(readFileSync(resolve(frontendRoot, 'vercel.json'), 'utf8'));
   const csp = vercel.headers?.[0]?.headers?.find(item => item.key === 'Content-Security-Policy')?.value;
   assert.equal(typeof csp, 'string');
-  const connectSrcMatch = csp.match(/(?:^|;)\\s*connect-src\\s+([^;]+)/);
-  assert.ok(connectSrcMatch, 'Vercel CSP connect-src directive must exist');
-  const sources = connectSrcMatch[1].trim().split(/\\s+/);
+  const connectSrcDirective = csp.split(';').map(part => part.trim()).find(part => part.startsWith('connect-src '));
+  assert.ok(connectSrcDirective, 'Vercel CSP connect-src directive must exist');
+  const sources = connectSrcDirective.slice('connect-src '.length).trim().split(' ').filter(Boolean);
   for (const approved of ORIGIN_POLICY.demoPreview.apiOrigins) {
     assert.ok(sources.includes(approved), `Missing exact API origin in Vercel CSP: ${approved}`);
   }
