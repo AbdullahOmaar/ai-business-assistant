@@ -34,7 +34,7 @@ test('workspace list performs three increasing timeout retries and guards every 
 test('second timeout is surfaced through the existing failure path without clearing a valid cached Home', () => {
   const retry = method('  private async listBusinessesWithTimeoutRetry(', '  private restoreCachedWorkspace(): boolean {');
   const load = method('  async loadBusinesses(): Promise<void> {', '  private async listBusinessesWithTimeoutRetry(');
-  assert.match(retry, /return this\.api\.listBusinesses\(\);/);
+  assert.match(retry, /return await this\.api\.listBusinesses\(\);/);
   assert.match(load, /if \(this\.staleWorkspaceCacheActive && !this\.isDefinitiveAuthFailure\(error\)\) \{\s*this\.error = '';\s*this\.loading = false;\s*return;/);
 });
 
