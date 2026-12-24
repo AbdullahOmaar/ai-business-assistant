@@ -110,7 +110,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      AIBA_PREVIEW_WEB_URL: https://aiba-platform-tenant-identit.ai-business-assistant-web.pages.dev
+      AIBA_PREVIEW_WEB_URL: https://ai-business-assistant-web-git-aiba-pl-c6b9d8-abdullahomarrefaat.vercel.app
       AIBA_EXPECTED_COMMIT: ${{ github.event.pull_request.head.sha }}
       AIBA_ISOLATED_DEMO_AUTHORIZED: ${{ vars.AIBA_ISOLATED_DEMO_AUTHORIZED }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -148,7 +148,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      AIBA_PREVIEW_WEB_URL: https://aiba-platform-tenant-identit.ai-business-assistant-web.pages.dev
+      AIBA_PREVIEW_WEB_URL: https://ai-business-assistant-web-git-aiba-pl-c6b9d8-abdullahomarrefaat.vercel.app
       AIBA_EXPECTED_COMMIT: ${{ github.event.pull_request.head.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
