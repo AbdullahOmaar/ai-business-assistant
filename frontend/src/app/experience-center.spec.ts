@@ -82,8 +82,9 @@ test('the demo button reuses the one existing demo-login flow', () => {
   // Both entry points run through the single shared flow — no second
   // auth path was created for the center.
   const sharedFlow = app.slice(app.indexOf('private async runDemoLogin'));
-  assert.ok(sharedFlow.includes('this.api.createDemoSession()'));
-  assert.ok(sharedFlow.includes('this.auth.signInWithCustomToken(session.custom_token)'));
+  assert.ok(sharedFlow.includes('config.demo?.email && config.demo.password'));
+  assert.ok(sharedFlow.includes('this.auth.signIn(config.demo.email, config.demo.password)'));
+  assert.ok(sharedFlow.includes('this.auth.signInWithCustomToken((await this.api.createDemoSession()).custom_token)'));
   assert.ok(sharedFlow.includes('await this.loadBusinesses()'));
   const authEntry = app.slice(app.indexOf('async submitDemoLogin'), app.indexOf('private async runDemoLogin'));
   assert.ok(authEntry.includes('await this.runDemoLogin()'));
