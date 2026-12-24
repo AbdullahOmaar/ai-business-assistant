@@ -76,7 +76,15 @@ def _is_exact_isolated_demo_preview(env: dict[str, str]) -> bool:
     )
 
 
+def _uuid_for_bind(bind, value):
+    """Match reflected UUID columns on PostgreSQL and SQLite test databases."""
+    if bind.dialect.name == "sqlite":
+        return value.hex
+    return value
+
+
 def _seed_default_trial_plan(bind) -> None:
+    plan_id = _uuid_for_bind(bind, _PLAN_ID)
     plans = sa.Table("platform_plans", sa.MetaData(), autoload_with=bind)
     features = sa.Table("platform_plan_features", sa.MetaData(), autoload_with=bind)
     limits = sa.Table("platform_plan_limits", sa.MetaData(), autoload_with=bind)
@@ -97,18 +105,18 @@ def _seed_default_trial_plan(bind) -> None:
         )
     ).first()
     if existing_seed is not None:
-        if existing_seed.id != _PLAN_ID or existing_seed.status != "published":
+        if existing_seed.id != plan_id or existing_seed.status != "published":
             raise RuntimeError(
                 "Reserved Demo Preview trial plan key already exists with unexpected contents."
             )
         bind.execute(
-            plans.update().where(plans.c.id == _PLAN_ID).values(is_default_trial=True)
+            plans.update().where(plans.c.id == plan_id).values(is_default_trial=True)
         )
         return
 
     now = datetime.now(timezone.utc)
     bind.execute(plans.insert().values(
-        id=_PLAN_ID,
+        id=plan_id,
         plan_key=_PLAN_KEY,
         version=1,
         name_ar="الخطة التجريبية الافتراضية",
@@ -125,8 +133,8 @@ def _seed_default_trial_plan(bind) -> None:
     ))
     bind.execute(features.insert(), [
         {
-            "id": uuid5(NAMESPACE_URL, f"aiba:isolated-demo:default-trial:feature:{key}"),
-            "plan_id": _PLAN_ID,
+            "id": _uuid_for_bind(bind, uuid5(NAMESPACE_URL, f"aiba:isolated-demo:default-trial:feature:{key}")),
+            "plan_id": plan_id,
             "feature_key": key,
             "enabled": False,
         }
@@ -134,8 +142,8 @@ def _seed_default_trial_plan(bind) -> None:
     ])
     bind.execute(limits.insert(), [
         {
-            "id": uuid5(NAMESPACE_URL, f"aiba:isolated-demo:default-trial:limit:{key}"),
-            "plan_id": _PLAN_ID,
+            "id": _uuid_for_bind(bind, uuid5(NAMESPACE_URL, f"aiba:isolated-demo:default-trial:limit:{key}")),
+            "plan_id": plan_id,
             "limit_key": key,
             "limit_value": value,
         }
