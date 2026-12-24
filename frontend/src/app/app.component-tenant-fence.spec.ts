@@ -101,9 +101,9 @@ test('accepts a delayed response only while identity, role, workspace, and custo
 const appComponentSource = readFileSync(new URL('./app.component.ts', import.meta.url), 'utf8');
 
 test('workspace restoration never waits for optional platform-admin access', () => {
-  const sequences = appComponentSource.match(/void this\\.checkPlatformAdminAccess\\(\\);\\s*await this\\.loadBusinesses\\(\\);/g) || [];
+  const sequences = appComponentSource.match(/void this\.checkPlatformAdminAccess\\(\\);\\s*await this\.loadBusinesses\\(\\);/g) || [];
   assert.equal(sequences.length, 3, 'startup, password sign-in, and demo sign-in restore workspaces independently');
-  assert.doesNotMatch(appComponentSource, /await this\\.checkPlatformAdminAccess\\(\\)/);
+  assert.doesNotMatch(appComponentSource, /await this\.checkPlatformAdminAccess\\(\\)/);
 });
 
 
@@ -117,10 +117,10 @@ test('Home bootstrap overlaps independent reads and keeps summary generation off
   for (const request of ['featureSnapshotPromise', 'this.api.customers(id)', 'this.api.listSettings(id)', 'this.api.employees(id)', 'this.api.businessIdentity(id)']) {
     assert.ok(loader.indexOf(request, firstFanOut) >= 0, request + ' must start in the first parallel wave');
   }
-  assert.doesNotMatch(loader, /await this\\.api\\.generateSummary\\(id\\)/,
+  assert.doesNotMatch(loader, /await this\.api\.generateSummary\(id\)/,
     'advisory summary generation must not delay the Home critical path');
-  assert.match(loader, /summaryGenerationPromise\\.then\\(generated =>/,
+  assert.match(loader, /summaryGenerationPromise\.then\(generated =>/,
     'the unread badge is refreshed after background generation');
-  assert.match(loader, /this\\.error = '';/,
+  assert.match(loader, /this\.error = '';/,
     'a successful protected workspace load clears a stale startup timeout banner');
 });

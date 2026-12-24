@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import threading
 import time
 from functools import lru_cache
@@ -21,7 +22,8 @@ from fastapi import HTTPException, Request
 from app.security import AuthenticatedPrincipal
 
 _FIREBASE_JWKS_URL = "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"
-_JWKS_TTL_SECONDS = 300
+_JWKS_TTL_SECONDS = 3600
+_JWKS_MAX_TTL_SECONDS = 3600
 _jwks_lock = threading.Lock()
 _jwks_cache: dict[str, dict[str, Any]] = {}
 _jwks_expires_at = 0.0
@@ -103,7 +105,10 @@ def _fetch_firebase_jwks(*, force_refresh: bool = False) -> dict[str, dict[str, 
         if not keys:
             raise RuntimeError("Firebase signing keys response contains no usable keys.")
         _jwks_cache = keys
-        _jwks_expires_at = now + _JWKS_TTL_SECONDS
+        cache_control = response.headers.get("cache-control", "")
+        max_age = re.search(r"(?:^|,)\s*max-age\s*=\s*(\d+)", cache_control, re.IGNORECASE)
+        ttl = min(int(max_age.group(1)), _JWKS_MAX_TTL_SECONDS) if max_age else _JWKS_TTL_SECONDS
+        _jwks_expires_at = now + ttl
         return _jwks_cache
 
 
