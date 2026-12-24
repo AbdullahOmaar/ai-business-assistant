@@ -476,7 +476,7 @@ export class ApiService {
     }
   }
 
-  private async request<T>(path: string, method = 'GET', body?: unknown, extraHeaders: Record<string, string> = {}): Promise<T> {
+  private async request<T>(path: string, method = 'GET', body?: unknown, extraHeaders: Record<string, string> = {}, timeoutMs = 15_000): Promise<T> {
     const config = await this.auth.getRuntimeConfig();
     const base = (config.apiBaseUrl || '').trim().replace(/\/$/, '');
     if (!base || base.includes('YOUR-BACKEND')) {
@@ -484,7 +484,7 @@ export class ApiService {
     }
     const token = await this.auth.idToken();
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 15_000);
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
     try {
       let response: Response;
       try {
@@ -895,7 +895,7 @@ export class ApiService {
   }
 
   listBusinesses(): Promise<Business[]> {
-    return this.request<Business[]>('/api/v1/businesses');
+    return this.request<Business[]>('/api/v1/businesses', 'GET', undefined, {}, 30_000);
   }
   createBusiness(body: { name: string; currency_code: string }): Promise<Business> {
     return this.request<Business>('/api/v1/businesses', 'POST', body);
