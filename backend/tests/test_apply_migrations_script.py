@@ -71,3 +71,72 @@ def test_apply_migrations_does_not_skip_on_production() -> None:
     result = run_script(env)
     assert "skipped" not in result.stdout
     assert result.returncode != 0
+
+
+def _load_migration_script():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("aiba_apply_migrations", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_demo_preview_requires_exact_neon_host_and_database_allowlist() -> None:
+    module = _load_migration_script()
+    valid = {
+        "VERCEL_ENV": "preview",
+        "AIBA_DEPLOYMENT_MODE": "demo",
+        "AIBA_DEMO_MIGRATIONS_ENABLED": "true",
+        "DATABASE_URL": "postgresql+psycopg://user:password@ep-demo-123.eu-central-1.aws.neon.tech/aiba_demo",
+        "AIBA_DEMO_DATABASE_HOST": "ep-demo-123.eu-central-1.aws.neon.tech",
+        "AIBA_DEMO_DATABASE_NAME": "aiba_demo",
+    }
+    module.validate_demo_preview_database(valid)
+
+    wrong_host = dict(valid, DATABASE_URL=valid["DATABASE_URL"].replace("ep-demo-123", "ep-production-456"))
+    with pytest.raises(ValueError, match="exact Neon allowlist"):
+        module.validate_demo_preview_database(wrong_host)
+
+    wrong_database = dict(valid, DATABASE_URL=valid["DATABASE_URL"].replace("/aiba_demo", "/production"))
+    with pytest.raises(ValueError, match="database name"):
+        module.validate_demo_preview_database(wrong_database)
+
+
+def test_demo_preview_runs_upgrade_head_only_after_all_guards(monkeypatch, tmp_path) -> None:
+    module = _load_migration_script()
+    env = {
+        "VERCEL_ENV": "preview",
+        "AIBA_DEPLOYMENT_MODE": "demo",
+        "AIBA_DEMO_MIGRATIONS_ENABLED": "true",
+        "DATABASE_URL": "postgresql+psycopg://user:password@ep-demo-123.eu-central-1.aws.neon.tech/aiba_demo",
+        "AIBA_DEMO_DATABASE_HOST": "ep-demo-123.eu-central-1.aws.neon.tech",
+        "AIBA_DEMO_DATABASE_NAME": "aiba_demo",
+    }
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    calls = []
+    monkeypatch.setattr(module, "run", lambda *args: calls.append(args))
+    monkeypatch.chdir(tmp_path)
+
+    assert module.main() == 0
+    assert [call[-2:] for call in calls] == [
+        ("-m", "alembic"), ("-m", "alembic"), ("-m", "alembic")
+    ]
+    assert calls[1][-2:] == ("-m", "alembic")
+    assert calls[1][-1] == "alembic"
+    assert calls[1][-0] == "alembic"
+
+
+def test_demo_preview_refuses_wrong_mode_or_missing_opt_in(monkeypatch, capsys) -> None:
+    module = _load_migration_script()
+    monkeypatch.setenv("VERCEL_ENV", "preview")
+    monkeypatch.setenv("AIBA_DEPLOYMENT_MODE", "demo")
+    monkeypatch.delenv("AIBA_DEMO_MIGRATIONS_ENABLED", raising=False)
+    assert module.main() != 0
+    assert "FAILED" in capsys.readouterr().err
+
+    monkeypatch.setenv("AIBA_DEMO_MIGRATIONS_ENABLED", "true")
+    monkeypatch.setenv("AIBA_DEPLOYMENT_MODE", "production")
+    assert module.main() != 0
