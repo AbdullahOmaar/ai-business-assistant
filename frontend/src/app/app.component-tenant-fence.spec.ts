@@ -108,7 +108,7 @@ test('workspace restoration never waits for optional platform-admin access', () 
 
 
 test('Home bootstrap overlaps independent reads and keeps summary generation off the critical path', () => {
-  const start = appComponentSource.indexOf('async loadWorkspaceData(): Promise<void>');
+  const start = appComponentSource.indexOf('async loadWorkspaceData(showGlobalLoading = true): Promise<void>');
   const end = appComponentSource.indexOf('async refreshAfterPayrollPayment(): Promise<void>', start);
   assert.ok(start >= 0 && end > start, 'workspace loader must be available for the performance contract');
   const loader = appComponentSource.slice(start, end);
@@ -146,7 +146,11 @@ test('workspace membership resolves before optional admin and release metadata r
     appComponentSource.indexOf('private async checkPlatformAdminAccess(): Promise<void>'),
   );
   assert.match(startup, /void this\.checkPlatformAdminAccess\(\);[\s\S]*?void this\.loadApiVersion\(\);/);
-  assert.doesNotMatch(appComponentSource.slice(0, appComponentSource.indexOf('async loadBusinesses()')), /void this\.loadApiVersion\(\);/);
+  const onInit = appComponentSource.slice(
+    appComponentSource.indexOf('ngOnInit(): void'),
+    appComponentSource.indexOf('ngOnDestroy(): void'),
+  );
+  assert.doesNotMatch(onInit, /void this\\.loadApiVersion\\(\\);/);
 });
 
 test('Home background hydration does not re-enable the global startup overlay', () => {

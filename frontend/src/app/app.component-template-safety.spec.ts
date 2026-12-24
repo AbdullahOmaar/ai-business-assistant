@@ -79,7 +79,7 @@ const authSource = expandTranslationCalls(readFileSync(new URL('./auth.service.t
 
 test('startup config fetch has a bounded wait and allows retry after failure', () => {
   assert.match(authSource, /new AbortController\(\)/);
-  assert.match(authSource, /10_000/);
+  assert.match(authSource, /30_000/);
   assert.match(authSource, /this\.configPromise = undefined/);
   assert.match(authScreenSource, /Retry startup/);
 });
@@ -488,7 +488,7 @@ test('payment feedback uses the shared state component and distinguishes each ou
 
 
 test('workspace load failure clears stale workspace data and releases the loading state', () => {
-  const start = source.indexOf('async loadWorkspaceData(): Promise<void>');
+  const start = source.indexOf('async loadWorkspaceData(showGlobalLoading = true): Promise<void>');
   const end = source.indexOf('async refreshAfterPayrollPayment(): Promise<void>', start);
   assert.ok(start >= 0 && end > start);
   const method = source.slice(start, end);

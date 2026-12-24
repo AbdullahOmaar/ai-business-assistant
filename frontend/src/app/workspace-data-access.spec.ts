@@ -13,7 +13,7 @@ const integritySource = readFileSync(new URL('./integrity-workspace.component.ts
 const taxesSource = readFileSync(new URL('./taxes-workspace.component.ts', import.meta.url), 'utf8');
 
 test('workspace bootstrap fetches payment records only for roles authorized to open Payments', () => {
-  const start = source.indexOf('async loadWorkspaceData(): Promise<void>');
+  const start = source.indexOf('async loadWorkspaceData(showGlobalLoading = true): Promise<void>');
   const end = source.indexOf('\n  async refreshAfterPayrollPayment()', start);
   assert.ok(start >= 0 && end > start, 'workspace bootstrap method must exist');
   const method = source.slice(start, end);

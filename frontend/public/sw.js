@@ -1,5 +1,5 @@
 // Keep each worker release isolated so a failed install cannot delete the active worker's cache.
-const CACHE_NAME = 'aba-shell-v1.17.0-9bbd7753-sw2';
+const CACHE_NAME = 'aba-shell-v1.17.0-d61a5a8-sw3';
 const CACHE_PREFIX = 'aba-shell-';
 const SHELL_URLS = [
   // Public client bootstrap config; this contains no server credentials or business records.
@@ -81,19 +81,21 @@ self.addEventListener('fetch', (event) => {
 
   if (url.pathname === '/runtime-config.json') {
     event.respondWith((async () => {
-      try {
-        const response = await fetch(request);
+      const cache = await caches.open(CACHE_NAME);
+      const cached = await cache.match('/runtime-config.json');
+      const refresh = fetch(request).then(async response => {
         if (response.ok) {
-          const cache = await caches.open(CACHE_NAME);
           await cache.put('/runtime-config.json', response.clone()).catch(() => undefined);
-          return response;
         }
-        const cache = await caches.open(CACHE_NAME);
-        return (await cache.match('/runtime-config.json')) || response;
-      } catch {
-        const cache = await caches.open(CACHE_NAME);
-        return (await cache.match('/runtime-config.json')) || Response.error();
+        return response;
+      }).catch(() => null);
+      // Runtime config gates Firebase initialization. Return the cached public
+      // config immediately when available and refresh it off the startup path.
+      if (cached) {
+        event.waitUntil?.(refresh);
+        return cached;
       }
+      return (await refresh) || Response.error();
     })());
     return;
   }

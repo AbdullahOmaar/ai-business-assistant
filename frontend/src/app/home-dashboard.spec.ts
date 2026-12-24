@@ -214,7 +214,7 @@ test('Home clears tenant-scoped metrics before loading another workspace', () =>
   assert.match(reset, /this\.dashboard = null/);
   assert.match(reset, /this\.workspaceLoadGuard\.invalidate\(\)/);
 
-  const loadStart = appSource.indexOf('async loadWorkspaceData(): Promise<void>');
+  const loadStart = appSource.indexOf('async loadWorkspaceData(showGlobalLoading = true): Promise<void>');
   const loadEnd = appSource.indexOf('async refreshAfterPayrollPayment(): Promise<void>', loadStart);
   const load = appSource.slice(loadStart, loadEnd);
   assert.ok(loadStart >= 0 && loadEnd > loadStart);

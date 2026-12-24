@@ -16,14 +16,14 @@ test('a verified workspace membership response clears a transient startup failur
 });
 
 test('successful protected workspace data clears startup timeout state and banner', () => {
-  const start = source.indexOf('async loadWorkspaceData(): Promise<void>');
+  const start = source.indexOf('async loadWorkspaceData(showGlobalLoading = true): Promise<void>');
   const end = source.indexOf('private setCustomerPage', start);
   const load = source.slice(start, end);
   const guard = load.indexOf('if (!this.workspaceLoadGuard.isCurrent(loadVersion, this.business?.id, id)) return;');
   const clear = load.indexOf('this.startupFailed = false;', guard);
   const errorClear = load.indexOf("this.error = '';", clear);
-  const catch = load.indexOf('} catch (error)', clear);
-  assert.ok(guard >= 0 && clear > guard && errorClear > clear && catch > errorClear);
+  const catchIndex = load.indexOf('} catch (error)', clear);
+  assert.ok(guard >= 0 && clear > guard && errorClear > clear && catchIndex > errorClear);
 });
 
 test('startup exceptions are marked recoverable until authenticated workspace data arrives', () => {

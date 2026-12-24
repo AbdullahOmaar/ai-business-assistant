@@ -254,6 +254,7 @@ test('requestCsv attaches the durable idempotency header when a commit key is su
 test('workspace membership discovery uses a bounded 30-second cold-start timeout', () => {
   const source = readFileSync(new URL('./api.service.ts', import.meta.url), 'utf8');
   assert.match(source, /private async request<T>\([\s\S]*?timeoutMs = 15_000/);
-  assert.match(source, /listBusinesses\(\): Promise<Business\[]> \{\s+return this\.request<Business\[]>('\/api\/v1\/businesses', 'GET', undefined, \{\}, 30_000\);/);
+  assert.ok(source.includes('listBusinesses(): Promise<Business[]> {'));
+  assert.ok(source.includes("this.request<Business[]>('/api/v1/businesses', 'GET', undefined, {}, 30_000);"));
   assert.match(source, /setTimeout\(\(\) => controller\.abort\(\), timeoutMs\)/);
 });

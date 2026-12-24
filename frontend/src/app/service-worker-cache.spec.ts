@@ -31,6 +31,7 @@ function createWorkerHarness(options: {
     deletedCacheNames: [] as string[],
     skipWaitingCount: 0,
     claimCount: 0,
+    backgroundTasks: [] as Promise<unknown>[],
   };
   let runtimeConfig = '{"apiBaseUrl":"https://api.aiba.test","firebase":{"apiKey":"public-test-config"}}';
   let offline = false;
@@ -120,6 +121,7 @@ function createWorkerHarness(options: {
   return {
     listeners,
     calls,
+    async flushBackgroundTasks(): Promise<void> { await Promise.all(calls.backgroundTasks); },
     hasCached(cacheName: string, url: string): boolean {
       return cacheStores.get(cacheName)?.has(keyFor(url)) ?? false;
     },
@@ -138,9 +140,9 @@ async function runInstall(harness: ReturnType<typeof createWorkerHarness>): Prom
   await installPromise;
 }
 
-async function responseFromWorker(handler: (event: WorkerEvent) => void, request: FakeRequest): Promise<Response> {
+async function responseFromWorker(handler: (event: WorkerEvent) => void, request: FakeRequest, backgroundTasks: Promise<unknown>[] = []): Promise<Response> {
   let responsePromise: Promise<Response> | undefined;
-  handler({ request, respondWith: (response) => { responsePromise = Promise.resolve(response); } });
+  handler({ request, respondWith: (response) => { responsePromise = Promise.resolve(response); }, waitUntil: (promise) => { backgroundTasks.push(Promise.resolve(promise)); } });
   assert.ok(responsePromise, 'the expected request route must be intercepted');
   return responsePromise;
 }
@@ -243,7 +245,7 @@ test('serves cached translation JSON when the network is offline', async () => {
   assert.equal(await response.text(), 'cached shell: /i18n/ar.json');
 });
 
-test('refreshes runtime config online, falls back offline, and bypasses API requests', async () => {
+test('serves cached runtime config immediately while refreshing it in the background, and bypasses API requests', async () => {
   const harness = createWorkerHarness();
   await runInstall(harness);
   const fetchHandler = harness.listeners.get('fetch');
@@ -251,12 +253,15 @@ test('refreshes runtime config online, falls back offline, and bypasses API requ
   const request: FakeRequest = { method: 'GET', url: origin + '/runtime-config.json', mode: 'cors' };
   const updatedConfig = '{"apiBaseUrl":"https://api.aiba.test/v2"}';
   harness.setRuntimeConfig(updatedConfig);
-  const onlineResponse = await responseFromWorker(fetchHandler, request);
-  const onlineBody = await onlineResponse.text();
-  assert.equal(onlineBody, updatedConfig);
+  const cachedResponse = await responseFromWorker(fetchHandler, request, harness.calls.backgroundTasks);
+  const cachedBody = await cachedResponse.text();
+  assert.equal(cachedBody, '{"apiBaseUrl":"https://api.aiba.test","firebase":{"apiKey":"public-test-config"}}',
+    'cached public config must unblock Firebase startup without waiting for the network');
+  await harness.flushBackgroundTasks();
   harness.setOffline(true);
-  const offlineResponse = await responseFromWorker(fetchHandler, request);
-  assert.equal(await offlineResponse.text(), onlineBody);
+  const offlineResponse = await responseFromWorker(fetchHandler, request, harness.calls.backgroundTasks);
+  assert.equal(await offlineResponse.text(), updatedConfig,
+    'the background refresh must replace the cached config for the next startup');
   let apiWasIntercepted = false;
   fetchHandler({ request: { method: 'GET', url: origin + '/api/dashboard', mode: 'cors' }, respondWith: () => { apiWasIntercepted = true; } });
   assert.equal(apiWasIntercepted, false, 'business API requests must bypass the app-shell cache');
