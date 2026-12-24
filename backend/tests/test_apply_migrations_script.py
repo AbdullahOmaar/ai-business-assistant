@@ -121,12 +121,11 @@ def test_demo_preview_runs_upgrade_head_only_after_all_guards(monkeypatch, tmp_p
     monkeypatch.chdir(tmp_path)
 
     assert module.main() == 0
-    assert [call[-2:] for call in calls] == [
-        ("-m", "alembic"), ("-m", "alembic"), ("-m", "alembic")
+    assert [call[1:] for call in calls] == [
+        ("-m", "alembic", "current"),
+        ("-m", "alembic", "upgrade", "head"),
+        ("-m", "alembic", "current"),
     ]
-    assert calls[1][-2:] == ("-m", "alembic")
-    assert calls[1][-1] == "alembic"
-    assert calls[1][-0] == "alembic"
 
 
 def test_demo_preview_refuses_wrong_mode_or_missing_opt_in(monkeypatch, capsys) -> None:
