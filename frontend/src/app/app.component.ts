@@ -1905,7 +1905,9 @@ export class AppComponent implements OnInit, OnDestroy {
   };
 
   private async handleExternalAuthState(user: AuthUserSnapshot | null): Promise<void> {
+    const previousUid = this.currentAuthUid;
     const nextUid = user?.uid ?? null;
+    if (previousUid && previousUid !== nextUid) clearWorkspaceHomeCache(window.sessionStorage, previousUid);
     const nextEmail = user?.email ?? null;
     if (nextUid === this.currentAuthUid && nextEmail === this.currentAuthEmail) return;
 
@@ -2173,6 +2175,9 @@ export class AppComponent implements OnInit, OnDestroy {
           !this.signedIn || requestUid !== this.currentAuthUid) return;
       this.businesses = businesses;
       if (!this.businesses.length) {
+        this.staleWorkspaceCacheActive = false;
+        this.staleWorkspaceCacheBusinessId = null;
+        this.clearCachedWorkspaceForCurrentUser();
         this.business = null;
         this.selectedBusinessId = '';
         this.clearWorkspaceData();
@@ -2184,6 +2189,11 @@ export class AppComponent implements OnInit, OnDestroy {
         return;
       }
       const chosen = this.businesses.find(item => item.id === this.selectedBusinessId) || this.businesses[0];
+      if (this.staleWorkspaceCacheActive && chosen.id !== this.staleWorkspaceCacheBusinessId) {
+        this.staleWorkspaceCacheActive = false;
+        this.staleWorkspaceCacheBusinessId = null;
+        this.clearCachedWorkspaceForCurrentUser();
+      }
       const workspaceAccessChanged = this.business?.id !== chosen.id || this.business?.role !== chosen.role;
       this.selectedBusinessId = chosen.id;
       this.business = chosen;

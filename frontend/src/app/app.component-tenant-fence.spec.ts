@@ -124,3 +124,12 @@ test('Home bootstrap overlaps independent reads and keeps summary generation off
   assert.match(loader, /this\.error = '';/,
     'a successful protected workspace load clears a stale startup timeout banner');
 });
+
+test('Home restores a UID-scoped non-privileged shell before membership refresh and clears stale banners on refresh success', () => {
+  assert.match(appComponentSource, /this\.staleWorkspaceCacheActive = this\.restoreCachedWorkspace\(\);[\s\S]*?await this\.api\.listBusinesses\(\)/);
+  assert.match(appComponentSource, /this\.loading = !this\.staleWorkspaceCacheActive;/);
+  assert.match(appComponentSource, /void this\.checkPlatformAdminAccess\(\);[\s\S]*?await this\.loadBusinesses\(\);/);
+  assert.match(appComponentSource, /this\.persistWorkspaceHomeCache\(\);/);
+  assert.match(appComponentSource, /this\.staleWorkspaceCacheActive && !this\.isDefinitiveAuthFailure\(error\)/);
+  assert.match(appComponentSource, /clearWorkspaceHomeCache\(window\.sessionStorage, previousUid\)/);
+});
