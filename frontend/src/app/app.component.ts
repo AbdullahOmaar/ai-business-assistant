@@ -62,6 +62,7 @@ import type { InvoiceDraftDriver, InvoiceDraftLine, InvoiceDraftPayload, Invoice
 import { InvoiceDraftOutcomeVault } from './invoice-draft';
 import { createPaymentRetrySnapshot, paymentRequestFromRetrySnapshot, PaymentRetryVault } from './payment-retry-snapshot';
 import type { PaymentRetrySnapshot } from './payment-retry-snapshot';
+import { readWorkspaceHomeCache, writeWorkspaceHomeCache, clearWorkspaceHomeCache } from './workspace-home-cache';
 
 type Tab = 'overview' | 'customers' | 'products' | 'invoices' | 'payments' | 'expenses' | 'employees' | 'assistant' | 'reports' | 'taxes' | 'audit' | 'integrity' | 'release-guide' | 'platform-admin' | 'suppliers' | 'purchases' | 'recurring' | 'notifications' | 'health' | 'team';
 type OperationsMessageTab = 'notifications' | 'purchases' | 'recurring';
@@ -1226,6 +1227,8 @@ export class AppComponent implements OnInit, OnDestroy {
   private currentAuthUid: string | null = null;
   private currentAuthEmail: string | null = null;
   private businessListRequestVersion = 0;
+  private staleWorkspaceCacheActive = false;
+  private staleWorkspaceCacheBusinessId: string | null = null;
   private authTransitionVersion = 0;
   private pendingAuthSnapshot: AuthUserSnapshot | null | undefined;
   private applyingBrowserRoute = false;
@@ -1931,7 +1934,7 @@ export class AppComponent implements OnInit, OnDestroy {
     this.userEmail = user.email || this.t('common.signedInUser');
     this.loading = true;
     try {
-      await this.checkPlatformAdminAccess();
+      void this.checkPlatformAdminAccess();
       if (transitionVersion !== this.authTransitionVersion) return;
       await this.loadBusinesses();
     } catch (error) {
@@ -1951,6 +1954,8 @@ export class AppComponent implements OnInit, OnDestroy {
 
   private resetSignedOutState(): void {
     this.businessListRequestVersion++;
+    this.staleWorkspaceCacheActive = false;
+    this.staleWorkspaceCacheBusinessId = null;
     this.initialRouteApplied = false;
     this.closeExperienceCenter();
     this.signedIn = false;
@@ -2092,6 +2097,7 @@ export class AppComponent implements OnInit, OnDestroy {
     this.loading = true;
     try {
       await this.auth.signOut();
+      this.clearCachedWorkspaceForCurrentUser();
       this.currentAuthUid = null;
       this.currentAuthEmail = null;
       this.resetSignedOutState();
@@ -2167,7 +2173,8 @@ export class AppComponent implements OnInit, OnDestroy {
   async loadBusinesses(): Promise<void> {
     const requestVersion = ++this.businessListRequestVersion;
     const requestUid = this.currentAuthUid;
-    this.loading = true;
+    this.staleWorkspaceCacheActive = this.restoreCachedWorkspace();
+    this.loading = !this.staleWorkspaceCacheActive;
     this.error = '';
     try {
       const businesses = await this.api.listBusinesses();
@@ -2208,6 +2215,14 @@ export class AppComponent implements OnInit, OnDestroy {
     } catch (error) {
       if (requestVersion !== this.businessListRequestVersion ||
           !this.signedIn || requestUid !== this.currentAuthUid) return;
+      if (this.staleWorkspaceCacheActive && !this.isDefinitiveAuthFailure(error)) {
+        this.error = '';
+        this.loading = false;
+        return;
+      }
+      if (this.isDefinitiveAuthFailure(error)) this.clearCachedWorkspaceForCurrentUser();
+      this.staleWorkspaceCacheActive = false;
+      this.staleWorkspaceCacheBusinessId = null;
       this.business = null;
       this.selectedBusinessId = '';
       this.clearWorkspaceData();
@@ -2218,6 +2233,45 @@ export class AppComponent implements OnInit, OnDestroy {
       // Slice B: release this operation's own count; the guard above still protects the data writes.
       this.loading = false;
     }
+  }
+
+  private restoreCachedWorkspace(): boolean {
+    if (!this.currentAuthUid || !this.signedIn) return false;
+    const snapshot = readWorkspaceHomeCache(window.sessionStorage, this.currentAuthUid);
+    if (!snapshot) return false;
+    this.businesses = snapshot.businesses.map(item => ({ ...item, role: undefined }));
+    this.business = { ...snapshot.business, role: undefined };
+    this.selectedBusinessId = snapshot.business.id;
+    this.staleWorkspaceCacheBusinessId = snapshot.business.id;
+    this.dashboard = null;
+    this.businessFeatures = null;
+    this.featureResolutionUnavailable = true;
+    this.tenantIdentity = null;
+    this.unreadSummaryCount = 0;
+    this.homeDashboardError = '';
+    this.error = '';
+    this.loading = false;
+    this.applyInitialWorkspaceRoute();
+    return true;
+  }
+
+  private persistWorkspaceHomeCache(): void {
+    if (!this.currentAuthUid || !this.business || !this.signedIn) return;
+    writeWorkspaceHomeCache(window.sessionStorage, {
+      uid: this.currentAuthUid, businesses: this.businesses, business: this.business,
+      dashboard: this.dashboard, businessFeatures: this.businessFeatures,
+      tenantIdentity: this.tenantIdentity, unreadSummaryCount: this.unreadSummaryCount,
+      savedAt: Date.now(),
+    });
+  }
+
+  private clearCachedWorkspaceForCurrentUser(): void {
+    if (this.currentAuthUid) clearWorkspaceHomeCache(window.sessionStorage, this.currentAuthUid);
+  }
+
+  private isDefinitiveAuthFailure(error: unknown): boolean {
+    const status = (error as { status?: unknown } | null)?.status;
+    return status === 401 || status === 403;
   }
 
   private clearWorkspaceData(): void {
@@ -2480,7 +2534,7 @@ export class AppComponent implements OnInit, OnDestroy {
       this.showPaymentForm = true;
       this.paymentIdempotencyKey = savedPaymentRetry.payload.idempotency_key;
     }
-    this.loading = true;
+    this.loading = !this.staleWorkspaceCacheActive;
     this.error = '';
     try {
       // Fetch entitlement metadata alongside tenant-safe baseline data. These
@@ -2542,15 +2596,26 @@ export class AppComponent implements OnInit, OnDestroy {
       this.setProductPage(productPage);
       this.setInvoicePage(invoicePage);
       this.setPaymentPage(paymentPage);
+      this.staleWorkspaceCacheActive = false;
+      this.staleWorkspaceCacheBusinessId = null;
+      this.persistWorkspaceHomeCache();
       if (!this.invoiceProductId && this.products.length) this.invoiceProductId = this.products[0].id;
       if (!this.paymentInvoiceId) this.paymentInvoiceId = this.invoices.find(item => item.status === 'issued')?.id || '';
     } catch (error) {
       if (this.workspaceLoadGuard.isCurrent(loadVersion, this.business?.id, id)) {
+        if (this.staleWorkspaceCacheActive && !this.isDefinitiveAuthFailure(error)) {
+          this.error = '';
+          this.loading = false;
+          return;
+        }
+        if (this.isDefinitiveAuthFailure(error)) {
+          this.staleWorkspaceCacheActive = false;
+          this.staleWorkspaceCacheBusinessId = null;
+          this.clearCachedWorkspaceForCurrentUser();
+        }
         this.clearWorkspaceData();
         this.syncWorkspaceUrl('overview', true);
         this.error = this.message(error);
-        // clearWorkspaceData invalidates the request generation, so this failure path
-        // must release the loading state itself instead of relying on the guarded finally.
         this.loading = false;
       }
     } finally {

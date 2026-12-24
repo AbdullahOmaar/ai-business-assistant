@@ -59,12 +59,11 @@ test('scheduled summary contract carries the bell read marker and no salary fiel
   assert.match(resultType, /summary: ScheduledSummary \| null/);
 });
 
-test('shell generates lazily then lists, and counts only unread summaries', () => {
-  const generateAt = shell.indexOf('await this.api.generateSummary(id)');
-  // Search the list call from the generate call: refreshUnreadSummaryCount
-  // also lists summaries, and it sits above the workspace load.
-  const listAt = shell.indexOf('this.api.summaries(id)', generateAt);
-  assert.ok(generateAt > 0 && listAt > generateAt, 'generation must run before the list loads');
+test('shell generates summaries off the critical path and counts only unread summaries', () => {
+  const generateAt = shell.indexOf('const summaryGenerationPromise = this.api.generateSummary(id)');
+  const listAt = shell.indexOf('this.api.summaries(id).catch(() => [])', generateAt);
+  assert.ok(generateAt > 0 && listAt > generateAt, 'summary generation and list reads start without awaiting generation');
+  assert.doesNotMatch(shell.slice(generateAt, listAt), /await this\.api\.generateSummary\(id\)/);
   assert.match(shell, /this\.unreadSummaryCount = summaries\.filter\(item => !item\.read_at\)\.length/);
   assert.match(shell, /this\.unreadSummaryCount = items\.filter\(item => !item\.read_at\)\.length/);
   assert.match(shell, /\[unreadSummaryCount\]="unreadSummaryCount"/);
