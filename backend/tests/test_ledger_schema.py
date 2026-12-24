@@ -363,7 +363,7 @@ def test_migration_0030_chains_on_top_of_0029() -> None:
 
 def _offline_sql(*args: str) -> str:
     env = dict(os.environ)
-    env["DATABASE_URL"] = "postgresql+psycopg://u:p@localhost/db"
+    env["DATABASE_URL"] = "postgresql+psycopg://fake_user:fake_password@db.example.invalid/aiba_test"
     result = subprocess.run(
         [sys.executable, "-m", "alembic", *args, "--sql"],
         cwd=BACKEND_DIR, env=env, capture_output=True, text=True,
@@ -519,7 +519,7 @@ def test_migration_0033_upgrade_and_downgrade_sql() -> None:
 # month, unique per business + period). Single head, on top of 0034.
 
 
-def test_migration_0043_is_the_single_head_and_preserves_0042_whatsapp_billing_chain() -> None:
+def test_migration_0044_is_the_single_head_and_preserves_0043_tenant_queue_chain() -> None:
     from alembic.config import Config
     from alembic.script import ScriptDirectory
 
@@ -527,9 +527,12 @@ def test_migration_0043_is_the_single_head_and_preserves_0042_whatsapp_billing_c
     config.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
     script = ScriptDirectory.from_config(config)
     # PLAT-02 adds 0039, legacy entitlement compatibility advances to
-    # 0040, WhatsApp billing extends to 0041, and the configurable
-    # default trial plan adds 0042; tenant-copy/queue adds the linear 0043 head.
-    assert script.get_heads() == ["0043_tenant_queue"]
+    # 0040, WhatsApp billing extends to 0041, configurable default trial
+    # plan adds 0042, tenant queue adds 0043, and isolated-demo seeding
+    # advances the single linear head to 0044.
+    assert script.get_heads() == ["0044_demo_default_trial_plan"]
+    demo_trial = script.get_revision("0044_demo_default_trial_plan")
+    assert demo_trial.down_revision == "0043_tenant_queue"
     tenant_queue = script.get_revision("0043_tenant_queue")
     assert tenant_queue.down_revision == "0042_default_trial_plan"
     default_trial = script.get_revision("0042_default_trial_plan")
