@@ -68,8 +68,8 @@ def _demo_env(**overrides):
         "VERCEL_ENV": "preview",
         "AIBA_DEPLOYMENT_MODE": "demo",
         "AIBA_DEMO_MIGRATIONS_ENABLED": "true",
-        "DATABASE_URL": "postgresql+psycopg://demo:redacted@ep-demo-123.eu-central-1.aws.neon.tech/aiba_demo",
-        "AIBA_DEMO_DATABASE_HOST": "ep-demo-123.eu-central-1.aws.neon.tech",
+        "DATABASE_URL": "postgresql+psycopg://fake_demo:fake_password@demo-db.example.invalid.neon.tech/aiba_demo",
+        "AIBA_DEMO_DATABASE_HOST": "demo-db.example.invalid.neon.tech",
         "AIBA_DEMO_DATABASE_NAME": "aiba_demo",
     }
     env.update(overrides)
@@ -83,13 +83,13 @@ def test_demo_seed_requires_exact_isolated_neon_preview_target():
     assert module._is_exact_isolated_demo_preview(_demo_env(AIBA_DEPLOYMENT_MODE="production")) is False
     assert module._is_exact_isolated_demo_preview(_demo_env(AIBA_DEMO_MIGRATIONS_ENABLED="false")) is False
     assert module._is_exact_isolated_demo_preview(_demo_env(
-        DATABASE_URL="postgresql+psycopg://demo:redacted@ep-prod-123.eu-central-1.aws.neon.tech/aiba_demo"
+        DATABASE_URL="postgresql+psycopg://fake_demo:fake_password@production-db.example.invalid.neon.tech/aiba_demo"
     )) is False
     assert module._is_exact_isolated_demo_preview(_demo_env(
-        DATABASE_URL="postgresql+psycopg://demo:redacted@ep-demo-123.eu-central-1.aws.neon.tech/production"
+        DATABASE_URL="postgresql+psycopg://fake_demo:fake_password@demo-db.example.invalid/production"
     )) is False
     assert module._is_exact_isolated_demo_preview(_demo_env(
-        DATABASE_URL="postgresql+psycopg://demo:redacted@db.example.test/aiba_demo"
+        DATABASE_URL="postgresql+psycopg://fake_demo:fake_password@db.example.invalid/aiba_demo"
     )) is False
 
 
