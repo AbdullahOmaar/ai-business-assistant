@@ -678,7 +678,7 @@ def _assign_default_trial_plan(session: Session, *, business_id: UUID, actor_sub
         ).with_for_update()
     )
     if plan is None:
-        raise HTTPException(status_code=503, detail="Workspace onboarding requires an explicitly selected published default trial plan.")
+        raise HTTPException(status_code=503, detail="تعذر إنشاء مساحة العمل لأن خطة التجربة الافتراضية المنشورة غير مُعدّة. يُرجى المحاولة لاحقًا أو التواصل مع الدعم.")
     try:
         trial_days = resolve_trial_days(
             session, business_id=business_id, plan_id=plan.id,
