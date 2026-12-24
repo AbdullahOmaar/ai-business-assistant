@@ -12,7 +12,25 @@ from app import firebase_auth
 from app.main import app, version_info
 
 
-def _request(headers=()):
+class _DemoSession:
+    def __init__(self, delegated_role=None):
+        self.delegated_role = delegated_role
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return False
+
+    def scalar(self, _query):
+        return self.delegated_role
+
+
+def _request(headers=(), *, delegated_role=None, with_session_factory=True):
+    app = type("TestApp", (), {})()
+    app.state = type("TestState", (), {})()
+    if with_session_factory:
+        app.state.session_factory = lambda: _DemoSession(delegated_role)
     return Request({
         "type": "http",
         "http_version": "1.1",
@@ -24,6 +42,7 @@ def _request(headers=()):
         "headers": list(headers),
         "client": ("127.0.0.1", 12345),
         "server": ("testserver", 443),
+        "app": app,
     })
 
 
@@ -111,6 +130,39 @@ def test_firebase_resolver_accepts_valid_public_jwks_token(monkeypatch, jwks_key
     assert principal.subject == "firebase:test-project:user-123"
     assert principal.email == "demo@example.test"
     assert principal.email_verified is True
+
+
+def test_jwks_demo_path_rejects_configured_platform_super_admin(monkeypatch, jwks_key):
+    monkeypatch.setenv("FIREBASE_PROJECT_ID", "test-project")
+    monkeypatch.setenv("PLATFORM_SUPER_ADMIN_UIDS", "firebase:test-project:user-123")
+    token = _signed_token(jwks_key)
+    with pytest.raises(HTTPException) as error:
+        firebase_auth.firebase_principal_resolver(
+            _request([(b"authorization", f"Bearer {token}".encode())])
+        )
+    assert error.value.status_code == 403
+
+
+def test_jwks_demo_path_rejects_active_delegated_platform_role(monkeypatch, jwks_key):
+    monkeypatch.setenv("FIREBASE_PROJECT_ID", "test-project")
+    monkeypatch.delenv("PLATFORM_SUPER_ADMIN_UIDS", raising=False)
+    token = _signed_token(jwks_key)
+    with pytest.raises(HTTPException) as error:
+        firebase_auth.firebase_principal_resolver(
+            _request([(b"authorization", f"Bearer {token}".encode())], delegated_role="active-role")
+        )
+    assert error.value.status_code == 403
+
+
+def test_jwks_demo_path_fails_closed_without_role_store(monkeypatch, jwks_key):
+    monkeypatch.setenv("FIREBASE_PROJECT_ID", "test-project")
+    monkeypatch.delenv("PLATFORM_SUPER_ADMIN_UIDS", raising=False)
+    token = _signed_token(jwks_key)
+    with pytest.raises(HTTPException) as error:
+        firebase_auth.firebase_principal_resolver(
+            _request([(b"authorization", f"Bearer {token}".encode())], with_session_factory=False)
+        )
+    assert error.value.status_code == 503
 
 
 @pytest.mark.parametrize("claims", [

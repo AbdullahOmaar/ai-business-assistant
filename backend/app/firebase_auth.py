@@ -170,6 +170,37 @@ def _verify_firebase_id_token_with_jwks(token: str, project_id: str) -> dict[str
     return claims
 
 
+def _ensure_demo_principal_not_privileged(request: Request, project_id: str, uid: str) -> None:
+    """Keep the public-password demo identity out of platform-wide roles."""
+    subject = f"firebase:{project_id}:{uid}"
+    configured_admins = {
+        item.strip()
+        for item in os.getenv("PLATFORM_SUPER_ADMIN_UIDS", "").replace(";", ",").split(",")
+        if item.strip()
+    }
+    if subject in configured_admins:
+        raise HTTPException(status_code=403, detail="The demo identity cannot have platform-wide access.")
+
+    factory = getattr(request.app.state, "session_factory", None)
+    if factory is None:
+        raise HTTPException(status_code=503, detail="Demo identity authorization is unavailable.")
+    try:
+        from sqlalchemy import select
+        from app.models import PlatformRoleGrant
+
+        with factory() as session:
+            delegated_role = session.scalar(
+                select(PlatformRoleGrant.id).where(
+                    PlatformRoleGrant.user_subject == subject,
+                    PlatformRoleGrant.is_active.is_(True),
+                ).limit(1)
+            )
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Demo identity authorization is unavailable.") from exc
+    if delegated_role is not None:
+        raise HTTPException(status_code=403, detail="The demo identity cannot have platform-wide access.")
+
+
 def firebase_principal_resolver(request: Request) -> AuthenticatedPrincipal:
     """Verify a Firebase ID token and return a project-qualified subject."""
     project_id = os.getenv("FIREBASE_PROJECT_ID", "").strip()
@@ -208,6 +239,9 @@ def firebase_principal_resolver(request: Request) -> AuthenticatedPrincipal:
                 raise HTTPException(status_code=503, detail="Firebase Admin credentials are required outside demo mode.")
             claims = _verify_firebase_id_token_with_jwks(token.strip(), project_id)
             uid = claims.get("sub")
+            if not isinstance(uid, str) or not uid.strip():
+                raise HTTPException(status_code=401, detail="Firebase ID token has no valid user subject.")
+            _ensure_demo_principal_not_privileged(request, project_id, uid)
     except HTTPException:
         raise
     except (ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
