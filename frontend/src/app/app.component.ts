@@ -2103,6 +2103,7 @@ export class AppComponent implements OnInit, OnDestroy {
       this.resetSignedOutState();
       this.error = '';
     } catch (error) {
+      this.startupFailed = true;
       this.error = this.message(error);
     } finally {
       this.authFlowInProgress = false;
@@ -2180,6 +2181,12 @@ export class AppComponent implements OnInit, OnDestroy {
       const businesses = await this.api.listBusinesses();
       if (requestVersion !== this.businessListRequestVersion ||
           !this.signedIn || requestUid !== this.currentAuthUid) return;
+      // A verified membership response supersedes a transient startup
+      // runtime-config/session timeout; do not leave its banner over a usable Home.
+      if (this.startupFailed) {
+        this.startupFailed = false;
+        this.error = '';
+      }
       this.businesses = businesses;
       if (!this.businesses.length) {
         this.staleWorkspaceCacheActive = false;
@@ -2567,8 +2574,9 @@ export class AppComponent implements OnInit, OnDestroy {
         this.api.summaries(id).catch(() => []),
       ]);
       if (!this.workspaceLoadGuard.isCurrent(loadVersion, this.business?.id, id)) return;
-      // A previous auth/config timeout is transient once this tenant's
-      // protected workspace data has loaded successfully.
+      // A successful protected workspace response is authoritative recovery
+      // from a transient startup/configuration failure.
+      this.startupFailed = false;
       this.error = '';
       void summaryGenerationPromise.then(generated => {
         if (!generated || !this.workspaceLoadGuard.isCurrent(loadVersion, this.business?.id, id)) return;
