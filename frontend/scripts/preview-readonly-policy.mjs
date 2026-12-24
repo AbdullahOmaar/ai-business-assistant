@@ -10,6 +10,19 @@ export function isReadOnlyMethod(method) {
   return READ_ONLY_METHODS.includes(String(method).toUpperCase());
 }
 
+export function resolvePreviewApiOrigin(runtimeConfig, policy) {
+  const value = String(runtimeConfig?.apiBaseUrl ?? '').trim();
+  let parsed;
+  try { parsed = new URL(value); } catch { throw new Error('Preview runtime API origin is invalid.'); }
+  if (parsed.protocol !== 'https:' || parsed.origin !== value || parsed.username || parsed.password ||
+      parsed.search || parsed.hash || parsed.pathname !== '/' ||
+      !Array.isArray(policy?.demoPreview?.apiOrigins) ||
+      !policy.demoPreview.apiOrigins.includes(value)) {
+    throw new Error('Preview runtime API origin is not an approved exact alias in the shared origin policy.');
+  }
+  return parsed.origin;
+}
+
 export function getApiDeploymentMode(versionPayload) {
   return versionPayload && typeof versionPayload.deploymentMode === 'string'
     ? versionPayload.deploymentMode
