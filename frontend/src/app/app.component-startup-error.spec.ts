@@ -32,3 +32,8 @@ test('startup exceptions are marked recoverable until authenticated workspace da
   const init = source.slice(start, end);
   assert.match(init, /} catch \(error\) \{\s*this\.startupFailed = true;\s*this\.error = this\.message\(error\);/);
 });
+
+test('UID-matched cached workspace keeps the signed-in shell visible through startup timeout state', () => {
+  assert.match(source, /initialized && signedIn && \(!startupFailed \|\| staleWorkspaceCacheActive\) && !setupNeeded/);
+  assert.match(source, /!initialized \|\| \(startupFailed && !staleWorkspaceCacheActive\) \|\| setupNeeded \|\| !signedIn/);
+});

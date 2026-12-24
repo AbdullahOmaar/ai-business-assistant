@@ -18,14 +18,17 @@ test('workspace list restores UID cache before the request and keeps it during r
   assert.match(load, /if \(this\.staleWorkspaceCacheActive && !this\.isDefinitiveAuthFailure\(error\)\)/);
 });
 
-test('workspace list retries one timeout only and checks auth generation before retry', () => {
+test('workspace list performs three increasing timeout retries and guards every attempt by auth generation', () => {
   const retry = method('  private async listBusinessesWithTimeoutRetry(', '  private restoreCachedWorkspace(): boolean {');
-  assert.equal((retry.match(/this\.api\.listBusinesses\(\)/g) ?? []).length, 2,
-    'one initial request and at most one retry');
-  assert.match(retry, /if \(!this\.isTimeoutError\(error\)\) throw error;/);
-  assert.ok(retry.indexOf('await new Promise(resolve => setTimeout(resolve, 750))') <
-    retry.indexOf('requestVersion !== this.businessListRequestVersion'));
-  assert.match(retry, /!this\.signedIn \|\| requestUid !== this\.currentAuthUid\) throw error;/);
+  assert.equal((retry.match(/this\.api\.listBusinesses\(\)/g) ?? []).length, 1,
+    'one request site is executed by the bounded four-attempt loop');
+  assert.match(retry, /retryDelaysMs = \[500, 1_000, 2_000\]/);
+  assert.match(retry, /attempt <= retryDelaysMs\.length/);
+  assert.match(retry, /if \(!this\.isTimeoutError\(error\) \|\| attempt === retryDelaysMs\.length\) throw error;/);
+  assert.ok(retry.indexOf('await new Promise(resolve => setTimeout(resolve, retryDelaysMs[attempt]))') <
+    retry.lastIndexOf('try {'));
+  assert.match(retry, /requestVersion !== this\.businessListRequestVersion/);
+  assert.match(retry, /!this\.signedIn \|\| requestUid !== this\.currentAuthUid/);
 });
 
 test('second timeout is surfaced through the existing failure path without clearing a valid cached Home', () => {
@@ -44,4 +47,13 @@ test('membership listing remains one joined server query rather than a per-busin
   assert.match(endpoint, /select\(Business, BusinessMembership\.role\)/);
   assert.match(endpoint, /\.join\(BusinessMembership, BusinessMembership\.business_id == Business\.id\)/);
   assert.doesNotMatch(endpoint, /for .* in .*businesses[\s\S]*?session\.(?:execute|scalars)\(/);
+});
+
+test('cached Home stays visible and first-workspace creation is suppressed on empty or failed membership refresh', () => {
+  const load = method('  async loadBusinesses(): Promise<void> {', '  private async listBusinessesWithTimeoutRetry(');
+  assert.match(load, /if \(this\.staleWorkspaceCacheActive && this\.business\) \{\s*this\.error = '';\s*this\.loading = false;\s*return;/);
+  assert.ok(load.indexOf('this.restoreCachedWorkspace()') < load.indexOf('if (!this.businesses.length)'));
+  assert.match(load, /if \(this\.staleWorkspaceCacheActive && !this\.isDefinitiveAuthFailure\(error\)\)/);
+  assert.match(source, /\(!startupFailed \|\| staleWorkspaceCacheActive\)/);
+  assert.match(source, /\(startupFailed && !staleWorkspaceCacheActive\)/);
 });

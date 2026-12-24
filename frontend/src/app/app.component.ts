@@ -75,7 +75,7 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
   imports: [CommonModule, FormsModule, PlatformAdminComponent, EmployeePayrollComponent, ReleaseGuideComponent, CustomerWorkspaceComponent, ProductWorkspaceComponent, InventoryMovementLedgerComponent, InventoryCountComponent, PurchasingWorkspaceComponent, CreditNoteIssuanceComponent, AuditEventsWorkspaceComponent, ReportsWorkspaceComponent, AssistantWorkspaceComponent, OverviewWorkspaceComponent, ExpensesWorkspaceComponent, SuppliersWorkspaceComponent, RecurringWorkspaceComponent, IntegrityWorkspaceComponent, TaxesWorkspaceComponent, CustomerOrdersComponent, InvoiceDetailDrawerComponent, PaymentsWorkspaceComponent, AuthScreenComponent, AttendancePageComponent, ExperienceCenterComponent, NotificationsWorkspaceComponent, InvoiceDraftEditorComponent, WorkspaceInvitationsComponent, AbaConfirmDialogComponent, AbaCardComponent, AbaSectionHeaderComponent, AbaRecordTableComponent, AbaStateMessageComponent, AbaLoadingLogoComponent, AbaSkeletonComponent, AbaDateRangeComponent, AbaFilterBarComponent, AbaSearchFieldComponent, AbaIconComponent, AbaMobileAppHeaderComponent, AbaDeferPlaceholderComponent],
   template: `
     <div class="shell" [class.auth-shell]="!signedIn" [class.english]="language === 'en'" [class.keyboard-open]="keyboardOpen" [attr.lang]="language" [attr.dir]="language === 'ar' ? 'rtl' : 'ltr'" [attr.data-tenant-theme]="tenantTheme" [attr.data-tenant-mark]="tenantIdentity?.brand_mark || 'monogram'" (keydown.escape)="closeMobileMoreOnEscape()">
-      @if (initialized && signedIn && !startupFailed && !setupNeeded) {
+      @if (initialized && signedIn && (!startupFailed || staleWorkspaceCacheActive) && !setupNeeded) {
         <a class="skip-link" href="#main-content">{{ t('ui.m_1561v1f') }}</a>
       }
       @if (loading && initialized) { <div class="global-loading" role="status" aria-live="polite"><aba-loading-logo [announce]="false" /><span class="loading-label">{{ t('ui.m_1rza5t5') }}</span></div> }
@@ -97,7 +97,7 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
           </section>
         }
       } @else {
-        @if (!initialized || startupFailed || setupNeeded || !signedIn) {
+        @if (!initialized || (startupFailed && !staleWorkspaceCacheActive) || setupNeeded || !signedIn) {
         @if (experienceCenterOpen) {
           @defer (when experienceCenterOpen) {
           <aba-experience-center
@@ -2183,6 +2183,9 @@ export class AppComponent implements OnInit, OnDestroy {
     this.staleWorkspaceCacheActive = this.restoreCachedWorkspace();
     this.loading = !this.staleWorkspaceCacheActive;
     this.error = '';
+    // A UID-matched cached Home is sufficient to keep the authenticated shell
+    // visible while membership refresh is retried; the cache carries no role.
+    if (this.staleWorkspaceCacheActive) this.startupFailed = false;
     try {
       const businesses = await this.listBusinessesWithTimeoutRetry(requestVersion, requestUid);
       if (requestVersion !== this.businessListRequestVersion ||
@@ -2195,6 +2198,15 @@ export class AppComponent implements OnInit, OnDestroy {
       }
       this.businesses = businesses;
       if (!this.businesses.length) {
+        // An empty/transient membership response must not replace a known
+        // UID-matched cached Home with the first-workspace creation screen.
+        // Cached records have no role; protected API access still requires a
+        // fresh membership response.
+        if (this.staleWorkspaceCacheActive && this.business) {
+          this.error = '';
+          this.loading = false;
+          return;
+        }
         this.staleWorkspaceCacheActive = false;
         this.staleWorkspaceCacheBusinessId = null;
         this.clearCachedWorkspaceForCurrentUser();
@@ -2255,18 +2267,23 @@ export class AppComponent implements OnInit, OnDestroy {
     requestVersion: number,
     requestUid: string | null,
   ): Promise<Business[]> {
-    try {
-      return await this.api.listBusinesses();
-    } catch (error) {
-      // Retry only transient request/response timeouts. A cached Home remains
-      // rendered while this bounded retry runs; never turn a timeout into an
-      // empty-workspace state until the retry has also failed.
-      if (!this.isTimeoutError(error)) throw error;
-      await new Promise(resolve => setTimeout(resolve, 750));
+    const retryDelaysMs = [500, 1_000, 2_000] as const;
+    let lastError: unknown;
+    for (let attempt = 0; attempt <= retryDelaysMs.length; attempt += 1) {
       if (requestVersion !== this.businessListRequestVersion ||
-          !this.signedIn || requestUid !== this.currentAuthUid) throw error;
-      return this.api.listBusinesses();
+          !this.signedIn || requestUid !== this.currentAuthUid) {
+        throw lastError ?? new Error('Workspace membership request was superseded');
+      }
+      try {
+        return await this.api.listBusinesses();
+      } catch (error) {
+        lastError = error;
+        if (!this.isTimeoutError(error) || attempt === retryDelaysMs.length) throw error;
+        // Keep the cached workspace visible during each increasing backoff.
+        await new Promise(resolve => setTimeout(resolve, retryDelaysMs[attempt]));
+      }
     }
+    throw lastError;
   }
 
   private restoreCachedWorkspace(): boolean {
