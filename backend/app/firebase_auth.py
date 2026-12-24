@@ -227,11 +227,17 @@ def firebase_principal_resolver(request: Request) -> AuthenticatedPrincipal:
 
             try:
                 claims = auth.verify_id_token(token.strip(), app=admin_app, check_revoked=True)
+                uid = claims.get("uid")
             except (DefaultCredentialsError, GoogleAuthError) as exc:
-                raise HTTPException(status_code=503, detail="Firebase Admin credentials are unavailable.") from exc
+                # Some serverless ADC configurations produce an Admin app
+                # object but cannot sign/verify with it. In demo mode, fall
+                # back to Google's public keys; never weaken production.
+                if os.getenv("AIBA_DEPLOYMENT_MODE", "").strip().lower() != "demo":
+                    raise HTTPException(status_code=503, detail="Firebase Admin credentials are unavailable.") from exc
+                claims = _verify_firebase_id_token_with_jwks(token.strip(), project_id)
+                uid = claims.get("sub")
             except (ValueError, FirebaseError) as exc:
                 raise HTTPException(status_code=401, detail="Firebase ID token is invalid or expired.") from exc
-            uid = claims.get("uid")
         else:
             # Public-key verification cannot query Firebase for revocation or
             # disabled-user state. Permit this weaker path only in explicit demo mode.
@@ -278,7 +284,12 @@ def configure_firebase_auth(app) -> bool:
 
 
 def get_firebase_admin_app():
-    """Return the configured Firebase Admin app for trusted Admin-only calls."""
+    """Return the Admin app only outside demo mode for trusted Admin-only calls."""
+    if os.getenv("AIBA_DEPLOYMENT_MODE", "").strip().lower() == "demo":
+        raise HTTPException(
+            status_code=503,
+            detail="هذه العملية الإدارية غير متاحة في العرض التجريبي حاليًا. قريبًا.",
+        )
     app = _firebase_app()
     if app is None:
         raise HTTPException(

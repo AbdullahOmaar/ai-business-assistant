@@ -97,6 +97,34 @@ def test_firebase_resolver_requires_bearer_token(monkeypatch):
     assert error.value.status_code == 401
 
 
+def test_demo_falls_back_to_jwks_when_admin_verification_has_no_adc(monkeypatch, jwks_key):
+    import firebase_admin.auth
+    from google.auth.exceptions import DefaultCredentialsError
+
+    monkeypatch.setenv("FIREBASE_PROJECT_ID", "test-project")
+    monkeypatch.setenv("AIBA_DEPLOYMENT_MODE", "demo")
+    monkeypatch.setattr(firebase_auth, "_firebase_app", lambda: object())
+    monkeypatch.setattr(
+        firebase_admin.auth,
+        "verify_id_token",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(DefaultCredentialsError("ADC unavailable")),
+    )
+    token = _signed_token(jwks_key)
+    principal = firebase_auth.firebase_principal_resolver(
+        _request([(b"authorization", f"Bearer {token}".encode())])
+    )
+    assert principal.subject == "firebase:test-project:user-123"
+
+
+def test_demo_admin_only_operations_return_arabic_coming_soon(monkeypatch):
+    monkeypatch.setenv("AIBA_DEPLOYMENT_MODE", "demo")
+    monkeypatch.setattr(firebase_auth, "_firebase_app", lambda: object())
+    with pytest.raises(HTTPException) as error:
+        firebase_auth.get_firebase_admin_app()
+    assert error.value.status_code == 503
+    assert error.value.detail == "هذه العملية الإدارية غير متاحة في العرض التجريبي حاليًا. قريبًا."
+
+
 def test_firebase_resolver_prefers_admin_sdk_and_keeps_revocation_check(monkeypatch):
     import firebase_admin.auth
 
