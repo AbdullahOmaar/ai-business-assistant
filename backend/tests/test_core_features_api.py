@@ -1211,6 +1211,9 @@ def test_workspace_creation_without_selected_default_plan_fails_closed_without_p
         "name": "No Default Plan Workspace", "currency_code": "EGP"
     })
     assert response.status_code == 503, response.text
+    assert response.json()["detail"] == (
+        "تعذر إنشاء مساحة العمل لأن خطة التجربة الافتراضية المنشورة غير مُعدّة. يُرجى المحاولة لاحقًا أو التواصل مع الدعم."
+    )
     with app.state.session_factory() as session:
         assert session.scalar(select(func.count()).select_from(Business)) == 0
         assert session.scalar(select(func.count()).select_from(BusinessMembership)) == 0

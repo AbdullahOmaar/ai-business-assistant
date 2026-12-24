@@ -684,7 +684,7 @@ def _assign_default_trial_plan(session: Session, *, business_id: UUID, actor_sub
             session, business_id=business_id, plan_id=plan.id,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=503, detail="The selected default trial plan must have a positive effective trial duration.") from exc
+        raise HTTPException(status_code=503, detail="تعذر بدء التجربة لأن مدة الخطة الافتراضية غير صالحة. يُرجى التواصل مع الدعم.") from exc
     starts_at = datetime.now(UTC)
     assignment = PlatformPlanAssignment(
         business_id=business_id, plan_id=plan.id, status="trialing",
