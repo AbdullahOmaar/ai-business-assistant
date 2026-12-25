@@ -3,7 +3,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -265,11 +265,12 @@ def test_plan_lifecycle_rejects_illegal_and_stale_transitions(plan_admin_environ
         },
     )
     assert paused.status_code == 200
+    stale_assignment_id = str(uuid4())
     stale = client.post(
         f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan",
         json={
             "plan_id": plan["id"], "status": "active",
-            "expected_current_assignment_id": assignment_id,
+            "expected_current_assignment_id": stale_assignment_id,
             "idempotency_key": "stale-reactivation",
             "reason": "Attempt stale reactivation",
         },
@@ -533,7 +534,10 @@ def test_legacy_owner_rate_limit_cannot_bypass_assigned_plan_or_pause(plan_admin
         monkeypatch.delenv("RATE_LIMIT_ASSISTANT_CHAT_PER_MINUTE", raising=False)
 
     paused = client.post(f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan", json={
-        "plan_id": plan["id"], "status": "paused", "reason": "Pause Alpha plan for lifecycle test",
+        "plan_id": plan["id"], "status": "paused",
+        "expected_current_assignment_id": assigned.json()["assignment_id"],
+        "idempotency_key": "pause-alpha-rate-limit-test",
+        "reason": "Pause Alpha plan for lifecycle test",
     })
     assert paused.status_code == 200, paused.text
     with env["factory"]() as session:
@@ -587,6 +591,8 @@ def test_trial_assignment_is_one_time_per_tenant(plan_admin_environment):
 
     paid_assignment = client.post(f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan", json={
         "plan_id": plan["id"], "status": "active",
+        "expected_current_assignment_id": first.json()["assignment_id"],
+        "idempotency_key": "activate-after-trial-test",
         "reason": "Move tenant to an explicitly active plan",
     })
     assert paid_assignment.status_code == 200, paid_assignment.text
@@ -600,10 +606,10 @@ def test_trial_assignment_is_one_time_per_tenant(plan_admin_environment):
         assignments = session.scalars(select(PlatformPlanAssignment).where(
             PlatformPlanAssignment.business_id == UUID(env["alpha_id"])
         )).all()
-        assert len(assignments) == 2
-        assert sum(row.status == "trialing" for row in assignments) == 1
-        assert sum(row.is_current for row in assignments) == 1
-        assert next(row for row in assignments if row.is_current).status == "active"
+        assert len(assignments) == 1
+        assert assignments[0].status == "active"
+        assert assignments[0].trial_ends_at is not None
+        assert assignments[0].is_current is True
         audit_events = session.scalars(select(PlatformPlanAuditEvent).where(
             PlatformPlanAuditEvent.target_id == env["alpha_id"],
             PlatformPlanAuditEvent.action == "platform.tenant_plan.assigned",
