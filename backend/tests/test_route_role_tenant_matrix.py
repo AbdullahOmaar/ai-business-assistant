@@ -1121,6 +1121,10 @@ def test_full_route_role_tenant_denial_matrix():
             os.environ.pop("WORKFLOW_LOCAL_DATA_DIR", None)
         else:
             os.environ["WORKFLOW_LOCAL_DATA_DIR"] = previous_workflow_data_dir
+        if previous_firebase_project is None:
+            os.environ.pop("FIREBASE_PROJECT_ID", None)
+        else:
+            os.environ["FIREBASE_PROJECT_ID"] = previous_firebase_project
         if previous_master_key is None:
             os.environ.pop("BYOK_MASTER_KEY", None)
         else:
