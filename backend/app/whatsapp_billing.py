@@ -130,9 +130,7 @@ def resolve_plan_tier(session: Session, *, business_id: UUID) -> str:
     if current is not None and assignment is None:
         raise ValueError("WhatsApp sending is disabled for an inactive platform plan assignment.")
     if assignment is None:
-        # Preserve the existing legacy no-assignment policy while the schema is
-        # present; that separate product decision remains Owner-reserved.
-        return "basic"
+        raise ValueError("WhatsApp sending is disabled because no active platform plan assignment exists.")
     plan = session.get(PlatformPlan, assignment.plan_id)
     if plan is None:
         raise ValueError("WhatsApp sending is disabled because the assigned plan is missing.")

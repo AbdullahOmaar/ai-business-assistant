@@ -156,3 +156,23 @@ acceptance remain NOT RUN / BLOCKED until directly evidenced.
   campaign/offer event exists in current code. No sender or commercial event
   was invented. Ordinary assistant replies remain service traffic.
 - Owner-reserved values and operations remain documentation-only.
+
+
+## 2026-12-26 bundled implementation check — CAPS-01B / SUB-01
+
+### Pre-change source check
+
+- The WhatsApp send path resolves the tenant plan tier before reserving allowance or calling the transport. Every current call site uses the default `service` category; no trusted server-side offer/campaign dispatch event exists. Offer dispatch therefore remains blocked and no client-selectable offer path is added.
+- `resolve_plan_tier()` still contained a legacy no-assignment fallback to Basic, which contradicted the approved fail-closed rule. This is the narrow CAPS-01B source correction in this batch: no active assignment now rejects sending; paused/expired/future assignments and unsupported plan keys already reject sending.
+- Dynamic limits already resolve tenant override > active published plan > approved product default. Service and offer counters remain separate and atomic. Offer prepaid credit remains offer-only; ambiguous delivery failures retain reservations, and compensation is limited to explicit provider rejection.
+- SUB-01 already uses the existing assignment and audit tables, a tenant-row lock, expected current assignment ID, idempotency key, the approved transition matrix, UTC validity checks, and terminal expiry. A replay-key validation gap was found: a key could be replayed with a different expected assignment ID and still return the earlier response. The batch binds the stored idempotency request to that expected assignment ID.
+- No new table, migration, payment flow, provider action, or deployment is required or introduced.
+
+### Implementation checkpoint and acceptance plan
+
+1. Remove the legacy Basic fallback and add a resolver regression test proving an unassigned tenant is denied. Channel transport tests stub a Basic tier only to isolate their separate link/webhook behavior; the resolver's production contract is tested directly.
+2. Bind SUB-01 lifecycle idempotency replay to the exact expected current assignment ID and test that a mismatched replay returns HTTP 409 while a same-request replay remains idempotent.
+3. Preserve dynamic approved values exactly: trial 14 days by default and configurable except 10; service 300/1,000/2,000; offers 10/30/60; top-up 100 for EGP 490 / SAR 30. Marketing/offer traffic remains prepaid and never unlimited. No final commercial prices beyond these defaults are decided.
+4. Keep SUB-02 at specification-only status. No invented price, checkout, payment collection, wallet crediting, or money movement.
+5. Run the focused billing, WhatsApp channel, and plan lifecycle API suites, then rely on fresh exact-head Verify. No migration files are added; any migration-bearing CI work remains confined to the already-approved ephemeral CI PostgreSQL service.
+6. Push one normal fast-forward checkpoint to `aiba/plat-02-trial-01` only. PR #568 remains Draft/Open/Unmerged; PR #563 remains frozen at `365e04dd1816a285bc2064d145c51d02e687231a`. No Ready, merge, manual deploy/publish, provider writes, wildcard origins, or secrets.

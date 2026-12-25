@@ -467,7 +467,10 @@ def assign_platform_plan(
         for event in prior_events:
             if event.details.get("idempotency_key") == body.idempotency_key:
                 if (event.details.get("request_status") != body.status
-                        or event.details.get("request_plan_id") != str(plan.id)):
+                        or event.details.get("request_plan_id") != str(plan.id)
+                        or event.details.get(
+                            "request_expected_assignment_id", event.details.get("assignment_id")
+                        ) != str(body.expected_current_assignment_id)):
                     raise HTTPException(status_code=409, detail="The idempotency key was already used for a different lifecycle request.")
                 return event.details["response"]
 
@@ -513,6 +516,7 @@ def assign_platform_plan(
                 "idempotency_key": body.idempotency_key,
                 "request_status": body.status,
                 "request_plan_id": str(plan.id),
+                "request_expected_assignment_id": str(body.expected_current_assignment_id),
                 "before_status": previous_status,
                 "after_status": current.status,
                 "response": response,

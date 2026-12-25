@@ -109,10 +109,11 @@ def test_fourteen_day_trial_window_is_default():
     assert (trial_end_at(start) - start).days == 14
 
 
-def test_resolve_plan_tier_preserves_legacy_no_assignment_policy(db):
+def test_resolve_plan_tier_fails_closed_without_assignment(db):
     from app.whatsapp_billing import resolve_plan_tier
     session, business_id = db
-    assert resolve_plan_tier(session, business_id=business_id) == "basic"
+    with pytest.raises(ValueError, match="no active platform plan assignment"):
+        resolve_plan_tier(session, business_id=business_id)
 
 
 def test_whatsapp_billing_fails_closed_when_platform_plan_schema_is_unavailable(db):

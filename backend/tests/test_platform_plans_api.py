@@ -234,6 +234,36 @@ def test_plan_lifecycle_transition_is_audited_and_idempotent(plan_admin_environm
         )) == audit_count
 
 
+def test_plan_lifecycle_idempotency_key_is_bound_to_expected_assignment(plan_admin_environment):
+    env = plan_admin_environment
+    client = env["client"]
+    plan = _create_published_plan(client, key="lifecycle-idempotency-binding")
+    assigned = client.post(
+        f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan",
+        json={"plan_id": plan["id"], "status": "active", "reason": "Initial assignment"},
+    )
+    assert assigned.status_code == 200, assigned.text
+    assignment_id = assigned.json()["assignment_id"]
+    transition = {
+        "plan_id": plan["id"],
+        "status": "paused",
+        "expected_current_assignment_id": assignment_id,
+        "idempotency_key": "bound-idempotency-key-001",
+        "reason": "Pause using a guarded lifecycle request",
+    }
+    first = client.post(
+        f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan", json=transition,
+    )
+    assert first.status_code == 200, first.text
+
+    mismatched_replay = {**transition, "expected_current_assignment_id": str(uuid4())}
+    replay = client.post(
+        f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan", json=mismatched_replay,
+    )
+    assert replay.status_code == 409
+    assert "idempotency key was already used" in replay.json()["detail"]
+
+
 def test_plan_lifecycle_rejects_illegal_and_stale_transitions(plan_admin_environment):
     env = plan_admin_environment
     client = env["client"]
