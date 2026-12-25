@@ -1,99 +1,138 @@
-# CAPS-01B / SUB-01 Research Plan
+# CAPS-01B / SUB-01 — approved-defaults implementation plan
 
-**Status:** preparation checkpoint only — no commercial activation, provider integration, payment, deployment, or production database work.
-**Branch:** `aiba/plat-02-trial-01`
-**Stacking:** Draft PR #568 targets the frozen PR #563 branch only to collect CI evidence. Do not merge, publish, deploy, or mark Ready.
+**Status:** decision packet + implementation plan; execution begins only after this checkpoint is committed and Verify is green.
+**Branch:** `aiba/plat-02-trial-01` (PR #568, CI-evidence-only).
+**Frozen base:** PR #563 remains `365e04dd1816a285bc2064d145c51d02e687231a`; never modify it.
+**No-go actions:** merge, Ready, main writes, force push, deployment, provider writes, payment, migrations, wildcard origins, paid hosting upgrade.
 
-## Guardrails and fixed product values
+## 1. Decision boundary
 
-- Trial remains dynamically configured with a 14-day default. Never use 10 days.
-- WhatsApp service caps remain Basic/Growth/Pro = 300 / 1,000 / 2,000.
-- WhatsApp offers allowances remain Basic/Growth/Pro = 10 / 30 / 60, separate from service caps.
-- Top-up remains 100 units = EGP 490 / SAR 30.
-- Resolution order remains tenant override > assigned published plan > product default.
-- No unlimited tier, automatic paid conversion, checkout, payment collection, real provider sends, or money movement.
-- Temporary CI PostgreSQL is permitted as an isolated test database. Permanent, production, shared, or unknown-identity databases are forbidden.
-- No second subscription table. Reuse `platform_plan_assignments` and `platform_plan_audit_events`.
+The manager's 2026-12-25 decision authorizes the following defaults as dynamic,
+admin-configurable values per tenant and plan version:
 
-## CAPS-01B — offer-category entitlement wiring
+- Trial: 14 days by default; dynamic admin override; 10 days is prohibited.
+- WhatsApp service monthly caps: Basic 300 / Growth 1,000 / Pro 2,000.
+- WhatsApp offers monthly allowances: Basic 10 / Growth 30 / Pro 60, separate from service.
+- Top-up package default: 100 messages for EGP 490 or SAR 30.
+- Marketing/offer messaging is prepaid, not unlimited.
+- Unknown plan tier, inactive assignment, or unresolved entitlement: fail closed.
 
-### Verified current code
+These are product defaults, not fixed per-tenant constants. Existing plan/tenant
+configuration remains the source of effective values; admin edits are audited
+and versioned according to existing plan/override mechanisms.
 
-- `backend/app/whatsapp_billing.py` already maintains distinct `service` and `offer` usage categories, distinct configured caps, tenant-scoped reservations, idempotency keys, and prepaid-credit fallback only for offers.
-- `reserve_message()` resolves the category-specific cap and reserves the included allowance atomically. Service sends cannot consume prepaid credits.
-- `backend/app/whatsapp_api.py::_send_text()` accepts only `service` or `offer`, defaults to `service`, and forwards the selected category to the reservation layer.
-- All current `_send_text()` call sites are service/system replies (assistant response, pipeline/voice fallback, link welcome/intro and text-only responses). No offer sender, campaign dispatch path, or server-side call using `category="offer"` was found in this branch.
-- Therefore the accounting primitive exists, but actual offer-category wiring is not complete. Do not relabel assistant replies or accept a client-supplied category as a shortcut.
+Owner-reserved — record only, do not implement or decide in this batch:
+final commercial prices, taxes, payment provider/credentials, wallet allocation
+and financial policy, trial extension/grace policy, and public/commercial launch.
+No checkout, collection, top-up sale, provider activation, or money movement.
 
-### Safe implementation sequence
+## 2. Pre-implementation findings
 
-1. Identify or define the real server-authoritative offer-send entry point and its approved business event. Do not invent a new campaign workflow in this batch.
-2. Define the counting event/unit before connecting it to arithmetic (for example, the policy must explicitly distinguish reservation/attempt from confirmed delivery). This remains an open product contract under issue #566.
-3. Derive `category="offer"` only from that trusted server-side offer event. Keep ordinary assistant/service replies on the default service category.
-4. Use a stable tenant-scoped idempotency key for the offer-send operation. Duplicate retries must not double-consume either counter or prepaid credit.
-5. Preserve current failure semantics: compensate only on explicit provider rejection that guarantees non-delivery; retain reservation when delivery outcome is ambiguous.
-6. Keep separate service and offer usage, remaining allowance, reservation and credit reporting. No service-to-offer or offer-to-service conversion.
+- The current billing primitive already separates service and offer counters,
+  reserves atomically, supports idempotency, and only allows prepaid-credit
+  fallback for offers.
+- No trusted offer/campaign dispatch event exists in current server call sites.
+  Ordinary assistant replies are service messages. Do not invent a campaign
+  sender or allow a client category to relabel service traffic.
+- Plan limits and tenant overrides already resolve dynamically. Published plan
+  versions are immutable; draft plan changes are audited.
+- Trial assignment already uses tenant override > selected published plan >
+  14-day fallback, persists UTC start/end snapshots, and prevents a second
+  trial assignment.
+- Assignment mutation currently replaces the current row but lacks a formal
+  transition matrix, request idempotency, and expected-current-assignment guard.
+- CORS is assembled in `backend/app/main.py` from `app.cors.cors_settings()`
+  and `load_origin_policy()`. Treat that origin policy as the single source;
+  no duplicated allowlist and no wildcard. Existing exact origins only.
 
-### Required tests before acceptance
+## 3. Implementation plan
 
-- Server-derived offer category; client input cannot promote a service send to offer or bypass the service cap.
-- Service and offer caps remain independent at their exact configured values.
-- Concurrent reservations at the cap boundary; duplicate/replayed offer event; cross-tenant idempotency isolation.
-- Explicit provider rejection compensates once; ambiguous timeout retains reservation.
-- Offer included allowance is consumed before prepaid credit; service never consumes prepaid credit.
-- Month-boundary behavior and reset semantics only after the counting/reset policy is approved.
-- Admin plan/tenant override precedence, versioning/effective dating/audit, and no silent changes to existing tenant snapshots.
+### 3.1 Plan path reconciliation
 
-### Explicitly out of scope / unresolved
+- Restore the formerly referenced path as a small index linking the canonical
+  documents in `docs/CAPS_01B_SUB_01_RESEARCH_PLAN.md`,
+  `docs/TRIAL_01_PLAN.md`, and `docs/PRODUCTION_DEPLOYMENT.md`.
+- Do not maintain a second substantive copy.
+- Add a path check to the docs/acceptance tests where practical.
 
-- No offer sender was found, so the actual source event and dispatch owner must be established before wiring.
-- The exact counting event, unit, reset/rollover, retry and reversal policy must be approved before implementation.
-- Payment-provider adapter cryptographic verification, real top-up activation, provider credentials, and money movement remain separate Owner-reserved work.
-- Existing credit-event amount snapshot and immutable-ledger hardening are not silently bundled into CAPS-01B.
+### 3.2 CAPS-01B
 
-## SUB-01 — subscription state machine
+- Preserve existing dynamic plan-version limits and per-tenant overrides.
+- Ensure all unknown tiers and inactive/missing plan assignments reject sends.
+- Keep service and offers counters separate; top-up fallback remains offers-only.
+- Do not connect `category="offer"` until a trusted server-side offer event
+  exists. No campaign sender or event definition is invented in this change.
+- Preserve reservation/idempotency and compensation semantics: compensate only
+  on explicit provider rejection; ambiguous outcomes retain the reservation.
+- Tests: exact Basic/Growth/Pro values, tenant override precedence, separate
+  counters, unknown tier rejection, inactive assignment rejection, replay
+  idempotency, cross-tenant isolation, service cannot spend prepaid credit,
+  offer included allowance before credit, and no provider call on fail-closed.
 
-### Verified current code
+### 3.3 SUB-01
 
-- Canonical storage already exists: `platform_plan_assignments` for current/history rows and `platform_plan_audit_events` for actor/reason/details.
-- Assignment statuses are constrained to `trialing`, `active`, `paused`, and `expired`.
-- `assign_platform_plan()` locks the tenant Business row, makes the previous current assignment historical, inserts a new current assignment, and appends an audit event. A partial unique index enforces one current assignment per tenant.
-- Trial assignment uses the dynamic resolver and 14-day fallback, and a historical `trialing` assignment blocks a second trial.
-- The entitlement resolver checks status and date windows and fails closed for explicit inactive assignments. An assignment whose date window has elapsed can become ineffective without its stored status being materialized as `expired`.
-- The current admin assignment endpoint accepts a target status but does not enforce an explicit old-state → new-state transition matrix. Assignment rows do not currently carry an idempotency key or optimistic expected-current-assignment version.
+Use only `platform_plan_assignments` and
+`platform_plan_audit_events`; no second subscription table and no migration.
 
-### Safe implementation sequence
+Approved default transition contract for existing assignments:
+- trialing -> active, paused, expired
+- active -> paused, expired
+- paused -> active (only while its existing validity window remains live), expired
+- expired -> terminal; a paid renewal is a new paid assignment, never a second trial.
 
-1. Keep `platform_plan_assignments` and `platform_plan_audit_events` canonical; do not create a parallel subscription model/table.
-2. Specify the allowed transition matrix for `trialing`, `active`, `paused`, and `expired` before adding transition enforcement.
-3. Specify whether expiry is materialized by a scheduled worker, a read-time transition, or remains a derived effective state; do not introduce an unapproved scheduler or background write.
-4. Define retry/idempotency behavior and stale-write protection. Prefer an expected current assignment identity/version contract; add schema only if a proven gap requires it and after checking migration parity.
-5. Serialize transitions on the tenant Business row, validate the current state, append one audit event with actor/reason and before/after state, and preserve assignment history.
-6. Preserve the one-time dynamic trial rule and 14-day default. No automatic charge, payment, checkout, or paid conversion.
-7. Keep tenant reads and mutations isolated; Platform Admin authorization remains mandatory for lifecycle changes.
+Pause does not freeze the trial clock. Expiry is derived from the existing
+UTC `trial_ends_at` / `ends_at` during entitlement reads; no background
+mutation or scheduler is introduced. Grace and trial extension remain disabled.
 
-### Required tests before acceptance
+Mutation safety:
+- serialize per tenant using the existing Business-row lock;
+- require an expected current assignment ID on a transition;
+- accept an idempotency key for each lifecycle request, with duplicate request
+  returning the original outcome and no duplicate audit/history;
+- stale expected assignment returns 409;
+- reject illegal transitions and preserve one-current-assignment invariant;
+- audit actor, reason, before/after status and assignment identity.
+- No new table or schema migration. If existing storage cannot safely support
+  idempotency, stop and report the exact gap rather than add a migration.
 
-- Approved transition matrix, including rejected illegal transitions and terminal/renewal behavior.
-- Retry/idempotency and stale expected-current-assignment handling; no duplicate history/audit events.
-- Concurrent transitions for one tenant and independent transitions for different tenants.
-- Cross-tenant read/mutate denial.
-- Trial duration precedence, exact 14-day fallback, one-trial-only across history, UTC boundaries.
-- Paused/expired/future assignments fail closed; legacy tenants without assignments retain the explicitly approved compatibility policy.
-- Audit actor, reason, before/after state, and no payment/provider side effects.
+### 3.4 Exact-origin CORS
 
-### Owner decisions required before lifecycle implementation
+- Keep `app.cors` as the sole origin-policy source consumed by main.py.
+- Validate each configured origin as an exact HTTPS origin; reject wildcard,
+  URL paths, credentials, and broad preview patterns for deployed contexts.
+- Keep positive preflight for explicitly configured origin and negative
+  preflight for an unlisted origin. No wildcard fallback.
+- Do not alter provider settings or environment values. Live preflight remains
+  NOT RUN until a valid deployment is available.
 
-- Exact allowed transition matrix, including whether `paused → active` is permitted and whether an expired tenant may receive a new assignment.
-- Expiry materialization timing/mechanism versus derived-only expiry.
-- Idempotency and stale-write contract for repeated admin requests.
-- Any grace/extension policy remains disabled/unset unless explicitly approved.
+### 3.5 SUB-02
 
-## Batch order
+- Produce a draft spec strictly from existing code and docs.
+- Separate observed implementation from inferred domain boundaries.
+- Mark all missing product rules/acceptance criteria as TBD / Owner decision.
+- No commercial assumptions, no new schema, no implementation for SUB-02.
 
-1. Finish the PLAT-02 / TRIAL-01 / CAPS-01 Verify evidence and repair only documented CI failures on this branch.
-2. CAPS-01B: establish the trusted offer-send event and counting contract, then wire the existing offer accounting primitive with focused tests.
-3. SUB-01: obtain the lifecycle decisions above, then implement transitions using the existing assignment and audit tables.
-4. SUB-05 remains after SUB-01 in the previously agreed research order.
+## 4. Acceptance evidence
 
-**No acceptance is claimed by this plan.** All unexecuted tests and live checks remain NOT RUN until supported evidence is recorded.
+- Backend unit/API tests for allowed and rejected CAPS-01B/SUB-01 paths.
+- Exact-origin positive and unlisted-origin negative CORS tests from one source.
+- No wildcard in CORS configuration or tests.
+- No migration files added; no provider writes or deploys.
+- Verify CI green on the exact final PR #568 head after each committed checkpoint.
+- PR #563 SHA remains byte-for-byte frozen.
+
+## 5. Owner-reserved decisions
+
+Final prices, tax, payment provider, wallet allocation, financial ledger policy,
+grace/extension, and launch are documented only. No implementation, test
+fixture that simulates a real payment, or provider side effect is authorized.
+
+## 6. SUB-02 draft status
+
+No authoritative SUB-02 issue/spec was found in the repository search. A
+separate evidence-based draft will list only existing code/docs and explicitly
+leave its product purpose, state transitions, commercial rules, actors,
+acceptance criteria, dependencies, and rollout policy as TBD.
+
+**This plan is not an acceptance claim.** Unexecuted tests and all live
+acceptance remain NOT RUN / BLOCKED until directly evidenced.
