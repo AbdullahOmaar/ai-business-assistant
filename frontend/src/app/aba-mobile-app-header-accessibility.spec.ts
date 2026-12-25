@@ -28,3 +28,11 @@ test('mobile header controls keep visible focus, touch feedback and reduced-moti
   assert.ok(css.includes('prefers-reduced-motion: reduce'));
   assert.ok(css.includes('transform: none'));
 });
+
+test('mobile header renders the canonical tenant mark and respects platform-brand visibility', () => {
+  assert.ok(component.includes('@if (showPlatformName)'));
+  assert.ok(component.includes('{{ brandMark }}'));
+  assert.ok(component.includes('class="workspace-brand-mark"'));
+  assert.ok(component.includes('@Input() showPlatformName = true;'));
+  assert.ok(component.includes("@Input() brandMark = 'A';"));
+});
