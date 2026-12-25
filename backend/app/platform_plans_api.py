@@ -120,6 +120,14 @@ def _business_or_404(session: Session, business_id: UUID) -> Business:
     return business
 
 
+def _as_utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
 def _validate_maps(features: dict[str, bool], limits: dict[str, int]) -> None:
     unknown_features = sorted(set(features) - set(FEATURE_DEFAULTS))
     if unknown_features:
@@ -476,9 +484,11 @@ def assign_platform_plan(
         if body.status not in allowed_transitions[current.status]:
             raise HTTPException(status_code=409, detail="The requested plan lifecycle transition is not allowed.")
         if body.status == "active":
-            if current.ends_at is not None and current.ends_at <= now:
+            ends_at_utc = _as_utc(current.ends_at)
+            trial_ends_at_utc = _as_utc(current.trial_ends_at)
+            if ends_at_utc is not None and ends_at_utc <= now:
                 raise HTTPException(status_code=409, detail="An expired assignment cannot be reactivated.")
-            if current.trial_ends_at is not None and current.trial_ends_at <= now:
+            if trial_ends_at_utc is not None and trial_ends_at_utc <= now:
                 raise HTTPException(status_code=409, detail="An expired trial cannot be reactivated.")
         previous_status = current.status
         current.status = body.status
@@ -664,6 +674,8 @@ def set_platform_tenant_limit_override(
     _business_or_404(session, business_id)
     if limit_key not in LIMIT_KEYS:
         raise HTTPException(status_code=404, detail="Usage-limit key not found.")
+    if limit_key == "whatsapp.trial_days" and body.value == 10:
+        raise HTTPException(status_code=422, detail="A 10-day trial is prohibited; configure a different positive duration.")
     row = session.scalar(select(PlatformTenantLimitOverride).where(
         PlatformTenantLimitOverride.business_id == business_id,
         PlatformTenantLimitOverride.limit_key == limit_key,
