@@ -12,7 +12,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.main import app
-from app.models import Business, BusinessMembership, Department, MembershipRole, PlatformRoleGrant, Team
+from app.models import Business, BusinessMembership, MembershipRole, PlatformRoleGrant
 
 _COUNTER_DDL = """
 CREATE TABLE demo_rate_limit_counters (
@@ -30,8 +30,6 @@ def _sqlite_factory():
     with engine.begin() as connection:
         connection.execute(text(_COUNTER_DDL))
         Business.__table__.create(connection)
-        Department.__table__.create(connection)
-        Team.__table__.create(connection)
         BusinessMembership.__table__.create(connection)
         PlatformRoleGrant.__table__.create(connection)
     return sessionmaker(bind=engine), engine

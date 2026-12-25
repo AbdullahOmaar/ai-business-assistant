@@ -1,0 +1,13 @@
+{
+  "apiBaseUrl": "",
+  "firebase": {
+    "apiKey": "",
+    "authDomain": "",
+    "projectId": "",
+    "appId": ""
+  },
+  "sentry": {
+    "dsn": "",
+    "environment": ""
+  }
+}

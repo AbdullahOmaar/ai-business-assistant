@@ -1,0 +1,180 @@
+{
+  "cases": [
+    {
+      "arguments": {},
+      "expects": {
+        "contains": [
+          "Acme Corporation",
+          "OpenWood",
+          "\"total\": 4"
+        ],
+        "is_error": false,
+        "not_contains": [
+          "Supply Depot",
+          "Acme Billing Contact"
+        ]
+      },
+      "id": "EVL-MCP-001",
+      "role": "owner",
+      "tool": "customers.list"
+    },
+    {
+      "arguments": {
+        "search": "acme"
+      },
+      "expects": {
+        "contains": [
+          "Acme Corporation",
+          "\"total\": 1"
+        ],
+        "is_error": false,
+        "not_contains": [
+          "LightsUp",
+          "OpenWood"
+        ]
+      },
+      "id": "EVL-MCP-002",
+      "role": "owner",
+      "tool": "customers.list"
+    },
+    {
+      "arguments": {
+        "customer_id": 9
+      },
+      "expects": {
+        "contains": [
+          "Acme Corporation",
+          "Pleasant Hill",
+          "Key account"
+        ],
+        "is_error": false,
+        "not_contains": [
+          "<p>"
+        ]
+      },
+      "id": "EVL-MCP-003",
+      "role": "owner",
+      "tool": "customers.get"
+    },
+    {
+      "arguments": {
+        "customer_id": 999
+      },
+      "expects": {
+        "contains": [
+          "no customer with Odoo id 999"
+        ],
+        "is_error": true,
+        "not_contains": []
+      },
+      "id": "EVL-MCP-004",
+      "role": "owner",
+      "tool": "customers.get"
+    },
+    {
+      "arguments": {
+        "kind": "invoice"
+      },
+      "expects": {
+        "contains": [
+          "INV/2026/00002",
+          "\"total\": 9"
+        ],
+        "is_error": false,
+        "not_contains": [
+          "RINV"
+        ]
+      },
+      "id": "EVL-MCP-005",
+      "role": "owner",
+      "tool": "invoices.list"
+    },
+    {
+      "arguments": {
+        "kind": "credit_note"
+      },
+      "expects": {
+        "contains": [
+          "RINV/2026/00001",
+          "\"total\": \"-20375.00\"",
+          "\"external_display\": true",
+          "\"total\": 4"
+        ],
+        "is_error": false,
+        "not_contains": [
+          "\"kind\": \"invoice\""
+        ]
+      },
+      "id": "EVL-MCP-006",
+      "role": "owner",
+      "tool": "invoices.list"
+    },
+    {
+      "arguments": {
+        "invoice_id": 2
+      },
+      "expects": {
+        "contains": [
+          "INV/2026/00002",
+          "46250.00",
+          "Two-Seat Sofa",
+          "11750.00"
+        ],
+        "is_error": false,
+        "not_contains": [
+          "Furniture"
+        ]
+      },
+      "id": "EVL-MCP-007",
+      "role": "owner",
+      "tool": "invoices.get"
+    },
+    {
+      "arguments": {},
+      "expects": {
+        "contains": [
+          "\"invoices_total\": \"130550.00\"",
+          "\"credit_notes_total\": \"-83875.00\"",
+          "\"net_total\": \"46675.00\""
+        ],
+        "is_error": false,
+        "not_contains": []
+      },
+      "id": "EVL-MCP-008",
+      "role": "owner",
+      "tool": "invoices.totals"
+    },
+    {
+      "arguments": {},
+      "expects": {
+        "contains": [
+          "Azure Interior",
+          "\"total\": 4"
+        ],
+        "is_error": false,
+        "not_contains": [
+          "Supply Depot"
+        ]
+      },
+      "id": "EVL-MCP-009",
+      "role": "staff",
+      "tool": "customers.list"
+    },
+    {
+      "arguments": {
+        "state": "cancel"
+      },
+      "expects": {
+        "contains": [
+          "\"total\": 0"
+        ],
+        "is_error": false,
+        "not_contains": []
+      },
+      "id": "EVL-MCP-010",
+      "role": "owner",
+      "tool": "invoices.list"
+    }
+  ],
+  "version": 1
+}
