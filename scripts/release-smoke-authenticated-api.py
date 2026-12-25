@@ -22,6 +22,12 @@ from fastapi.testclient import TestClient
 BACKEND_DIR = Path(__file__).resolve().parents[1] / "backend"
 sys.path.insert(0, str(BACKEND_DIR))
 
+# Build the in-process API with the same explicit Demo Preview policy used by
+# this synthetic acceptance smoke. Set these before importing app.main because
+# its CORS middleware resolves cors_settings() during application construction.
+os.environ["VERCEL_ENV"] = "preview"
+os.environ["AIBA_DEPLOYMENT_MODE"] = "demo"
+
 from app.dependencies import get_principal
 from app.models import Base, PlatformPlan, PlatformPlanLimit
 from app.main import app
