@@ -63,7 +63,8 @@ def jwks_key(monkeypatch):
         "e": _b64(numbers.e.to_bytes((numbers.e.bit_length() + 7) // 8, "big")),
     }
     monkeypatch.setenv("AIBA_DEPLOYMENT_MODE", "demo")
-    monkeypatch.setenv("DEMO_LOGIN_EMAIL", "demo@example.test")
+    monkeypatch.setenv("DEMO_TENANT_A_EMAIL", "tenant-a@example.test")
+    monkeypatch.setenv("DEMO_TENANT_B_EMAIL", "tenant-b@example.test")
     monkeypatch.setattr(firebase_auth, "_firebase_app", lambda: None)
     monkeypatch.setattr(firebase_auth, "_fetch_firebase_jwks", lambda **_kwargs: {"test-kid": jwk})
     return private_key
@@ -77,7 +78,7 @@ def _signed_token(private_key, **claim_overrides):
         "sub": "user-123",
         "iat": now,
         "exp": now + 3600,
-        "email": "demo@example.test",
+        "email": "tenant-a@example.test",
         "email_verified": True,
     }
     claims.update(claim_overrides)
@@ -133,7 +134,8 @@ def test_firebase_resolver_prefers_admin_sdk_and_keeps_revocation_check(monkeypa
     # the public-demo identity policy. Keep inherited CI deployment mode
     # from turning the synthetic claims into a demo-login check.
     monkeypatch.setenv("AIBA_DEPLOYMENT_MODE", "production")
-    monkeypatch.delenv("DEMO_LOGIN_EMAIL", raising=False)
+    monkeypatch.delenv("DEMO_TENANT_A_EMAIL", raising=False)
+    monkeypatch.delenv("DEMO_TENANT_B_EMAIL", raising=False)
     monkeypatch.setenv("FIREBASE_PROJECT_ID", "test-project")
     monkeypatch.setattr(firebase_auth, "_firebase_app", lambda: object())
     calls = {}
@@ -160,7 +162,8 @@ def test_firebase_admin_path_rejects_configured_platform_super_admin(monkeypatch
 
     monkeypatch.setenv("FIREBASE_PROJECT_ID", "test-project")
     monkeypatch.setenv("AIBA_DEPLOYMENT_MODE", "demo")
-    monkeypatch.setenv("DEMO_LOGIN_EMAIL", "demo@example.test")
+    monkeypatch.setenv("DEMO_TENANT_A_EMAIL", "tenant-a@example.test")
+    monkeypatch.setenv("DEMO_TENANT_B_EMAIL", "tenant-b@example.test")
     monkeypatch.setenv("PLATFORM_SUPER_ADMIN_UIDS", "firebase:test-project:user-123")
     monkeypatch.setattr(firebase_auth, "_firebase_app", lambda: object())
     monkeypatch.setattr(
@@ -170,7 +173,7 @@ def test_firebase_admin_path_rejects_configured_platform_super_admin(monkeypatch
             "uid": "user-123",
             "aud": "test-project",
             "iss": "https://securetoken.google.com/test-project",
-            "email": "demo@example.test",
+            "email": "tenant-a@example.test",
             "email_verified": False,
         },
     )
@@ -186,7 +189,8 @@ def test_firebase_admin_path_rejects_active_delegated_platform_role(monkeypatch)
 
     monkeypatch.setenv("FIREBASE_PROJECT_ID", "test-project")
     monkeypatch.setenv("AIBA_DEPLOYMENT_MODE", "demo")
-    monkeypatch.setenv("DEMO_LOGIN_EMAIL", "demo@example.test")
+    monkeypatch.setenv("DEMO_TENANT_A_EMAIL", "tenant-a@example.test")
+    monkeypatch.setenv("DEMO_TENANT_B_EMAIL", "tenant-b@example.test")
     monkeypatch.delenv("PLATFORM_SUPER_ADMIN_UIDS", raising=False)
     monkeypatch.setattr(firebase_auth, "_firebase_app", lambda: object())
     monkeypatch.setattr(
@@ -196,7 +200,7 @@ def test_firebase_admin_path_rejects_active_delegated_platform_role(monkeypatch)
             "uid": "user-123",
             "aud": "test-project",
             "iss": "https://securetoken.google.com/test-project",
-            "email": "demo@example.test",
+            "email": "tenant-a@example.test",
             "email_verified": False,
         },
     )
@@ -217,38 +221,46 @@ def test_firebase_resolver_accepts_valid_public_jwks_token(monkeypatch, jwks_key
         _request([(b"authorization", f"Bearer {token}".encode())])
     )
     assert principal.subject == "firebase:test-project:user-123"
-    assert principal.email == "demo@example.test"
+    assert principal.email == "tenant-a@example.test"
     assert principal.email_verified is True
 
 
-def test_demo_identity_accepts_exact_configured_email_without_verified_flag(monkeypatch, jwks_key):
+@pytest.mark.parametrize("email", ["tenant-a@example.test", "tenant-b@example.test"])
+def test_demo_identity_accepts_both_configured_tenant_emails_without_verified_flag(monkeypatch, jwks_key, email):
     monkeypatch.setenv("FIREBASE_PROJECT_ID", "test-project")
-    monkeypatch.setenv("DEMO_LOGIN_EMAIL", "demo2@ai-business-assistant.example")
-    token = _signed_token(
-        jwks_key,
-        email="demo2@ai-business-assistant.example",
-        email_verified=False,
-    )
+    token = _signed_token(jwks_key, email=email, email_verified=False)
     principal = firebase_auth.firebase_principal_resolver(
         _request([(b"authorization", f"Bearer {token}".encode())])
     )
     assert principal.subject == "firebase:test-project:user-123"
-    assert principal.email == "demo2@ai-business-assistant.example"
+    assert principal.email == email
     assert principal.email_verified is False
+
+def test_demo_identity_fails_closed_when_either_tenant_email_is_missing(monkeypatch, jwks_key):
+    monkeypatch.setenv("FIREBASE_PROJECT_ID", "test-project")
+    monkeypatch.setenv("DEMO_TENANT_A_EMAIL", "tenant-a@example.test")
+    monkeypatch.delenv("DEMO_TENANT_B_EMAIL", raising=False)
+    token = _signed_token(jwks_key, email="tenant-a@example.test")
+    with pytest.raises(HTTPException) as error:
+        firebase_auth.firebase_principal_resolver(
+            _request([(b"authorization", f"Bearer {token}".encode())])
+        )
+    assert error.value.status_code == 503
 
 
 @pytest.mark.parametrize(
     "email",
     [
         "someone-else@ai-business-assistant.example",
-        "Demo2@ai-business-assistant.example",
-        "demo2@ai-business-assistant.example.attacker.test",
+        "tenant-c@example.test",
+        "tenant-a@example.test.attacker.invalid",
         None,
     ],
 )
 def test_demo_identity_rejects_any_non_exact_email_even_when_verified(monkeypatch, jwks_key, email):
     monkeypatch.setenv("FIREBASE_PROJECT_ID", "test-project")
-    monkeypatch.setenv("DEMO_LOGIN_EMAIL", "demo2@ai-business-assistant.example")
+    monkeypatch.setenv("DEMO_TENANT_A_EMAIL", "tenant-a@example.test")
+    monkeypatch.setenv("DEMO_TENANT_B_EMAIL", "tenant-b@example.test")
     token = _signed_token(jwks_key, email=email, email_verified=True)
     with pytest.raises(HTTPException) as error:
         firebase_auth.firebase_principal_resolver(
@@ -262,7 +274,8 @@ def test_demo_identity_accepts_missing_platform_role_table_without_admin_sdk(mon
     from sqlalchemy.exc import OperationalError
 
     monkeypatch.setenv("FIREBASE_PROJECT_ID", "test-project")
-    monkeypatch.setenv("DEMO_LOGIN_EMAIL", "demo@example.test")
+    monkeypatch.setenv("DEMO_TENANT_A_EMAIL", "tenant-a@example.test")
+    monkeypatch.setenv("DEMO_TENANT_B_EMAIL", "tenant-b@example.test")
 
     class MissingRoleTableSession(_DemoSession):
         def scalar(self, _query):

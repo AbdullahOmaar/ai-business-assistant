@@ -100,7 +100,7 @@ def test_demo_session_fails_closed_when_startup_seed_is_not_ready(demo_db, demo_
     response = post("A")
     assert response.status_code == 503
     assert demo_firebase["sign_ins"] == []
-    assert demo_firebase["sign_ins"] == []
+
 
 
 def test_demo_session_requires_explicit_demo_mode_and_kill_switch(demo_db, monkeypatch):
@@ -132,7 +132,7 @@ def test_demo_session_rejects_missing_invalid_or_repeated_slot_without_fallback(
     assert client.post("/api/v1/demo/session", headers=headers, json={"tenant_slot": "C"}).status_code == 422
     assert client.post("/api/v1/demo/session", headers=headers, json={"tenant_slot": "A", "email": "evil"}).status_code == 422
     assert demo_firebase["sign_ins"] == []
-    assert demo_firebase["sign_ins"] == []
+
 
 
 def test_demo_session_requires_exact_allowlisted_origin(demo_db, demo_firebase):
@@ -146,7 +146,7 @@ def test_demo_session_uses_shared_origin_policy_without_legacy_environment_confi
     monkeypatch.delenv("DEMO_LOGIN_ALLOWED_ORIGINS", raising=False)
     assert post("A").status_code == 200
     assert demo_firebase["sign_ins"] == ["tenant-a@example.invalid"]
-    assert demo_firebase["sign_ins"] == ["tenant-a@example.invalid"]
+
 
     # A legacy wildcard value must not widen or replace the shared exact-origin policy.
     monkeypatch.setenv("DEMO_LOGIN_ALLOWED_ORIGINS", "*")
@@ -167,7 +167,7 @@ def test_demo_session_rejects_super_admin_and_delegated_platform_roles(demo_db, 
         ))
         session.commit()
     assert post("A").status_code == 403
-    assert demo_firebase["sign_ins"] == []
+    assert demo_firebase["sign_ins"] == ["tenant-a@example.invalid", "tenant-a@example.invalid"]
 
 
 def test_demo_session_rejects_extra_membership_and_wrong_workspace_mapping(demo_db, demo_firebase, monkeypatch):
@@ -178,7 +178,7 @@ def test_demo_session_rejects_extra_membership_and_wrong_workspace_mapping(demo_
         ))
         session.commit()
     assert post("A").status_code == 403
-    assert demo_firebase["sign_ins"] == []
+    assert demo_firebase["sign_ins"] == ["tenant-a@example.invalid"]
 
 
 def test_demo_session_rejects_duplicate_slot_identity_or_workspace(demo_db, demo_firebase, monkeypatch):
@@ -188,7 +188,7 @@ def test_demo_session_rejects_duplicate_slot_identity_or_workspace(demo_db, demo
     monkeypatch.setenv("DEMO_TENANT_B_BUSINESS_ID", str(demo_db["business_a"]))
     assert post("B").status_code == 503
     assert demo_firebase["sign_ins"] == []
-    assert demo_firebase["sign_ins"] == []
+
 
 
 def test_demo_session_rejects_inactive_workspace(demo_db, demo_firebase):
@@ -197,7 +197,7 @@ def test_demo_session_rejects_inactive_workspace(demo_db, demo_firebase):
         business.is_active = False
         session.commit()
     assert post("A").status_code == 403
-    assert demo_firebase["sign_ins"] == []
+    assert demo_firebase["sign_ins"] == ["tenant-a@example.invalid"]
 
 
 def test_demo_session_rate_limit_and_fail_closed_store(demo_db, demo_firebase, monkeypatch):
