@@ -199,12 +199,23 @@ def test_demo_session_rate_limit_and_fail_closed_store(demo_db, demo_firebase, m
     assert demo_firebase["lookups"] == ["tenant-a@example.invalid"]
 
 
-def test_demo_rate_limit_fails_closed_when_store_is_missing(demo_db, demo_firebase, monkeypatch):
+def test_demo_rate_limit_fails_closed_when_store_is_missing(demo_db, demo_firebase):
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    monkeypatch.setattr(app.state, "session_factory", sessionmaker(bind=engine), raising=False)
-    assert post().status_code == 503
-    assert demo_firebase["lookups"] == []
-    engine.dispose()
+    previous_factory = getattr(app.state, "session_factory", None)
+    app.state.session_factory = sessionmaker(bind=engine)
+    try:
+        assert post().status_code == 503
+        assert demo_firebase["lookups"] == []
+    finally:
+        # TestClient lifespan shutdown may remove the runtime-owned factory.
+        # Restore the enclosing fixture's factory explicitly before its
+        # monkeypatch finalizer runs.
+        if previous_factory is None:
+            if hasattr(app.state, "session_factory"):
+                del app.state.session_factory
+        else:
+            app.state.session_factory = previous_factory
+        engine.dispose()
 
 
 def _fake_request(factory, client_identity):
