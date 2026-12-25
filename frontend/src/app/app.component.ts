@@ -2145,6 +2145,14 @@ export class AppComponent implements OnInit, OnDestroy {
     return this.tenantIdentity?.theme_preset || 'modern-hybrid';
   }
 
+  get tenantWorkspaceName(): string {
+    const profile = this.tenantIdentity;
+    const localized = this.language === 'ar'
+      ? (profile?.display_name_ar || profile?.display_name_en)
+      : (profile?.display_name_en || profile?.display_name_ar);
+    return localized?.trim() || this.business?.name || '';
+  }
+
   get tenantDisplayName(): string {
     const profile = this.tenantIdentity;
     const localized = this.language === 'ar'
