@@ -22,7 +22,7 @@ CREATE TABLE demo_rate_limit_counters (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 )
 """
-ORIGIN = "https://demo.example.test"
+ORIGIN = "https://ai-business-assistant-web-git-aiba-pl-c6b9d8-abdullahomarrefaat.vercel.app"
 
 
 def _sqlite_factory():
@@ -52,7 +52,6 @@ def demo_db(monkeypatch):
     monkeypatch.setattr(app.state, "session_factory", factory, raising=False)
     monkeypatch.setenv("AIBA_DEPLOYMENT_MODE", "demo")
     monkeypatch.setenv("DEMO_LOGIN_ENABLED", "true")
-    monkeypatch.setenv("DEMO_LOGIN_ALLOWED_ORIGINS", ORIGIN)
     monkeypatch.setenv("FIREBASE_PROJECT_ID", "test-project")
     monkeypatch.setenv("DEMO_TENANT_A_EMAIL", "tenant-a@example.invalid")
     monkeypatch.setenv("DEMO_TENANT_B_EMAIL", "tenant-b@example.invalid")
@@ -136,12 +135,18 @@ def test_demo_session_requires_exact_allowlisted_origin(demo_db, demo_firebase):
     assert demo_firebase["lookups"] == []
 
 
-def test_demo_session_fails_closed_for_missing_or_wildcard_origin_config(demo_db, demo_firebase, monkeypatch):
-    monkeypatch.delenv("DEMO_LOGIN_ALLOWED_ORIGINS")
-    assert post().status_code == 503
+def test_demo_session_uses_shared_origin_policy_without_legacy_environment_config(demo_db, demo_firebase, monkeypatch):
+    monkeypatch.delenv("DEMO_LOGIN_ALLOWED_ORIGINS", raising=False)
+    assert post("A").status_code == 200
+    assert demo_firebase["lookups"] == ["tenant-a@example.invalid"]
+    assert demo_firebase["mints"] == ["uid-a"]
+
+    # A legacy wildcard value must not widen or replace the shared exact-origin policy.
     monkeypatch.setenv("DEMO_LOGIN_ALLOWED_ORIGINS", "*")
-    assert post().status_code == 503
-    assert demo_firebase["lookups"] == []
+    assert post("B").status_code == 200
+    denied = post(headers={"Origin": "https://evil.example.test"})
+    assert denied.status_code == 403
+    assert demo_firebase["lookups"] == ["tenant-a@example.invalid", "tenant-b@example.invalid"]
 
 
 def test_demo_session_rejects_super_admin_and_delegated_platform_roles(demo_db, demo_firebase, monkeypatch):

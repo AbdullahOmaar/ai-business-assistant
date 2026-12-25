@@ -2,7 +2,6 @@
 import hashlib
 import os
 import time
-from urllib.parse import urlsplit
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -11,6 +10,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select, text
 
+from app.cors import load_origin_policy
 from app.firebase_auth import get_firebase_admin_app
 from app.models import Business, BusinessMembership, PlatformRoleGrant
 
@@ -23,26 +23,15 @@ class DemoSessionInput(BaseModel):
 
 
 def _allowed_demo_origins() -> set[str]:
-    values = [item.strip() for item in os.getenv("DEMO_LOGIN_ALLOWED_ORIGINS", "").split(",") if item.strip()]
-    if not values:
-        raise HTTPException(status_code=503, detail="Demo access origin policy is not configured.")
-    allowed: set[str] = set()
-    for value in values:
-        try:
-            parsed = urlsplit(value)
-            _ = parsed.port
-            valid = (
-                parsed.scheme == "https" and bool(parsed.netloc) and parsed.hostname is not None
-                and parsed.username is None and parsed.password is None
-                and parsed.path in ("", "/") and not parsed.query and not parsed.fragment
-                and "*" not in value and value.rstrip("/") == f"https://{parsed.netloc}"
-            )
-        except ValueError:
-            valid = False
-        if not valid:
-            raise HTTPException(status_code=503, detail="Demo access origin policy is invalid.")
-        allowed.add(f"https://{parsed.netloc}")
-    return allowed
+    """Use the same exact-origin source as CORS; never maintain a second allowlist."""
+    try:
+        policy = load_origin_policy()
+        origins = policy["demoPreview"]["webOrigins"]
+        if not isinstance(origins, list) or not origins:
+            raise ValueError("Shared demo web-origin policy is empty.")
+        return set(origins)
+    except (RuntimeError, KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=503, detail="Demo access origin policy is unavailable.") from exc
 
 
 def _enforce_demo_origin(request: Request) -> None:
