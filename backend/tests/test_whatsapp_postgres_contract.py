@@ -16,7 +16,11 @@ from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 
 from app.models import Base, Business
-from app.models.platform_plans import PlatformTenantLimitOverride
+from app.models.platform_plans import (
+    PlatformPlan,
+    PlatformPlanAssignment,
+    PlatformTenantLimitOverride,
+)
 from app.whatsapp_billing import (
     OFFER_CAPS,
     SERVICE_CAPS,
@@ -33,6 +37,7 @@ from app.whatsapp_billing import (
     resolve_whatsapp_limit,
     trial_end_at,
 )
+from app.platform_plan_resolution import resolve_trial_days
 from app import whatsapp_linking
 
 
@@ -54,6 +59,29 @@ def _business(session: Session, currency: str = "EGP") -> Business:
     session.add(row)
     session.commit()
     return row
+
+def _assign_default_trial(session: Session, business: Business) -> None:
+    """Provision the published test trial explicitly for outbound-send contracts."""
+    plan = session.scalar(select(PlatformPlan).where(
+        PlatformPlan.is_default_trial.is_(True),
+        PlatformPlan.status == "published",
+    ))
+    assert plan is not None, "the test database must seed its published default-trial plan"
+    starts_at = datetime.now(UTC)
+    trial_days = resolve_trial_days(
+        session, business_id=business.id, plan_id=plan.id,
+    )
+    session.add(PlatformPlanAssignment(
+        business_id=business.id,
+        plan_id=plan.id,
+        status="trialing",
+        is_current=True,
+        starts_at=starts_at,
+        trial_ends_at=trial_end_at(starts_at, trial_days=trial_days),
+        assigned_by_subject="pytest-whatsapp-contract",
+        reason="Explicit synthetic tenant provisioning for WhatsApp outbound contract",
+    ))
+    session.commit()
 
 
 def test_postgres_default_caps_are_exact_and_service_offer_counters_are_separate(postgres_engine):
@@ -344,6 +372,7 @@ def test_postgres_http_webhook_signature_and_same_wamid_replay(postgres_engine, 
 
     with Session(postgres_engine) as session:
         business = _business(session)
+        _assign_default_trial(session, business)
         business_id = business.id
 
     secret = uuid4().hex
@@ -538,6 +567,7 @@ def test_postgres_concurrent_http_webhook_replay_same_wamid_processes_once(
 
     with Session(postgres_engine) as session:
         business = _business(session)
+        _assign_default_trial(session, business)
         business_id = business.id
 
     secret = uuid4().hex
@@ -682,6 +712,7 @@ def test_postgres_provider_rejection_refunds_prepaid_offer_credit(
     fixed_now = datetime.now(UTC)
     with Session(postgres_engine) as session:
         business = _business(session, "EGP")
+        _assign_default_trial(session, business)
         business_id = business.id
         session.add(PlatformTenantLimitOverride(
             business_id=business_id,
