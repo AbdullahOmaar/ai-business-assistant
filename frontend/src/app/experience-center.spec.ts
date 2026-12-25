@@ -81,11 +81,16 @@ test('the demo button reuses the one existing demo-login flow', () => {
   assert.ok(app.includes('(demoLoginRequest)="submitExperienceDemoLogin()"'));
   // Both entry points run through the single shared flow — no second
   // auth path was created for the center.
+  const slotSelection = app.slice(app.indexOf('private selectedDemoTenantSlot'), app.indexOf('private async runDemoLogin'));
+  assert.ok(slotSelection.includes("getAll('demoTenant')"));
+  assert.ok(slotSelection.includes("values.length !== 1"));
+  assert.ok(slotSelection.includes("values[0] !== 'A' && values[0] !== 'B'"));
   const sharedFlow = app.slice(app.indexOf('private async runDemoLogin'));
-  assert.ok(sharedFlow.includes('config.demo?.email && config.demo.password'));
-  assert.ok(sharedFlow.includes('this.auth.signIn(config.demo.email, config.demo.password)'));
-  assert.ok(sharedFlow.includes('this.auth.signInWithCustomToken((await this.api.createDemoSession()).custom_token)'));
+  assert.ok(sharedFlow.includes('const slot = this.selectedDemoTenantSlot()'));
+  assert.ok(sharedFlow.includes('this.api.createDemoSession(slot)'));
+  assert.ok(sharedFlow.includes('this.auth.signInWithCustomToken('));
   assert.ok(sharedFlow.includes('await this.loadBusinesses()'));
+  assert.doesNotMatch(app + authScreen, /config\.demo\?\.email|config\.demo\.password|auth\.signIn\(config\.demo/);
   const authEntry = app.slice(app.indexOf('async submitDemoLogin'), app.indexOf('private async runDemoLogin'));
   assert.ok(authEntry.includes('await this.runDemoLogin()'));
   const centerEntry = app.slice(app.indexOf('async submitExperienceDemoLogin'), app.indexOf('async logout'));
