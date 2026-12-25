@@ -215,3 +215,64 @@ The Verify run executed `python -m alembic upgrade head` in `backend-accounting`
 - Cloudflare build root cause; Semaphore failure cause.
 
 CI is not live acceptance. Overall #563 remains **OPEN / DRAFT / HOLD / NOT ACCEPTED** at frozen SHA `365e04dd1816a285bc2064d145c51d02e687231a`. PR #568 remains **OPEN / DRAFT / UNMERGED**. No feature scope was added.
+
+
+---
+
+## J. Execution-ready LKG, forward-only recovery, and evidence order — 2026-12-25
+
+**Documentation-only preparation on PR #568. This section is a procedure and candidate register, not live acceptance, not an LKG designation, and not rollback authorization. PR #563 remains frozen.**
+
+### J1. Candidate SHA register — candidates are NOT verified LKG
+
+| Candidate / purpose | Surface and environment | SHA | Current evidence | Verdict |
+|---|---|---|---|---|
+| PR #563 frozen acceptance candidate | API + Web Preview identity must be established independently | `365e04dd1816a285bc2064d145c51d02e687231a` | GitHub Verify passed on this source SHA; Preview deployment IDs/immutable URLs, terminal provider status, live API health/version, Web fingerprint, same-surface owner acceptance, compatibility and recovery-target availability are not established in this packet | **NOT VERIFIED AS LKG** |
+| PR #568 CI/tooling head | CI evidence branch only; not a deploy candidate | `a6b9f35dc91cfc501ee58e68c6b76f9e4714a684` | Verify passed on this SHA; no deployment/live acceptance evidence; PR is explicitly CI/tooling-only | **NOT AN LKG CANDIDATE** |
+
+No qualifying API LKG SHA or Web LKG SHA is currently established. Do not substitute the green Verify result, latest commit, or a successful provider build for prior owner acceptance of the same SHA on the same surface and environment. A future candidate may be recorded only after all five LKG contract groups in `docs/ROLLBACK_RUNBOOK.md` are evidenced independently for API and Web.
+
+### J2. Forward-only recovery sequence — preparation only
+
+1. **Freeze and identify:** record incident, affected surface, current deployment ID/URL/full SHA, environment, and observed failure. Stop if deployment identity is ambiguous.
+2. **Select an eligible recovery target:** identify an existing provider deployment read-only. Require immutable deployment ID/URL, full SHA, successful terminal status, prior owner acceptance for the same surface/environment, passing surface-specific live health/fingerprint evidence, compatibility review, and read-only confirmation that the exact target remains available. Otherwise mark **NOT VERIFIED AS LKG** and stop.
+3. **Keep database schema forward-only:** migrations remain additive/expand-first. A code recovery does not downgrade migrations, restore a database, or reverse data. Do not run Alembic downgrade. The older compatible application must remain compatible with the expanded schema.
+4. **Choose the recovery path only after separate owner authorization:** if an exact eligible provider target exists, the owner must authorize the named surface and exact deployment ID/SHA before any provider-side rollback. If no eligible target exists, use a fix-forward code change on an authorized branch/PR, with CI and acceptance; do not force-move refs or rewrite history.
+5. **Verify after the authorized action:** API requires deployment identity plus `/health`, `/readyz`, and `/version.commit` matching the recorded target. Web requires canonical HTTP 200 and served build fingerprint matching the target SHA. Record before/after evidence and timestamp.
+6. **Stop on failure:** if any post-action check fails or identity differs, stop and escalate. No blind second rollback, migration downgrade, database restore, or provider-setting change.
+
+**Authority boundary:** this checklist authorizes no rollback, redeploy, provider write, migration, database action, merge, Ready transition, or Production action. A separate explicit owner decision naming the surface and exact target is mandatory before provider recovery.
+
+### J3. Ordered live acceptance and evidence capture
+
+Execute only after an owner-approved, supported read-only Vercel Preview path past normal SSO is available, the deployment identity is proven, and authorized synthetic identities are supplied through a secure channel.
+
+| Order | Evidence / action | Required artifact and PASS condition |
+|---:|---|---|
+| 1 | Deployment identity | API and Web recorded separately: provider ID, immutable URL, Preview environment, branch, full 40-character SHA, terminal status, timestamp. Both must match the explicitly authorized candidate; otherwise STOP. |
+| 2 | API runtime | Sanitized `/version`, `/health`, `/readyz` responses from the identified API deployment. Require Preview + demo mode + exact full commit SHA and healthy/ready results. |
+| 3 | Web runtime and policy | Served runtime-config exact API origin; actual enforced CSP response header with exact `connect-src`, no wildcard/unapproved origin. |
+| 4 | CORS positive and negative | Approved-origin preflight and actual browser-readable request; unapproved and near-match origin negative controls. Preserve sanitized Origin, URL, status, relevant CORS headers and browser result. |
+| 5 | Authenticated mobile visual | Login with authorized synthetic identity; viewport exactly **390×844 CSS px**; capture full viewport without crop/reconstruction. Record URL, deployment ID, full SHA, browser/version, device scale factor, timestamp and artifact hash/link. Require correct tenant marker, usable primary controls, no blocking error or horizontal overflow. |
+| 6 | Authenticated desktop visual | Same approved deployment and identity; viewport exactly **1440×900 CSS px**. Capture same metadata. Deployment ID and SHA must match the mobile capture. |
+| 7 | Tenant A positive control | Separate clean authenticated profile for A; create/read A-owned synthetic sentinel through normal UI/API. Record opaque ID, request ID and owner-side state. |
+| 8 | Tenant A → B denial | In B profile, attempt A sentinel list/search/detail and harmless mutation. Require non-enumerating 403/404, no metadata/body disclosure, and unchanged A owner-side state. |
+| 9 | Tenant B positive control | Create/read B-owned synthetic sentinel through normal UI/API; record opaque ID, request ID and owner-side state. |
+| 10 | Tenant B → A denial | In A profile, attempt B sentinel list/search/detail and harmless mutation. Require non-enumerating 403/404, no metadata/body disclosure, and unchanged B owner-side state. |
+| 11 | Cache/session and cleanup | Repeat negative checks after hard refresh and a fresh authenticated session. Delete both synthetic sentinels through the normal application workflow and verify owner-side absence. No real customer data or direct SQL. |
+| 12 | API and Web LKG | Complete J1 evidence contract independently for each surface. If any field is absent, record **NOT VERIFIED AS LKG**. |
+| 13 | Integrated verdict | Link every artifact to the same approved candidate SHA and timestamp window. Missing, skipped, inaccessible or mismatched evidence remains BLOCKED/NOT RUN; no inferred PASS. |
+
+**Evidence hygiene:** never store credentials, passwords, cookies, authorization headers, tokens, secret values, or real customer data in the repository or artifacts. Screenshots must be genuine authenticated captures; synthetic CI tests and unauthenticated shells are not substitutes.
+
+### J4. Current blockers carried forward
+
+- Cloudflare Pages provider build log and exact failing step: **UNKNOWN / BLOCKED** pending owner-authorized read-only access to the existing deployment logs.
+- Vercel Preview past SSO and exact deployment identity: **BLOCKED** pending supported owner-authorized read-only access; no protection bypass.
+- Authenticated 390×844 and 1440×900 captures: **NOT RUN**.
+- Live Tenant A→B and B→A denial with owner-side before/after state: **NOT RUN**.
+- Published enforced CSP and deployed exact-origin CORS positive/negative browser evidence: **NOT RUN**.
+- API LKG and Web LKG: **NOT VERIFIED**; no qualifying accepted deployment SHA is established.
+- Rollback: **NOT AUTHORIZED / NOT EXECUTED**.
+
+**Commercial invariants:** trial remains dynamically admin-configured at **14 days** (never 10); WhatsApp service caps **300 / 1,000 / 2,000**; offer allowances **10 / 30 / 60**; prepaid top-up **100 = 490 EGP / 30 SAR**.
