@@ -6,6 +6,40 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildConnectSrc, createRuntimeConfigFromEnv, exactProductionOrigin, resolveDemoApiOrigin, RUNTIME_CONFIG_ENV_NAMES, serializeRuntimeConfig, ORIGIN_POLICY } from './runtime-config-env.mjs';
 
+function readConnectSrc(value, label) {
+  assert.equal(typeof value, 'string', `${label} CSP must be present`);
+  const directive = value.split(';').map(part => part.trim()).find(part => part.startsWith('connect-src '));
+  assert.ok(directive, `${label} CSP connect-src directive must exist`);
+  return directive.slice('connect-src '.length).trim().split(/\s+/);
+}
+
+function assertExactDemoConnectSrc(sources, label) {
+  const expected = ["'self'", ...ORIGIN_POLICY.demoPreview.apiOrigins, ...ORIGIN_POLICY.connectSrcStatic];
+  assert.deepEqual([...sources].sort(), [...expected].sort(), `${label} CSP must contain only exact approved API and static origins`);
+  assert.equal(sources.some(source => source.includes('*')), false, `${label} CSP must not contain wildcard sources`);
+  for (const source of sources) {
+    if (source === "'self'") continue;
+    assert.equal(source.startsWith('https://'), true, `${label} CSP source must be HTTPS: ${source}`);
+    const parsed = new URL(source);
+    assert.equal(parsed.origin, source, `${label} CSP source must not include path/query/fragment`);
+    assert.equal(parsed.username, '', `${label} CSP source must not include credentials`);
+    assert.equal(parsed.password, '', `${label} CSP source must not include credentials`);
+  }
+}
+
+test('Vercel and Cloudflare static CSP share the exact demo/preview allowlist', () => {
+  const frontendRoot = fileURLToPath(new URL('..', import.meta.url));
+  const vercelSource = execFileSync('git', ['show', 'HEAD:frontend/vercel.json'], { cwd: frontendRoot, encoding: 'utf8' });
+  const vercel = JSON.parse(vercelSource);
+  const vercelCsp = vercel.headers?.[0]?.headers?.find(item => item.key === 'Content-Security-Policy')?.value;
+  assertExactDemoConnectSrc(readConnectSrc(vercelCsp, 'Vercel'), 'Vercel');
+  const cloudflareHeaders = execFileSync('git', ['show', 'HEAD:frontend/public/_headers'], { cwd: frontendRoot, encoding: 'utf8' });
+  const cloudflareCsp = cloudflareHeaders.split(/\r?\n/)
+    .find(line => line.trimStart().startsWith('Content-Security-Policy:'))
+    ?.trim().slice('Content-Security-Policy:'.length).trim();
+  assertExactDemoConnectSrc(readConnectSrc(cloudflareCsp, 'Cloudflare Pages'), 'Cloudflare Pages');
+});
+
 const NEW_API_PREVIEW_ORIGIN = 'https://ai-business-assistant-api-git-aiba-pl-ca9777-abdullahomarrefaat.vercel.app';
 
 test('Vercel static CSP contains every exact API origin from shared policy and no wildcard', () => {
