@@ -58,7 +58,7 @@ def test_seed_is_idempotent_across_restarts_and_keeps_tenants_separate(seed_cont
 
     with factory() as session:
         businesses = session.scalars(select(Business).order_by(Business.id)).all()
-        memberships = session.scalars(select(BusinessMembership).order_by(Business.business_id)).all()
+        memberships = session.scalars(select(BusinessMembership).order_by(BusinessMembership.user_subject)).all()  # Stable Tenant A/B assertion order.
         assert {item.id for item in businesses} == {BUSINESS_A, BUSINESS_B}
         assert len(memberships) == 2
         assert memberships[0].business_id == BUSINESS_A
