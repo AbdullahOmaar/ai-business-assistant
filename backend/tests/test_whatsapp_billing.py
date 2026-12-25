@@ -109,10 +109,35 @@ def test_fourteen_day_trial_window_is_default():
     assert (trial_end_at(start) - start).days == 14
 
 
-def test_resolve_plan_tier_fails_to_basic_without_assignment(db):
+def test_resolve_plan_tier_preserves_legacy_no_assignment_policy(db):
     from app.whatsapp_billing import resolve_plan_tier
     session, business_id = db
     assert resolve_plan_tier(session, business_id=business_id) == "basic"
+
+
+def test_whatsapp_billing_fails_closed_when_platform_plan_schema_is_unavailable(db):
+    from sqlalchemy import text
+    from app.whatsapp_billing import resolve_plan_tier, resolve_whatsapp_limit
+    session, business_id = db
+    session.execute(text("DROP TABLE platform_tenant_feature_overrides"))
+    session.commit()
+    with pytest.raises(RuntimeError, match="Platform plan schema is unavailable"):
+        resolve_plan_tier(session, business_id=business_id)
+    with pytest.raises(RuntimeError, match="Platform plan schema is unavailable"):
+        resolve_whatsapp_limit(session, business_id=business_id, key="whatsapp.service.basic.monthly", default=300)
+
+
+def test_resolve_plan_tier_rejects_unknown_plan_key(db, monkeypatch):
+    from types import SimpleNamespace
+    from app.whatsapp_billing import resolve_plan_tier
+    import app.platform_plan_resolution as plan_resolution
+    session, business_id = db
+    assignment = SimpleNamespace(plan_id=uuid4())
+    monkeypatch.setattr(plan_resolution, "current_plan_assignment", lambda *_args, **_kwargs: assignment)
+    monkeypatch.setattr(plan_resolution, "active_plan_assignment", lambda *_args, **_kwargs: assignment)
+    monkeypatch.setattr(session, "get", lambda *_args, **_kwargs: SimpleNamespace(plan_key="enterprise"))
+    with pytest.raises(ValueError, match="unsupported platform plan tier"):
+        resolve_plan_tier(session, business_id=business_id)
 
 def test_whatsapp_billing_records_are_isolated_between_tenants(db):
     """Reservations, usage counters and prepaid credits never cross tenant IDs."""
