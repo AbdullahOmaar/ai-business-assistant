@@ -23,8 +23,14 @@ Set these values on the API deployment only:
   not a service-account credential.
 - `DEMO_TENANT_A_BUSINESS_ID` and `DEMO_TENANT_B_BUSINESS_ID` — the exact
   existing synthetic workspace UUID for each identity.
-- Existing `FIREBASE_PROJECT_ID`, database access, and the shared demo
-  rate-limit table must be available. Firebase Admin credentials are not used.
+- `DATABASE_URL` must identify the one approved isolated Neon PostgreSQL
+  database: the exact host and database name enforced by the backend code-owned
+  allowlist. The backend always validates this URL before Firebase or database
+  writes. Optional `AIBA_DEMO_DATABASE_HOST` and
+  `AIBA_DEMO_DATABASE_NAME` values, if present, are additional exact-match
+  assertions; they are not required duplicate configuration. A supplied
+  mismatch fails closed. Do not substitute another host/database or use a
+  wildcard. Firebase Admin credentials are not used.
 
 Do not configure the same email or workspace for both slots. Each Firebase
 identity must have exactly one `business_memberships` row, pointing to its
