@@ -79,3 +79,28 @@ downgraded; a migration without one is not merged.
 If the smoke still fails after the rollback, the fault is not the
 deploy — escalate to the manager with the smoke output; do not roll
 back further blindly.
+
+## Known-good deployment (LKG) selection and evidence contract
+
+A previous deployment is not "known good" merely because it exists or is marked successful by the hosting provider. Select an LKG independently for each affected surface (API and Web); do not assume one surface's deployment is the other's recovery target.
+
+A deployment qualifies as LKG only when all of the following are recorded and independently verified:
+
+1. **Immutable identity:** provider deployment ID, canonical deployment URL, surface (API or Web), full 40-character source commit SHA, environment, and successful terminal deployment status.
+2. **Known accepted baseline:** the exact SHA was previously accepted by the owner for the same surface and environment. Record the acceptance/checkpoint reference and timestamp; a green build alone is not owner acceptance.
+3. **Runtime evidence:** for API, the live `/health` and `/readyz` checks passed and `/version.commit` matched the first 12 characters of the recorded full SHA. For Web, the canonical origin returned HTTP 200 and its served build fingerprint matched the recorded SHA. Record timestamp and evidence artifact/run ID.
+4. **Compatibility:** no known unresolved incident, security issue, data-contract incompatibility, or dependent release that makes the candidate unsafe to restore. A code rollback does not restore data.
+5. **Recoverability:** the provider's existing rollback/redeploy target is identifiable and available. Confirm the target by read-only metadata only; do not change provider settings as part of LKG selection.
+
+If any item is missing, label the candidate **NOT VERIFIED AS LKG** and STOP. Never promote a deployment to LKG based solely on recency, provider "Ready" status, a successful build, a matching version string without immutable deployment metadata, or an undocumented verbal claim.
+
+### Rollback decision and execution record
+
+Before any rollback, record: incident/reason; affected surface(s); current deployment ID + full SHA; selected LKG deployment ID + full SHA; evidence that the LKG meets all five criteria; decision owner and timestamp; and the exact recovery action authorized. A rollback is a provider-side state change and is **not authorized** by an acceptance-only checkpoint. Execute only after explicit owner authorization for the named surface and target. Never make repeated rollback attempts blindly.
+
+After an authorized rollback, verify the affected surface against the LKG deployment ID/full SHA and repeat its applicable read-only health/readiness/version or Web build-fingerprint checks. Record results and time in `docs/RELEASE_EVIDENCE_REGISTER.md`. If verification fails, STOP and escalate; do not roll back further by guesswork.
+
+### PR #563 acceptance-window constraint
+
+For PR #563 while it remains HOLD, LKG work is identification and read-only evidence only. No rollback, redeploy, merge, migration, database access, provider setting change, or production write is permitted by the acceptance plan. The existing rule that code rollback does not reverse database migrations remains unchanged.
+
