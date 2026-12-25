@@ -139,6 +139,7 @@ def resolve_plan_tier(session: Session, *, business_id: UUID) -> str:
     key = (plan.plan_key or "").strip().lower()
     tier = {
         "starter": "basic", "standard": "basic", "basic": "basic",
+        "aiba-demo-trial": "basic",
         "growth": "growth", "pro": "pro", "premium": "pro",
     }.get(key)
     if tier is None:

@@ -139,6 +139,18 @@ def test_resolve_plan_tier_rejects_unknown_plan_key(db, monkeypatch):
     with pytest.raises(ValueError, match="unsupported platform plan tier"):
         resolve_plan_tier(session, business_id=business_id)
 
+def test_resolve_plan_tier_maps_seeded_demo_trial_to_basic(db, monkeypatch):
+    from types import SimpleNamespace
+    from app.whatsapp_billing import resolve_plan_tier
+    import app.platform_plan_resolution as plan_resolution
+    session, business_id = db
+    assignment = SimpleNamespace(plan_id=uuid4())
+    monkeypatch.setattr(plan_resolution, "current_plan_assignment", lambda *_args, **_kwargs: assignment)
+    monkeypatch.setattr(plan_resolution, "active_plan_assignment", lambda *_args, **_kwargs: assignment)
+    monkeypatch.setattr(session, "get", lambda *_args, **_kwargs: SimpleNamespace(plan_key="aiba-demo-trial"))
+    assert resolve_plan_tier(session, business_id=business_id) == "basic"
+
+
 def test_whatsapp_billing_records_are_isolated_between_tenants(db):
     """Reservations, usage counters and prepaid credits never cross tenant IDs."""
     session, alpha_id = db
