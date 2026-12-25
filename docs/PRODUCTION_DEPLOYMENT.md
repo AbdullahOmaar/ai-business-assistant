@@ -37,3 +37,30 @@ HOLD until exact-head required CI/provider checks pass or are explicitly adjudic
 
 ## Current status
 Vercel project settings/sign-in NOT RUN / UNVERIFIED. Neon NOT PROVISIONED. Secrets NOT CONFIGURED. Cloudflare live origin NOT VERIFIED. Migrations, restore, authenticated demo, deployment and billing NOT RUN.
+
+## Batched Vercel deployment guard
+
+The frontend Vercel project (Root Directory `frontend`) and backend API project
+(`ai-business-assistant-api`, Root Directory `backend`) both use the same
+Git deployment allowlist in their respective `vercel.json` files:
+`**: false`, with only `main: true` and `demo-preview: true`.
+All other branches are prevented from creating Vercel deployments by the
+project configuration. This is a deployment-cost guard, not a substitute for
+CI or release acceptance.
+
+The daily allowance is 100 deployments shared across these two projects on the
+same repository; two independently triggered project deployments can consume
+the allowance twice for one source change. Therefore, freeze and validate a
+complete batch first, then move `demo-preview` forward exactly once by
+fast-forwarding it to the frozen batch head after all required tests pass.
+Do not advance `demo-preview` per commit or per subtask. `main` remains
+explicitly enabled but protected by the existing merge/release gates.
+
+Do not use Vercel Ignored Build Step as a quota-saving workaround: a cancelled
+deployment still counts against the daily limit. No live deployment test is
+authorized while the daily Vercel limit is exhausted. Once the limit is lifted,
+the prepared acceptance test is one controlled step: fast-forward
+`demo-preview` once to the frozen, fully tested batch head, then verify the
+resulting preview deployment. Do not trigger that step until the separate
+PR #563 acceptance path and its frozen-head requirements have been checked
+for conflict and Rifaat has cleared any conflict.
