@@ -118,3 +118,61 @@ Final integrated PASS requires every applicable row above to pass on the same ap
 - Cloudflare Pages provider build logs are not available through the current read-only GitHub connection; provider failure cause remains UNKNOWN.
 - Authenticated 390×844 and 1440×900 screenshots, live A/B isolation, published CSP/CORS, and API/Web LKG evidence remain **NOT RUN / NOT VERIFIED**.
 - This checklist is a ready-to-execute procedure, not proof that any live acceptance step has run or passed.
+
+
+---
+
+## F. CI-only exact-origin regression evidence (not published-origin acceptance)
+
+### Source and test contract
+
+The candidate branch contains `backend/tests/test_cors_origin_policy.py`. Its four tests cover:
+
+- Demo mode uses only the exact shared `demoPreview.webOrigins` allowlist; wildcard entries are forbidden.
+- Every configured web origin passes a CORS preflight and receives an exact `Access-Control-Allow-Origin` value equal to the requesting origin.
+- Unlisted provider aliases, suffix/lookalike hosts, nested subdomains, HTTP variants, paths and query variants are rejected (HTTP 400) without an `Access-Control-Allow-Origin` response header.
+- Production mode requires an exact HTTPS custom-domain origin and fails closed when deployment mode is missing.
+
+The test constructs an isolated FastAPI/Starlette CORS test client. It is a deterministic application-policy regression test; it does **not** contact Vercel/Cloudflare and does **not** prove the deployed response headers.
+
+Targeted reproduction command (from `backend/`):
+
+```bash
+python -m pytest tests/test_cors_origin_policy.py -q
+```
+
+### Observed CI evidence on the parallel preparation branch
+
+- Branch: `aiba/plat-02-trial-01` (PR #568; Draft/Open; CI evidence only).
+- Exact tested SHA: `f1974b642473ceaf02700001c8c401524f118d82`.
+- Verify workflow run: [51843518298](https://github.com/AbdullahOmaar/ai-business-assistant/actions/runs/51843518298) — **COMPLETED / SUCCESS**.
+- Backend job: `backend-accounting`, job ID `160279629748`; exact-SHA checkout succeeded; step `Run full backend regression suite` succeeded.
+- Pytest summary in the job log: **1,739 passed, 2 skipped** (194.44 seconds). The workflow ran `python -m pytest -q` from `backend/`; `backend/pyproject.toml` sets `testpaths = ["tests"]`, so the exact-origin test module above is part of that full-suite collection.
+- `all-checks-passed` succeeded. `answer-eval`, `backend-dependency-audit`, and `frontend-dependency-audit` were explicitly skipped by change selection; do not describe them as passed.
+- Separate Semaphore push status remains **FAILURE**. Cloudflare Pages remains **FAILURE**. Neither is overridden by GitHub Verify success.
+
+**Interpretation:** CI proves the checked-in exact-origin CORS policy tests pass in the candidate's backend regression suite. It does not prove the published Preview CSP, deployed CORS headers, an accepted-origin browser read, or rejection from an actual unapproved browser origin. Those remain **NOT RUN** until the protected Preview can be inspected through an authorized read-only path.
+
+## G. Rollback / API-Web LKG evidence packet — read-only, not executed
+
+Authoritative procedure: `docs/ROLLBACK_RUNBOOK.md` (sections “Known-good deployment (LKG) selection and evidence contract” and “PR #563 acceptance-window constraint”). Evidence fields are also defined in `docs/RELEASE_EVIDENCE_REGISTER.md`.
+
+| Surface | Required live identity and health evidence | Current verdict |
+|---|---|---|
+| API | Provider deployment ID + immutable URL; environment; branch; full source SHA; successful terminal status; same-surface/environment prior owner acceptance; live `/health`, `/readyz`, and `/version.commit` matching the candidate; compatibility review; read-only recovery-target availability | **NOT VERIFIED AS LKG** |
+| Web | Provider deployment ID + immutable URL; environment; branch; full source SHA; successful terminal status; same-surface/environment prior owner acceptance; canonical HTTP 200; served build fingerprint matching the SHA; compatibility review; read-only recovery-target availability | **NOT VERIFIED AS LKG** |
+
+Missing evidence at this checkpoint: the current provider deployment IDs and immutable URLs for both surfaces; full deployed source SHAs and terminal deployment metadata; owner-accepted LKG checkpoint references for each surface; live API health/readiness/version responses; live Web build fingerprint; and read-only confirmation that the exact recovery targets remain available. The GitHub deployment inventory endpoint was not available through the connected read-only action in this execution. No deployment identity or LKG target is inferred from a green CI check.
+
+**Stop rule:** until every field is independently evidenced for each surface, API LKG and Web LKG remain **NOT VERIFIED**. No rollback, redeploy, migration, database restore, provider setting change, or provider write is performed or authorized by this packet. A later rollback requires a separate explicit Boss decision naming the surface and exact target.
+
+## H. Current gate disposition after this CI-only evidence
+
+- CI exact-origin application-policy regression: **PASS in CI** on #568 SHA above.
+- Published exact-origin CSP/CORS: **NOT RUN**; protected Preview access remains blocked by Vercel SSO.
+- Authenticated 390×844 and 1440×900 screenshots: **NOT RUN**.
+- Live Tenant A→B and B→A isolation: **NOT RUN**.
+- API LKG: **NOT VERIFIED**.
+- Web LKG: **NOT VERIFIED**.
+- Cloudflare Pages root cause: **UNKNOWN / BLOCKED** pending owner-authorized read-only provider build logs.
+- Overall PR #563 live acceptance: **NOT ACCEPTED**. Keep #563 Draft/Open/HOLD at its frozen SHA.
