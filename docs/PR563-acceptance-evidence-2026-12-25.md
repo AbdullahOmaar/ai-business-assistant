@@ -3,7 +3,7 @@
 ## Scope and exact heads
 - Repository: `AbdullahOmaar/ai-business-assistant`
 - PR #563: OPEN / DRAFT / UNMERGED / HOLD; frozen head `365e04dd1816a285bc2064d145c51d02e687231a`.
-- PR #568: OPEN / DRAFT / UNMERGED; branch `aiba/plat-02-trial-01`; current head `72733a70a40c1093b8fa6d63b1ba2d3cb5c46de6`; base is the frozen #563 head.
+- PR #568: OPEN / DRAFT / UNMERGED; branch `aiba/plat-02-trial-01`; the 13/13 source SHA recorded below is `72733a70a40c1093b8fa6d63b1ba2d3cb5c46de6`; base is the frozen #563 head. The later docs checkpoint advances the branch; resolve the live current head from [PR #568](https://github.com/AbdullahOmaar/ai-business-assistant/pull/568).
 - This is acceptance/hosting/demo evidence only. No new features. #568 remains CI evidence only; do not mark Ready, merge, publish, or deploy.
 
 ## Verify — exact same head
@@ -49,3 +49,7 @@ The smoke log records candidate migrations through `0044_demo_default_trial_plan
 - #568 stays Draft/Open/unmerged. No Ready, merge, publish, deploy, provider write, permanent database migration, rollback, or feature expansion.
 - Commercial invariants: dynamic 14-day trial (never 10); WhatsApp service caps 300/1,000/2,000; offer packs 10/30/60; prepaid top-up 100 = 490 EGP / 30 SAR; free-only/no card. Vercel Hobby is internal demo only; Neon remains separate.
 - No secrets, tokens, credentials, contact data, or customer data included.
+
+
+## Documentation refresh succession
+The 13/13 result above belongs only to predecessor SHA `72733a70a40c1093b8fa6d63b1ba2d3cb5c46de6` / run `51854675026`. First documentation refresh commit was `4d29ff33a449c686cdc6e5e02ef7c09966834afb`; Verify run `51855574164` on that exact SHA was still IN PROGRESS at the last observed check. Resolve the live current branch head from PR #568; do not treat the predecessor's 13/13 as a pass for a later docs commit.

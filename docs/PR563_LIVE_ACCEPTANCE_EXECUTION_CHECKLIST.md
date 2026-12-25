@@ -333,3 +333,9 @@ Execute only after an owner-approved, supported read-only Vercel Preview path pa
 - Rollback: **NOT AUTHORIZED / NOT RUN**.
 
 **Verdict:** #568 Verify is green 13/13 on the exact head, but #563 live acceptance remains **NOT ACCEPTED / HOLD**. Do not mark #568 Ready, merge, publish, or deploy. No new feature work. Commercial invariants unchanged: dynamic 14-day trial (never 10); WhatsApp service caps 300/1,000/2,000; offers 10/30/60; prepaid top-up 100 = 490 EGP / 30 SAR; free-only/no card.
+
+
+### K1. Documentation checkpoint head succession
+- The 13/13 Verify result in K is specifically for predecessor SHA `72733a70a40c1093b8fa6d63b1ba2d3cb5c46de6`, run `51854675026`.
+- The evidence refresh commit `4d29ff33a449c686cdc6e5e02ef7c09966834afb` advanced the PR branch. Verify run `51855574164` was observed on that exact SHA; it was still IN PROGRESS at the last check (backend-accounting full regression in progress; other selected jobs mostly complete). Do not transfer predecessor 13/13 to that SHA.
+- This file is part of the current branch history; its own next commit will advance the head again. The live exact head is always the GitHub PR #568 head ref above. No merge/Ready/publish/deploy.
