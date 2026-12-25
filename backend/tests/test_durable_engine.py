@@ -139,6 +139,11 @@ def env():
     previous_factory = getattr(app.state, "session_factory", None)
     previous_resolver = getattr(app.state, "principal_resolver", None)
     previous_database_url = os.environ.get("DATABASE_URL")
+    previous_firebase_project = os.environ.get("FIREBASE_PROJECT_ID")
+    # This integration fixture uses a deliberately injected synthetic
+    # principal; inherited Firebase configuration must not replace it
+    # during application startup.
+    os.environ.pop("FIREBASE_PROJECT_ID", None)
     app.state.session_factory = factory
     subject = {"value": OWNER_A}
     app.state.principal_resolver = lambda request: AuthenticatedPrincipal(
@@ -343,6 +348,10 @@ def env():
         os.environ.pop("DATABASE_URL", None)
     else:
         os.environ["DATABASE_URL"] = previous_database_url
+    if previous_firebase_project is None:
+        os.environ.pop("FIREBASE_PROJECT_ID", None)
+    else:
+        os.environ["FIREBASE_PROJECT_ID"] = previous_firebase_project
     # Shutdown (close_runtime) already deletes the session factory when
     # a database engine exists (CI) — a bare `del` here would raise
     # KeyError on the second delete. Guard both deletes.
