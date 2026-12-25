@@ -186,10 +186,10 @@ const browserRun = await runIsolatedDemoBrowser(isolatedDemoSignal, apiDeploymen
       }
       try {
         const deniedPage = await browser.newPage({ viewport: { width: 390, height: 844 } });
+        await deniedPage.route('**/*', route => guardReadOnlyRoute(route, evidence, { apiOrigin }));
         await deniedPage.route('https://cors-reject.invalid/**', route => route.fulfill({
           status: 200, contentType: 'text/html', body: '<!doctype html><title>Disallowed CORS origin probe</title>',
         }));
-        await deniedPage.route('**/*', route => guardReadOnlyRoute(route, evidence, { apiOrigin }));
         await deniedPage.goto('https://cors-reject.invalid/', { waitUntil: 'domcontentloaded' });
         const rejected = await deniedPage.evaluate(async ({ apiOrigin, probeHeader }) => {
           try {
