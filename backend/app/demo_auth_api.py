@@ -22,6 +22,14 @@ class DemoSessionInput(BaseModel):
     tenant_slot: Literal["A", "B"]
 
 
+class DemoSessionOutput(BaseModel):
+    id_token: str
+    refresh_token: str
+    expires_in: int
+    local_id: str
+    email: str
+
+
 def _allowed_demo_origins() -> set[str]:
     """Use the same exact-origin source as CORS; never maintain a second allowlist."""
     try:
@@ -98,8 +106,8 @@ def _slot_configuration(slot: str) -> tuple[str, UUID]:
     return configured[slot]
 
 
-@router.post("/session")
-def create_demo_session(payload: DemoSessionInput, request: Request, response: Response) -> dict[str, str]:
+@router.post("/session", response_model=DemoSessionOutput)
+def create_demo_session(payload: DemoSessionInput, request: Request, response: Response) -> DemoSessionOutput:
     """Mint a token only for the server-configured identity and its single workspace."""
     response.headers["Cache-Control"] = "no-store, private"
     response.headers["Pragma"] = "no-cache"
@@ -153,5 +161,10 @@ def create_demo_session(payload: DemoSessionInput, request: Request, response: R
         raise
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Demo sign-in is temporarily unavailable.") from exc
-    return {"id_token": user.id_token, "refresh_token": user.refresh_token,
-            "expires_in": user.expires_in, "local_id": user.uid, "email": user.email}
+    return DemoSessionOutput(
+        id_token=user.id_token,
+        refresh_token=user.refresh_token,
+        expires_in=user.expires_in,
+        local_id=user.uid,
+        email=user.email,
+    )

@@ -120,6 +120,7 @@ def test_demo_session_uses_fixed_server_side_identity_and_workspace(demo_db, dem
     assert response.status_code == 200
     assert response.json() == {"id_token": f"id-token-{uid}", "refresh_token": f"refresh-token-{uid}",
                                "expires_in": 3600, "local_id": uid, "email": email}
+    assert type(response.json()["expires_in"]) is int
     assert demo_firebase["sign_ins"] == [email]
     assert response.headers["cache-control"] == "no-store, private"
     assert response.headers["pragma"] == "no-cache"
