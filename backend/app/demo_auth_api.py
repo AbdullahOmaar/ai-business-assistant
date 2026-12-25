@@ -6,7 +6,9 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, Literal
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select, text
 
 from app.firebase_auth import get_firebase_admin_app
