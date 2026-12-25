@@ -610,11 +610,16 @@ def test_trial_assignment_is_one_time_per_tenant(plan_admin_environment):
         assert assignments[0].status == "active"
         assert assignments[0].trial_ends_at is not None
         assert assignments[0].is_current is True
-        audit_events = session.scalars(select(PlatformPlanAuditEvent).where(
+        assigned_events = session.scalars(select(PlatformPlanAuditEvent).where(
             PlatformPlanAuditEvent.target_id == env["alpha_id"],
             PlatformPlanAuditEvent.action == "platform.tenant_plan.assigned",
         )).all()
-        assert len(audit_events) == 2
+        transitioned_events = session.scalars(select(PlatformPlanAuditEvent).where(
+            PlatformPlanAuditEvent.target_id == env["alpha_id"],
+            PlatformPlanAuditEvent.action == "platform.tenant_plan.transitioned",
+        )).all()
+        assert len(assigned_events) == 1
+        assert len(transitioned_events) == 1
 
 
 def test_trial_assignment_requires_a_future_end_and_expires_from_entitlements(plan_admin_environment):
