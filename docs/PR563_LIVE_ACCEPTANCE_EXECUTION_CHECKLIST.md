@@ -176,3 +176,42 @@ Missing evidence at this checkpoint: the current provider deployment IDs and imm
 - Web LKG: **NOT VERIFIED**.
 - Cloudflare Pages root cause: **UNKNOWN / BLOCKED** pending owner-authorized read-only provider build logs.
 - Overall PR #563 live acceptance: **NOT ACCEPTED**. Keep #563 Draft/Open/HOLD at its frozen SHA.
+
+
+---
+
+## I. Exact-head CI acceptance checkpoint — 2026-12-25 22:48 EET
+
+**Scope:** acceptance evidence only; no feature work. This section supersedes older CI-head references above while preserving them as history.
+
+- PR #568 branch: `aiba/plat-02-trial-01`; source SHA tested: `fecab9138c0030527dca53efdc463d2a18e041fb`.
+- Verify run [51844741547](https://github.com/AbdullahOmaar/ai-business-assistant/actions/runs/51844741547): **COMPLETED / SUCCESS**.
+- Aggregate `all-checks-passed`, job ID `160285028052`: **SUCCESS**.
+- `backend-accounting`, job ID `160283553780`: **SUCCESS**; full backend regression: **1,739 passed, 2 skipped, 56 warnings**. This run includes the backend test suite containing `tests/test_cors_origin_policy.py`; the suite result is CI evidence for the checked-in application-origin policy, not published CSP/CORS evidence.
+- `authenticated-api-smoke`, job ID `160283553857`: **SUCCESS**. The log confirms exact candidate SHA binding, readiness, unauthenticated denial, two isolated synthetic identities/workspaces, EGP draft create/edit/reload, invoice audit events, and cross-tenant invoice/workspace/audit denial.
+- `frontend-unit-tests` `160283553800`, `frontend-production-build` `160283553923`, `backend-container` `160283553912`, `release-chain` `160283553855`, `secrets-scan` `160283553889`, `project-knowledge` `160283553899`, and `detect-changes` `160283453442`: **SUCCESS**.
+- `answer-eval` `160283555421`, `backend-dependency-audit` `160283555497`, and `frontend-dependency-audit` `160283556432`: **SKIPPED**, not passed.
+- Semaphore status ID `62561167085`: **FAILURE** (generic provider message; no underlying job/step cause available here).
+- Cloudflare Pages check ID `160283526630`: **FAILURE**; original provider build cause remains **UNKNOWN** pending owner-authorized read-only Cloudflare build logs.
+
+### Isolated migration boundary observed in CI
+
+The Verify run executed `python -m alembic upgrade head` in `backend-accounting` against its disposable GitHub Actions PostgreSQL service. The authenticated smoke job separately executed candidate migrations against its disposable PostgreSQL service before running the synthetic smoke. Job logs show the migration chain advancing through the candidate's current head (including the Demo-only default-trial seed migration). This is within Boss's approved **ephemeral CI-only trial** boundary. It is not evidence of, or authorization for, any persistent Demo, shared, unknown-identity, or Production database migration. No provider/database outside those ephemeral CI services was used by these jobs.
+
+### Acceptance interpretation
+
+**Advanced / CI PASS only:**
+1. Backend regression, including checked-in exact-origin policy tests.
+2. Candidate API readiness/version-SHA smoke and synthetic cross-tenant denial paths.
+3. Frontend unit suite and production build.
+
+**Still NOT PROVEN by this run:**
+- Deployment or runtime identity on Vercel Preview; no authenticated Preview access past SSO.
+- Authenticated browser acceptance/screenshots at 390×844 and 1440×900.
+- Live Tenant A→B and B→A using deployed authenticated sessions.
+- Published enforced CSP and deployed positive/negative exact-origin CORS behavior.
+- API and Web LKG identity/health/fingerprint/owner acceptance evidence.
+- Rollback readiness or execution; rollback remains unauthorized.
+- Cloudflare build root cause; Semaphore failure cause.
+
+CI is not live acceptance. Overall #563 remains **OPEN / DRAFT / HOLD / NOT ACCEPTED** at frozen SHA `365e04dd1816a285bc2064d145c51d02e687231a`. PR #568 remains **OPEN / DRAFT / UNMERGED**. No feature scope was added.
