@@ -75,3 +75,19 @@ manually from the repo root after a deploy.
 7. Every migration ships with its downgrade + rollback note, and its
    applied revision is recorded with the deploy
    (`docs/MIGRATION_POLICY.md`).
+
+## LKG evidence record template (required for future release/rollback entries)
+
+For each affected surface, record a separate row or linked evidence block with:
+
+- Surface: API or Web; environment; canonical origin.
+- Provider deployment ID and immutable deployment URL.
+- Full 40-character source commit SHA and deployment terminal status.
+- Prior owner acceptance/checkpoint reference and timestamp.
+- API evidence: `/health`, `/readyz`, and `/version.commit` (12-character comparison) with timestamps; or Web evidence: HTTP 200 and served build fingerprint tied to the full SHA.
+- Known incident/compatibility review outcome.
+- Read-only confirmation that the provider rollback target remains available.
+- If used: rollback decision owner/time, reason, exact from/to deployment IDs and SHAs, verification result, and artifact/run references.
+
+An incomplete record is **NOT VERIFIED AS LKG** and must not be used as a rollback target. Do not record credentials, tokens, database connection strings, or secret values in this register.
+
