@@ -88,7 +88,7 @@ test('the demo button reuses the one existing demo-login flow', () => {
   const sharedFlow = app.slice(app.indexOf('private async runDemoLogin'));
   assert.ok(sharedFlow.includes('const slot = this.selectedDemoTenantSlot()'));
   assert.ok(sharedFlow.includes('this.api.createDemoSession(slot)'));
-  assert.ok(sharedFlow.includes('this.auth.signInWithCustomToken('));
+  assert.ok(sharedFlow.includes('this.auth.signInWithIdToken('));
   assert.ok(sharedFlow.includes('await this.loadBusinesses()'));
   assert.doesNotMatch(app + authScreen, /config\.demo\?\.email|config\.demo\.password|auth\.signIn\(config\.demo/);
   const authEntry = app.slice(app.indexOf('async submitDemoLogin'), app.indexOf('private async runDemoLogin'));

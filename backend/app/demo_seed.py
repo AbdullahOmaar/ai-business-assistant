@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import os
 from types import SimpleNamespace
+
+import httpx
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from sqlalchemy import select, text
@@ -13,6 +15,7 @@ from app.models import Business, BusinessMembership, MembershipRole, PlatformRol
 _DEMO_DATABASE_HOST = "ep-twilight-wind-bhe7oehr-pooler.c-10.eu-central-1.aws.neon.tech"
 _DEMO_DATABASE_NAME = "neondb"
 _PROJECT_ID_REQUIRED = "ai-business-assistant-48eb9"
+_IDENTITY_TOOLKIT_URL = "https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword"
 
 _TENANTS = (
     {
@@ -69,8 +72,49 @@ def _require_isolated_demo_environment(env: dict[str, str]) -> None:
         slot = tenant["slot"]
         if env.get(f"DEMO_TENANT_{slot}_EMAIL", "").strip() != tenant["email"]:
             raise RuntimeError(f"Demo Tenant {slot} email configuration is missing or conflicting.")
+        if not env.get(f"DEMO_TENANT_{slot}_PASSWORD", ""):
+            raise RuntimeError(f"Demo Tenant {slot} password configuration is missing.")
         if env.get(f"DEMO_TENANT_{slot}_BUSINESS_ID", "").strip() != str(tenant["business_id"]):
             raise RuntimeError(f"Demo Tenant {slot} workspace configuration is missing or conflicting.")
+
+
+def _firebase_web_api_key(env: dict[str, str] | None = None) -> str:
+    values = os.environ if env is None else env
+    key = (values.get("FIREBASE_WEB_API_KEY") or values.get("AIBA_RUNTIME_FIREBASE_API_KEY") or "").strip()
+    if not key:
+        raise RuntimeError("Firebase Web API key is not configured for isolated demo sign-in.")
+    return key
+
+
+def sign_in_demo_identity(email: str, password: str, *, api_key: str | None = None):
+    """Authenticate a pre-provisioned synthetic identity using Identity Toolkit REST."""
+    key = (api_key or _firebase_web_api_key()).strip()
+    if not key or not email.strip() or not password:
+        raise RuntimeError("Synthetic demo identity credentials are not configured.")
+    try:
+        response = httpx.post(
+            f"{_IDENTITY_TOOLKIT_URL}?key={key}",
+            json={"email": email.strip(), "password": password, "returnSecureToken": True},
+            timeout=10.0,
+        )
+        response.raise_for_status()
+        payload = response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise RuntimeError("Firebase Identity Toolkit demo sign-in failed.") from exc
+    if not isinstance(payload, dict):
+        raise RuntimeError("Firebase Identity Toolkit returned an invalid demo identity.")
+    uid, returned_email = payload.get("localId"), payload.get("email")
+    id_token, refresh_token = payload.get("idToken"), payload.get("refreshToken")
+    expires_in = payload.get("expiresIn")
+    if (
+        not isinstance(uid, str) or not uid.strip() or returned_email != email
+        or not isinstance(id_token, str) or not id_token.strip()
+        or not isinstance(refresh_token, str) or not refresh_token.strip()
+        or not str(expires_in or "").isdigit()
+    ):
+        raise RuntimeError("Firebase Identity Toolkit returned an incomplete demo identity.")
+    return SimpleNamespace(uid=uid, email=returned_email, id_token=id_token,
+                           refresh_token=refresh_token, expires_in=int(expires_in))
 
 
 def _firebase_subject(uid: str, project_id: str) -> str:
@@ -85,7 +129,7 @@ def seed_isolated_demo_tenants(
 ) -> None:
     """Create exactly two synthetic principals/workspaces; safe to repeat at startup.
 
-    lookup_user(email) must return the Firebase user record. It is injectable so
+    lookup_user(email, password) must return an Identity Toolkit sign-in record. It is injectable so
     tests never need Firebase credentials. All database changes share one
     transaction and are serialized across concurrent Preview instances.
     """
@@ -93,24 +137,25 @@ def seed_isolated_demo_tenants(
     if runtime_env.get("AIBA_DEPLOYMENT_MODE", "").strip().lower() != "demo":
         return
     _require_isolated_demo_environment(runtime_env)
+    api_key = _firebase_web_api_key(runtime_env)
     if lookup_user is None:
-        from firebase_admin import auth
-        from app.firebase_auth import get_firebase_admin_app_for_demo_identity
-
-        firebase_app = get_firebase_admin_app_for_demo_identity()
-        lookup_user = lambda email: auth.get_user_by_email(email, app=firebase_app)
+        lookup_user = lambda email, password: sign_in_demo_identity(email, password, api_key=api_key)
 
     project_id = runtime_env["FIREBASE_PROJECT_ID"].strip()
     resolved = []
     for tenant in _TENANTS:
         try:
-            user = lookup_user(tenant["email"])
+            password = runtime_env.get(f"DEMO_TENANT_{tenant['slot']}_PASSWORD", "")
+            if not password:
+                raise RuntimeError("Synthetic demo password is not configured.")
+            user = lookup_user(tenant["email"], password)
         except Exception as exc:
             raise RuntimeError(f"Firebase demo identity {tenant['slot']} is missing or unavailable.") from exc
         if (
             not getattr(user, "uid", None)
             or getattr(user, "email", None) != tenant["email"]
-            or bool(getattr(user, "disabled", False))
+            or not getattr(user, "id_token", None)
+            or not getattr(user, "refresh_token", None)
         ):
             raise RuntimeError(f"Firebase demo identity {tenant['slot']} is missing or conflicting.")
         resolved.append((tenant, user.uid, _firebase_subject(user.uid, project_id)))

@@ -2059,8 +2059,9 @@ export class AppComponent implements OnInit, OnDestroy {
 
   private async runDemoLogin(): Promise<void> {
     const slot = this.selectedDemoTenantSlot();
-    const user = await this.auth.signInWithCustomToken(
-      (await this.api.createDemoSession(slot)).custom_token,
+    const session = await this.api.createDemoSession(slot);
+    const user = await this.auth.signInWithIdToken(
+      session.id_token, session.refresh_token, session.expires_in, session.local_id, session.email,
     );
     this.currentAuthUid = user.uid;
     this.currentAuthEmail = user.email ?? null;

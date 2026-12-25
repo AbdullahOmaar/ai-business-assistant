@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select, text
 
 from app.cors import load_origin_policy
-from app.firebase_auth import get_firebase_admin_app_for_demo_identity
+from app.demo_seed import sign_in_demo_identity
 from app.models import Business, BusinessMembership, PlatformRoleGrant
 
 router = APIRouter(prefix="/api/v1/demo", tags=["demo access"])
@@ -114,9 +114,10 @@ def create_demo_session(payload: DemoSessionInput, request: Request, response: R
     _enforce_demo_rate_limit(request)
 
     try:
-        from firebase_admin import auth
-        firebase_app = get_firebase_admin_app_for_demo_identity()
-        user = auth.get_user_by_email(email, app=firebase_app)
+        password = os.getenv(f"DEMO_TENANT_{payload.tenant_slot}_PASSWORD", "")
+        if not password:
+            raise HTTPException(status_code=503, detail="Demo sign-in is temporarily unavailable.")
+        user = sign_in_demo_identity(email, password)
         project_id = os.getenv("FIREBASE_PROJECT_ID", "").strip()
         if not project_id:
             raise HTTPException(status_code=503, detail="Demo sign-in is temporarily unavailable.")
@@ -146,10 +147,11 @@ def create_demo_session(payload: DemoSessionInput, request: Request, response: R
             raise HTTPException(status_code=403, detail="The configured demo identity cannot have platform-wide access.")
         if len(memberships) != 1 or memberships[0] != expected_business_id or active_business != expected_business_id:
             raise HTTPException(status_code=403, detail="The selected demo identity is not assigned to its isolated workspace.")
-        custom_token = auth.create_custom_token(user.uid, app=firebase_app)
+        if user.email != email or not user.id_token or not user.refresh_token:
+            raise HTTPException(status_code=503, detail="Demo sign-in is temporarily unavailable.")
     except HTTPException:
         raise
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Demo sign-in is temporarily unavailable.") from exc
-    token = custom_token.decode("utf-8") if isinstance(custom_token, bytes) else str(custom_token)
-    return {"custom_token": token}
+    return {"id_token": user.id_token, "refresh_token": user.refresh_token,
+            "expires_in": user.expires_in, "local_id": user.uid, "email": user.email}

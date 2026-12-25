@@ -33,18 +33,24 @@ def seed_context():
         "DATABASE_URL": f"postgresql+psycopg://synthetic:synthetic@{HOST}/neondb",
         "FIREBASE_PROJECT_ID": "ai-business-assistant-48eb9",
         "DEMO_TENANT_A_EMAIL": EMAIL_A,
+        "DEMO_TENANT_A_PASSWORD": "synthetic-password-a",
         "DEMO_TENANT_B_EMAIL": EMAIL_B,
+        "DEMO_TENANT_B_PASSWORD": "synthetic-password-b",
+        "FIREBASE_WEB_API_KEY": "synthetic-public-web-api-key",
         "DEMO_TENANT_A_BUSINESS_ID": str(BUSINESS_A),
         "DEMO_TENANT_B_BUSINESS_ID": str(BUSINESS_B),
     }
     users = {
-        EMAIL_A: SimpleNamespace(uid="firebase-uid-a", email=EMAIL_A, disabled=False),
-        EMAIL_B: SimpleNamespace(uid="firebase-uid-b", email=EMAIL_B, disabled=False),
+        EMAIL_A: SimpleNamespace(uid="firebase-uid-a", email=EMAIL_A, id_token="id-token-a", refresh_token="refresh-a", expires_in=3600),
+        EMAIL_B: SimpleNamespace(uid="firebase-uid-b", email=EMAIL_B, id_token="id-token-b", refresh_token="refresh-b", expires_in=3600),
     }
 
-    def lookup(email):
+    def lookup(email, password):
         if email not in users:
             raise LookupError(email)
+        expected = env[f"DEMO_TENANT_{'A' if email == EMAIL_A else 'B'}_PASSWORD"]
+        if password != expected:
+            raise LookupError("invalid synthetic password")
         return users[email]
 
     yield factory, engine, env, users, lookup
@@ -71,10 +77,10 @@ def test_seed_is_idempotent_across_restarts_and_keeps_tenants_separate(seed_cont
 def test_seed_fails_closed_when_firebase_identity_is_missing_without_partial_rows(seed_context):
     factory, _, env, _, _ = seed_context
 
-    def missing_b(email):
+    def missing_b(email, password):
         if email == EMAIL_B:
             raise LookupError("not found")
-        return SimpleNamespace(uid="firebase-uid-a", email=EMAIL_A, disabled=False)
+        return SimpleNamespace(uid="firebase-uid-a", email=EMAIL_A, id_token="id-token-a", refresh_token="refresh-a", expires_in=3600)
 
     with pytest.raises(RuntimeError, match="missing or unavailable"):
         seed_isolated_demo_tenants(factory, env=env, lookup_user=missing_b)
@@ -118,6 +124,7 @@ def test_seed_fails_closed_for_delegated_platform_role(seed_context):
     ("DATABASE_URL", "postgresql+psycopg://synthetic:synthetic@other.neon.tech/neondb"),
     ("DATABASE_URL", f"postgresql+psycopg://synthetic:synthetic@{HOST}/otherdb"),
     ("DEMO_TENANT_A_EMAIL", "wrong@example.invalid"),
+    ("DEMO_TENANT_B_PASSWORD", ""),
     ("DEMO_TENANT_B_BUSINESS_ID", "00000000-0000-0000-0000-000000000001"),
 ])
 def test_seed_refuses_any_environment_or_identity_allowlist_mismatch(seed_context, key, value):

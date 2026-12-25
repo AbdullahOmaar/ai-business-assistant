@@ -440,7 +440,9 @@ export class ApiService {
     return await response.json() as ReleaseInfo;
   }
 
-  async createDemoSession(tenantSlot: 'A' | 'B'): Promise<{ custom_token: string }> {
+  async createDemoSession(tenantSlot: 'A' | 'B'): Promise<{
+    id_token: string; refresh_token: string; expires_in: number; local_id: string; email: string;
+  }> {
     if (tenantSlot !== 'A' && tenantSlot !== 'B') throw new Error('Choose an isolated demo workspace.');
     const config = await this.auth.getRuntimeConfig();
     const base = (config.apiBaseUrl || '').trim().replace(/\/$/, '');
@@ -463,11 +465,18 @@ export class ApiService {
         } catch { /* Keep the safe fallback for non-JSON provider responses. */ }
         throw new ApiRequestError(message, response.status);
       }
-      const payload = await response.json() as { custom_token?: unknown };
-      if (typeof payload.custom_token !== 'string' || !payload.custom_token.trim()) {
+      const payload = await response.json() as {
+        id_token?: unknown; refresh_token?: unknown; expires_in?: unknown; local_id?: unknown; email?: unknown;
+      };
+      if (typeof payload.id_token !== 'string' || !payload.id_token.trim() ||
+          typeof payload.refresh_token !== 'string' || !payload.refresh_token.trim() ||
+          !Number.isFinite(Number(payload.expires_in)) || Number(payload.expires_in) <= 0 ||
+          typeof payload.local_id !== 'string' || !payload.local_id.trim() ||
+          typeof payload.email !== 'string' || !payload.email.trim()) {
         throw new Error('Demo sign-in returned an invalid session.');
       }
-      return { custom_token: payload.custom_token };
+      return { id_token: payload.id_token, refresh_token: payload.refresh_token,
+        expires_in: Number(payload.expires_in), local_id: payload.local_id, email: payload.email };
     } catch (error) {
       if ((error as { name?: string } | null)?.name === 'AbortError') {
         throw new Error('Demo sign-in timed out. Check your connection and retry.');

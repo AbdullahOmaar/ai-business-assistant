@@ -21,6 +21,9 @@ export class AuthService {
   private authReady?: Promise<void>;
   private authStateUnsubscribe?: () => void;
   private user: User | null = null;
+  private demoIdToken = '';
+  private demoRefreshToken = '';
+  private demoTokenExpiresAt = 0;
   private authStateKnown = false;
   private readonly authState = new AuthStateBroadcaster<AuthUserSnapshot>();
 
@@ -116,10 +119,58 @@ export class AuthService {
 
   async signIn(email: string, password: string): Promise<User> {
     await this.initialize();
+    this.clearDemoTokens();
     const { auth } = await this.loadFirebaseModules();
     const credential = await auth.signInWithEmailAndPassword(this.auth!, email.trim(), password);
     this.updateUser(credential.user);
     return credential.user;
+  }
+
+  async signInWithIdToken(idToken: string, refreshToken: string, expiresIn: number, uid: string, email: string): Promise<User> {
+    if (!idToken.trim() || !refreshToken.trim() || !uid.trim() || !email.trim() ||
+        !Number.isFinite(expiresIn) || expiresIn <= 0) {
+      throw new Error('Demo sign-in returned an invalid identity session.');
+    }
+    await this.initialize();
+    this.demoIdToken = idToken;
+    this.demoRefreshToken = refreshToken;
+    this.demoTokenExpiresAt = Date.now() + expiresIn * 1000;
+    const user = { uid, email, getIdToken: async () => this.getDemoIdToken() } as unknown as User;
+    this.updateUser(user);
+    return user;
+  }
+
+  private clearDemoTokens(): void {
+    this.demoIdToken = '';
+    this.demoRefreshToken = '';
+    this.demoTokenExpiresAt = 0;
+  }
+
+  private async getDemoIdToken(): Promise<string> {
+    if (!this.demoIdToken || !this.demoRefreshToken) throw new Error('Demo session has expired. Sign in again.');
+    if (this.demoTokenExpiresAt > Date.now() + 60_000) return this.demoIdToken;
+    const config = await this.getRuntimeConfig();
+    const body = new URLSearchParams({ grant_type: 'refresh_token', refresh_token: this.demoRefreshToken });
+    const response = await fetch(
+      'https://securetoken.googleapis.com/v1/token?key=' + encodeURIComponent(config.firebase.apiKey),
+      { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body, cache: 'no-store' },
+    );
+    if (!response.ok) {
+      this.clearDemoTokens();
+      this.updateUser(null);
+      throw new Error('Demo session has expired. Sign in again.');
+    }
+    const payload = await response.json() as { id_token?: unknown; refresh_token?: unknown; expires_in?: unknown };
+    if (typeof payload.id_token !== 'string' || typeof payload.refresh_token !== 'string' ||
+        !Number.isFinite(Number(payload.expires_in)) || Number(payload.expires_in) <= 0) {
+      this.clearDemoTokens();
+      this.updateUser(null);
+      throw new Error('Demo session refresh returned an invalid response.');
+    }
+    this.demoIdToken = payload.id_token;
+    this.demoRefreshToken = payload.refresh_token;
+    this.demoTokenExpiresAt = Date.now() + Number(payload.expires_in) * 1000;
+    return this.demoIdToken;
   }
 
   async signInWithCustomToken(customToken: string): Promise<User> {
@@ -141,12 +192,14 @@ export class AuthService {
 
   async idToken(): Promise<string> {
     await this.initialize();
+    if (this.demoIdToken) return this.getDemoIdToken();
     if (!this.user) throw new Error('Sign in before accessing business data.');
     return await this.user.getIdToken();
   }
 
   async signOut(): Promise<void> {
     await this.initialize();
+    this.clearDemoTokens();
     const { auth } = await this.loadFirebaseModules();
     await auth.signOut(this.auth!);
     this.updateUser(null);

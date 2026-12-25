@@ -56,7 +56,10 @@ def demo_db(monkeypatch):
     monkeypatch.setenv("DEMO_LOGIN_ENABLED", "true")
     monkeypatch.setenv("FIREBASE_PROJECT_ID", "test-project")
     monkeypatch.setenv("DEMO_TENANT_A_EMAIL", "tenant-a@example.invalid")
+    monkeypatch.setenv("DEMO_TENANT_A_PASSWORD", "synthetic-password-a")
     monkeypatch.setenv("DEMO_TENANT_B_EMAIL", "tenant-b@example.invalid")
+    monkeypatch.setenv("DEMO_TENANT_B_PASSWORD", "synthetic-password-b")
+    monkeypatch.setenv("FIREBASE_WEB_API_KEY", "synthetic-public-web-api-key")
     monkeypatch.setenv("DEMO_TENANT_A_BUSINESS_ID", str(business_a))
     monkeypatch.setenv("DEMO_TENANT_B_BUSINESS_ID", str(business_b))
     monkeypatch.delenv("PLATFORM_SUPER_ADMIN_UIDS", raising=False)
@@ -66,24 +69,18 @@ def demo_db(monkeypatch):
 
 @pytest.fixture
 def demo_firebase(monkeypatch):
-    from firebase_admin import auth
     from app import demo_auth_api
-    calls = {"lookups": [], "mints": []}
-    monkeypatch.setattr(demo_auth_api, "get_firebase_admin_app_for_demo_identity", lambda: object())
+    calls = {"sign_ins": []}
 
-    def get_user(email, app=None):
-        calls["lookups"].append(email)
+    def sign_in(email, password):
+        calls["sign_ins"].append(email)
         uid = {"tenant-a@example.invalid": "uid-a", "tenant-b@example.invalid": "uid-b"}.get(email)
-        if uid is None:
+        if uid is None or password != f"synthetic-password-{uid[-1]}":
             raise LookupError("unknown synthetic identity")
-        return SimpleNamespace(uid=uid)
+        return SimpleNamespace(uid=uid, email=email, id_token=f"id-token-{uid}",
+                               refresh_token=f"refresh-token-{uid}", expires_in=3600)
 
-    def mint(uid, app=None):
-        calls["mints"].append(uid)
-        return f"synthetic-token-{uid}".encode("ascii")
-
-    monkeypatch.setattr(auth, "get_user_by_email", get_user)
-    monkeypatch.setattr(auth, "create_custom_token", mint)
+    monkeypatch.setattr(demo_auth_api, "sign_in_demo_identity", sign_in)
     return calls
 
 
@@ -102,8 +99,8 @@ def test_demo_session_fails_closed_when_startup_seed_is_not_ready(demo_db, demo_
     monkeypatch.setitem(app.state._state, "demo_seed_ready", False)
     response = post("A")
     assert response.status_code == 503
-    assert demo_firebase["lookups"] == []
-    assert demo_firebase["mints"] == []
+    assert demo_firebase["sign_ins"] == []
+    assert demo_firebase["sign_ins"] == []
 
 
 def test_demo_session_requires_explicit_demo_mode_and_kill_switch(demo_db, monkeypatch):
@@ -121,9 +118,9 @@ def test_demo_session_requires_explicit_demo_mode_and_kill_switch(demo_db, monke
 def test_demo_session_uses_fixed_server_side_identity_and_workspace(demo_db, demo_firebase, slot, email, uid):
     response = post(slot)
     assert response.status_code == 200
-    assert response.json() == {"custom_token": f"synthetic-token-{uid}"}
-    assert demo_firebase["lookups"] == [email]
-    assert demo_firebase["mints"] == [uid]
+    assert response.json() == {"id_token": f"id-token-{uid}", "refresh_token": f"refresh-token-{uid}",
+                               "expires_in": 3600, "local_id": uid, "email": email}
+    assert demo_firebase["sign_ins"] == [email]
     assert response.headers["cache-control"] == "no-store, private"
     assert response.headers["pragma"] == "no-cache"
 
@@ -134,29 +131,29 @@ def test_demo_session_rejects_missing_invalid_or_repeated_slot_without_fallback(
     assert client.post("/api/v1/demo/session", headers=headers, json={}).status_code == 422
     assert client.post("/api/v1/demo/session", headers=headers, json={"tenant_slot": "C"}).status_code == 422
     assert client.post("/api/v1/demo/session", headers=headers, json={"tenant_slot": "A", "email": "evil"}).status_code == 422
-    assert demo_firebase["lookups"] == []
-    assert demo_firebase["mints"] == []
+    assert demo_firebase["sign_ins"] == []
+    assert demo_firebase["sign_ins"] == []
 
 
 def test_demo_session_requires_exact_allowlisted_origin(demo_db, demo_firebase):
     assert TestClient(app).post("/api/v1/demo/session", json={"tenant_slot": "A"}).status_code == 403
     assert post(headers={"Origin": "https://evil.example.test"}).status_code == 403
     assert post(headers={"Origin": "https://demo.example.test.evil.invalid"}).status_code == 403
-    assert demo_firebase["lookups"] == []
+    assert demo_firebase["sign_ins"] == []
 
 
 def test_demo_session_uses_shared_origin_policy_without_legacy_environment_config(demo_db, demo_firebase, monkeypatch):
     monkeypatch.delenv("DEMO_LOGIN_ALLOWED_ORIGINS", raising=False)
     assert post("A").status_code == 200
-    assert demo_firebase["lookups"] == ["tenant-a@example.invalid"]
-    assert demo_firebase["mints"] == ["uid-a"]
+    assert demo_firebase["sign_ins"] == ["tenant-a@example.invalid"]
+    assert demo_firebase["sign_ins"] == ["tenant-a@example.invalid"]
 
     # A legacy wildcard value must not widen or replace the shared exact-origin policy.
     monkeypatch.setenv("DEMO_LOGIN_ALLOWED_ORIGINS", "*")
     assert post("B").status_code == 200
     denied = post(headers={"Origin": "https://evil.example.test"})
     assert denied.status_code == 403
-    assert demo_firebase["lookups"] == ["tenant-a@example.invalid", "tenant-b@example.invalid"]
+    assert demo_firebase["sign_ins"] == ["tenant-a@example.invalid", "tenant-b@example.invalid"]
 
 
 def test_demo_session_rejects_super_admin_and_delegated_platform_roles(demo_db, demo_firebase, monkeypatch):
@@ -170,7 +167,7 @@ def test_demo_session_rejects_super_admin_and_delegated_platform_roles(demo_db, 
         ))
         session.commit()
     assert post("A").status_code == 403
-    assert demo_firebase["mints"] == []
+    assert demo_firebase["sign_ins"] == []
 
 
 def test_demo_session_rejects_extra_membership_and_wrong_workspace_mapping(demo_db, demo_firebase, monkeypatch):
@@ -181,7 +178,7 @@ def test_demo_session_rejects_extra_membership_and_wrong_workspace_mapping(demo_
         ))
         session.commit()
     assert post("A").status_code == 403
-    assert demo_firebase["mints"] == []
+    assert demo_firebase["sign_ins"] == []
 
 
 def test_demo_session_rejects_duplicate_slot_identity_or_workspace(demo_db, demo_firebase, monkeypatch):
@@ -190,8 +187,8 @@ def test_demo_session_rejects_duplicate_slot_identity_or_workspace(demo_db, demo
     monkeypatch.setenv("DEMO_TENANT_B_EMAIL", "tenant-b@example.invalid")
     monkeypatch.setenv("DEMO_TENANT_B_BUSINESS_ID", str(demo_db["business_a"]))
     assert post("B").status_code == 503
-    assert demo_firebase["lookups"] == []
-    assert demo_firebase["mints"] == []
+    assert demo_firebase["sign_ins"] == []
+    assert demo_firebase["sign_ins"] == []
 
 
 def test_demo_session_rejects_inactive_workspace(demo_db, demo_firebase):
@@ -200,7 +197,7 @@ def test_demo_session_rejects_inactive_workspace(demo_db, demo_firebase):
         business.is_active = False
         session.commit()
     assert post("A").status_code == 403
-    assert demo_firebase["mints"] == []
+    assert demo_firebase["sign_ins"] == []
 
 
 def test_demo_session_rate_limit_and_fail_closed_store(demo_db, demo_firebase, monkeypatch):
@@ -211,7 +208,7 @@ def test_demo_session_rate_limit_and_fail_closed_store(demo_db, demo_firebase, m
     limited = client.post("/api/v1/demo/session", json={"tenant_slot": "A"}, headers=headers)
     assert limited.status_code == 429
     assert 1 <= int(limited.headers["retry-after"]) <= 60
-    assert demo_firebase["lookups"] == ["tenant-a@example.invalid"]
+    assert demo_firebase["sign_ins"] == ["tenant-a@example.invalid"]
 
 
 def test_demo_rate_limit_fails_closed_when_store_is_missing(demo_db, demo_firebase):
@@ -220,7 +217,7 @@ def test_demo_rate_limit_fails_closed_when_store_is_missing(demo_db, demo_fireba
     app.state.session_factory = sessionmaker(bind=engine)
     try:
         assert post().status_code == 503
-        assert demo_firebase["lookups"] == []
+        assert demo_firebase["sign_ins"] == []
     finally:
         # TestClient lifespan shutdown may remove the runtime-owned factory.
         # Restore the enclosing fixture's factory explicitly before its
