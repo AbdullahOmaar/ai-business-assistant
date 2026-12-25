@@ -1,3 +1,97 @@
+# EXEC-PULSE-20261226-0138B — exact-head deployment identity / origin, LKG, rollback and ACC checkpoint
+
+**Superseding checkpoint for this evidence ledger.** This section supersedes the earlier “fresh Verify required” status below; earlier SHA-specific entries are retained as historical evidence and must not be re-used as current-head evidence.
+
+## Control-plane and exact-head Verify
+
+- Repository: `AbdullahOmaar/ai-business-assistant`.
+- PR #568: **OPEN / DRAFT / UNMERGED**, branch `aiba/plat-02-trial-01`; exact pre-batch head `f814fb67cdae41d83df9f7c27864cfcb6de394e7`.
+- Verify run [51865327092](https://github.com/AbdullahOmaar/ai-business-assistant/actions/runs/51865327092): **COMPLETED / SUCCESS — 13/13 jobs**, including `backend-accounting`, `authenticated-api-smoke`, `secrets-scan`, and `all-checks-passed`. This result applies to `f814fb67cdae41d83df9f7c27864cfcb6de394e7` only.
+- Backend regression job [160349769479](https://github.com/AbdullahOmaar/ai-business-assistant/actions/runs/51865327092/job/160349769479): **1,742 passed, 2 skipped, 56 warnings**.
+- Frontend unit job [160349769241](https://github.com/AbdullahOmaar/ai-business-assistant/actions/runs/51865327092/job/160349769241): **1,035 passed**. The job runs `node --experimental-strip-types --test src/app/*.spec.ts scripts/*.spec.mjs`, which includes `scripts/runtime-config-env.spec.mjs`.
+- Authenticated API smoke job [160349769340](https://github.com/AbdullahOmaar/ai-business-assistant/actions/runs/51865327092/job/160349769340): terminal result **PASS**. Its summary records exact candidate API SHA/readiness, unauthenticated denial, two synthetic identities/workspaces, bidirectional cross-tenant workspace denial, exact-origin CORS positive preflight/GET and lookalike-origin rejection, EGP draft create/edit/reload, invoice audit events, and cross-tenant invoice/workspace/audit denial.
+- **Important Demo-bootstrap limitation:** the same smoke log records `isolated_demo_seed_failed` with stage `environment_validation`, reason `database_url_target_mismatch`; the application consequently kept Demo sessions disabled. The smoke's synthetic CI identity/workspace checks are not proof that a deployed isolated Demo is provisioned or safe for sign-in. No live demo session was created.
+- Migration-bearing CI steps used disposable GitHub Actions PostgreSQL service containers only. No persistent/shared/production database was migrated.
+
+## (a) Deployment identity + exact-origin CSP/CORS evidence closure
+
+**Disposition: REPOSITORY + CI POLICY EVIDENCE CLOSED; DEPLOYED IDENTITY / PUBLISHED-HEADER ACCEPTANCE STILL BLOCKED.**
+
+### Source and CI evidence
+
+- Shared policy: `backend/app/origin-policy.json`. Demo/Preview API and Web entries are individually enumerated HTTPS origins; `connectSrcStatic` entries are individually enumerated HTTPS origins. No wildcard entry is present.
+- API CORS implementation: `backend/app/cors.py`. It rejects wildcard and non-exact origins, requires HTTPS for non-local origins, requires an explicit deployment mode in deployed Preview/Production contexts, and limits Demo CORS to the shared exact Web-origin list. Production requires one exact custom Web origin.
+- Backend policy tests: `backend/tests/test_cors_origin_policy.py`. They exercise exact-origin preflight and GET allow responses, unlisted/lookalike negative controls, wildcard policy rejection, exact custom Production origin validation, and fail-closed behavior when Production mode is missing. The full backend regression suite passed on the exact SHA above.
+- Frontend policy/CSP tests: `frontend/scripts/runtime-config-env.spec.mjs`. They compare Vercel and Cloudflare static `connect-src` values against the same shared exact allowlist, require exact HTTPS origins, and reject wildcard/unlisted/lookalike/path/query/credential-bearing origins. The full frontend suite (which includes `scripts/*.spec.mjs`) passed 1,035/1,035 on the exact SHA above.
+- Read-only deployed acceptance procedure: `docs/DEPLOYMENT_IDENTITY_ACCEPTANCE.md`. It defines provider SHA/URL correlation, API GET checks (`/health`, `/readyz`, `/version`), Web runtime-config/build identity, and positive/negative deployed CORS checks without credentials or mutation.
+
+### Boundary: not deployed acceptance
+
+- Provider-correlated deployment ID + immutable URL + full 40-character SHA for both surfaces: **NOT VERIFIED**.
+- Cloudflare Pages: **FAILED** (reported for this checkpoint); provider log/root cause remains **UNKNOWN**. No retry, redeploy, or settings change.
+- Semaphore: **FAILURE** (last reported status); provider task/log root cause remains **UNKNOWN**. No retry or settings change.
+- Effective deployed CSP response headers and browser-enforced `connect-src`: **NOT VERIFIED**.
+- Live API CORS positive and negative probes against the deployed candidate: **NOT RUN**.
+- Live API `/health`, `/readyz`, `/version` identity correlated to a provider deployment: **NOT VERIFIED**.
+- Web canonical HTTP 200 + served build fingerprint correlated to the same intended release: **NOT VERIFIED**.
+- The CI smoke's readiness result is CI-only and does not override the Demo bootstrap failure or prove deployed identity.
+
+**Conclusion:** exact-origin policy and source-level CSP/CORS consistency are covered by passing exact-head CI. The deployed identity and published CSP/CORS acceptance rows remain BLOCKED/NOT VERIFIED. No wildcard or broader origin was added.
+
+## (b) API/Web LKG and rollback readiness audit — template/readiness only
+
+Canonical criteria: `docs/ROLLBACK_RUNBOOK.md`, section “Known-good deployment (LKG) selection and evidence contract”; rollback is independently evaluated per surface.
+
+| Required evidence | API | Web |
+|---|---|---|
+| Provider deployment ID | NOT VERIFIED | NOT VERIFIED |
+| Immutable canonical deployment URL | NOT VERIFIED | NOT VERIFIED |
+| Surface / environment / branch | NOT VERIFIED | NOT VERIFIED |
+| Full 40-character source SHA | NOT VERIFIED | NOT VERIFIED |
+| Successful terminal provider deployment status | NOT VERIFIED | NOT VERIFIED |
+| Prior Owner acceptance of that exact SHA on same surface/environment (reference + timestamp) | NOT VERIFIED | NOT VERIFIED |
+| Live runtime identity / health / readiness / version | NOT VERIFIED | N/A |
+| Canonical HTTP 200 + served build fingerprint matching full SHA | N/A | NOT VERIFIED |
+| Compatibility / unresolved-incident review | NOT VERIFIED | NOT VERIFIED |
+| Read-only confirmation exact recovery target is still available | NOT VERIFIED | NOT VERIFIED |
+| LKG verdict | **NOT VERIFIED AS LKG** | **NOT VERIFIED AS LKG** |
+
+A green Verify run, a provider “Ready” label, a recent deployment, or a version string alone does not qualify an LKG. The exact full SHA must have prior Owner acceptance on the same surface/environment and all applicable runtime, compatibility, and recovery-target evidence must be present. Neither surface meets that standard at this checkpoint.
+
+**Rollback readiness:** the existing runbook's decision/audit template remains the required record. No incident decision naming a surface and exact target was supplied; no LKG is qualified; no explicit rollback authorization exists. **Rollback NOT AUTHORIZED / NOT RUN.** No provider state change, rollback, redeploy, Alembic downgrade, database restore, or provider settings change was attempted. If future evidence is incomplete or identity/compatibility is ambiguous, stop.
+
+## (c) ACC ledger update
+
+**Aggregate remains: 0 PASS / 1 FAIL / 5 BLOCKED / 3 NOT RUN. Sprint 0 remains 0/10.** The exact-head CI results add evidence to the CI-only rows; they do not promote live acceptance.
+
+| Acceptance row | Status at this checkpoint | Evidence / boundary |
+|---|---|---|
+| TEN-01 automated synthetic tenant-isolation coverage | **PASS — CI slice only** | Exact-head backend regression + authenticated PostgreSQL smoke on `f814fb67cdae41d83df9f7c27864cfcb6de394e7`; synthetic identities/workspaces and bidirectional cross-tenant denial. Not live deployed A/B. |
+| Exact-origin CORS policy and static CSP consistency | **PASS — repository/CI only** | Shared exact-origin policy, backend positive/negative CORS tests, frontend Vercel/Cloudflare CSP comparison; exact-head Verify green. Published headers remain unverified. |
+| Deployment identity (API + Web) | **BLOCKED / NOT VERIFIED** | No provider-correlated immutable deployment IDs/URLs/full SHAs and matching live fingerprints for both surfaces. |
+| Authenticated visual acceptance 390×844 | **NOT RUN** | No authenticated isolated Demo session or qualifying deployment identity. |
+| Authenticated visual acceptance 1440×900 | **NOT RUN** | Same missing prerequisites; no matching same-deployment capture. |
+| Live Tenant A→B and B→A acceptance | **NOT RUN** | Demo bootstrap reports `database_url_target_mismatch`; Demo sessions remain disabled. |
+| Published CSP / deployed exact-origin CORS | **NOT VERIFIED** | Source and CI pass only; protected deployed response headers/browser behavior not inspected. |
+| API LKG | **NOT VERIFIED** | Required immutable identity, prior owner acceptance, runtime evidence, compatibility and recovery target incomplete. |
+| Web LKG | **NOT VERIFIED** | Required immutable identity, prior owner acceptance, live fingerprint, compatibility and recovery target incomplete. |
+| Rollback | **NOT RUN** | No qualified LKG or explicit Owner authorization for exact surface/target. |
+| Cloudflare Pages failure diagnosis | **FAIL / UNKNOWN** | Build failed; provider logs and first failing command/exit code unavailable. |
+| Semaphore failure diagnosis | **FAIL / UNKNOWN** | Provider task/log root cause unavailable. |
+
+The ledger's aggregate is intentionally retained exactly as directed: CI-only PASS rows do not change the aggregate while live deployment/visual/tenant/LKG acceptance is absent.
+
+## Non-actions and preserved invariants
+
+- Authenticated live Tenant A/B probes: **NOT RUN**. Authenticated 390×844 and 1440×900 captures: **NOT RUN**.
+- No payment, sign-in, public demo session, provider write, settings change, deploy, publish, merge, Ready transition, main write, force push, new branch/project, secret/credential exposure, or persistent database migration.
+- #563 remains OPEN / DRAFT / UNMERGED at frozen head `365e04dd1816a285bc2064d145c51d02e687231a`; untouched.
+- Trial remains dynamically admin-configured, default **14 days**, never 10.
+- WhatsApp service caps remain **300 / 1,000 / 2,000**; offer allowances **10 / 30 / 60**; prepaid top-up **100 units = 490 EGP / 30 SAR**. Marketing/offer messages remain prepaid and never unlimited.
+- No Cloudflare/Semaphore retry or settings change; causes remain UNKNOWN pending Owner read-only logs.
+
+---
+
 # TEN-01 / ACC / API-Web LKG and rollback evidence — 2026-12-26
 
 **Scope:** PR #568 documentation/evidence batch only. This record closes the automated synthetic tenant-isolation coverage slice (TEN-01) on the checked candidate while keeping all deployed/live acceptance gates separate. It does not authorize merge, Ready, deployment, provider changes, persistent-database migration, rollback, or production data access.
