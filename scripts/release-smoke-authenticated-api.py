@@ -26,6 +26,7 @@ from app.dependencies import get_principal
 from app.models import Base, PlatformPlan, PlatformPlanLimit
 from app.main import app
 from app.security import AuthenticatedPrincipal
+from app.cors import cors_settings
 
 
 def fail(message: str) -> None:
@@ -101,6 +102,48 @@ def main() -> None:
 
     try:
         with TestClient(app) as client:
+            # Exercise the application's installed CORS middleware in-process.
+            # These are synthetic CI origins, not proof of published provider headers.
+            allowed_origins = cors_settings()
+            if not allowed_origins:
+                fail("Candidate CORS policy returned no exact allowed origins.")
+            for allowed_origin in allowed_origins:
+                preflight = client.options(
+                    "/health",
+                    headers={
+                        "Origin": allowed_origin,
+                        "Access-Control-Request-Method": "GET",
+                        "Access-Control-Request-Headers": "content-type",
+                    },
+                )
+                if (
+                    preflight.status_code != 200
+                    or preflight.headers.get("access-control-allow-origin") != allowed_origin
+                ):
+                    fail("Exact allowed-origin preflight did not echo only its configured origin.")
+                actual = client.get("/health", headers={"Origin": allowed_origin})
+                if (
+                    actual.status_code != 200
+                    or actual.headers.get("access-control-allow-origin") != allowed_origin
+                ):
+                    fail("Exact allowed-origin health request was not readable by the allowed origin.")
+
+            allowed_host = allowed_origins[0].split("://", 1)[1]
+            rejected_origin = f"https://{allowed_host}.attacker.example"
+            rejected = client.options(
+                "/health",
+                headers={
+                    "Origin": rejected_origin,
+                    "Access-Control-Request-Method": "GET",
+                    "Access-Control-Request-Headers": "content-type",
+                },
+            )
+            if (
+                rejected.status_code != 400
+                or "access-control-allow-origin" in rejected.headers
+            ):
+                fail("Unlisted lookalike origin was not rejected without ACAO.")
+
             version = client.get("/version")
             if version.status_code != 200:
                 fail(f"Candidate /version returned HTTP {version.status_code}.")
@@ -314,6 +357,15 @@ def main() -> None:
             if foreign_workspace.status_code != 403:
                 fail(f"Cross-tenant workspace read returned HTTP {foreign_workspace.status_code}, expected 403.")
 
+            reverse_foreign_workspace = client.get(
+                f"/api/v1/businesses/{other_business_id}", headers=headers_owner
+            )
+            if reverse_foreign_workspace.status_code != 403:
+                fail(
+                    "Reverse cross-tenant workspace read returned "
+                    f"HTTP {reverse_foreign_workspace.status_code}, expected 403."
+                )
+
             denied_audit = client.get(
                 audit_url, headers=headers_other
             )
@@ -328,8 +380,10 @@ def main() -> None:
 
             print(
                 "PASS: exact candidate API SHA; readiness; unauthenticated denial; "
-                "two isolated identities/workspaces; EGP draft create/edit/reload; "
-                "invoice audit events; cross-tenant invoice/workspace/audit denial."
+                "two isolated identities/workspaces; bidirectional cross-tenant workspace denial; "
+                "exact-origin CORS positive preflight/GET and lookalike-origin rejection; "
+                "EGP draft create/edit/reload; invoice audit events; "
+                "cross-tenant invoice/workspace/audit denial."
             )
             print(
                 "All test data is confined to the disposable CI PostgreSQL service. "
