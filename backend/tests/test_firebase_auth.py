@@ -129,6 +129,11 @@ def test_demo_admin_only_operations_return_arabic_coming_soon(monkeypatch):
 def test_firebase_resolver_prefers_admin_sdk_and_keeps_revocation_check(monkeypatch):
     import firebase_admin.auth
 
+    # This unit test exercises the ordinary Admin verification path, not
+    # the public-demo identity policy. Keep inherited CI deployment mode
+    # from turning the synthetic claims into a demo-login check.
+    monkeypatch.setenv("AIBA_DEPLOYMENT_MODE", "production")
+    monkeypatch.delenv("DEMO_LOGIN_EMAIL", raising=False)
     monkeypatch.setenv("FIREBASE_PROJECT_ID", "test-project")
     monkeypatch.setattr(firebase_auth, "_firebase_app", lambda: object())
     calls = {}
