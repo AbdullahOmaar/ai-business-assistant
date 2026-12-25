@@ -132,6 +132,9 @@ async def configure_runtime() -> None:
             bind=engine, autoflush=False, expire_on_commit=False
         )
     configure_firebase_auth(app)
+    if os.getenv("AIBA_DEPLOYMENT_MODE", "").strip().lower() == "demo":
+        from app.demo_seed import seed_isolated_demo_tenants_on_startup
+        seed_isolated_demo_tenants_on_startup(app.state.session_factory)
     stop = asyncio.Event()
     queue_task = asyncio.create_task(serve_local_queue_forever(stop))
     app.state.durable_queue_stop = stop
