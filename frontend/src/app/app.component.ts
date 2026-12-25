@@ -277,7 +277,9 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
               <aba-mobile-app-header
                 [language]="language"
                 [appVersion]="appVersion"
-                [workspaceName]="business.name"
+                [workspaceName]="tenantWorkspaceName"
+                [brandMark]="tenantMarkText"
+                [showPlatformName]="tenantIdentity?.show_platform_name ?? true"
                 [businesses]="businesses"
                 [selectedBusinessId]="selectedBusinessId"
                 [pageTitle]="pageTitle"
