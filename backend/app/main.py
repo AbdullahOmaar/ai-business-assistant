@@ -140,14 +140,23 @@ async def configure_runtime() -> None:
         # Demo sessions remain disabled until the complete seed succeeds.
         app.state.demo_seed_ready = False
         try:
-            from app.demo_seed import seed_isolated_demo_tenants_on_startup
+            from app.demo_seed import DemoSeedError, seed_isolated_demo_tenants_on_startup
             session_factory = getattr(app.state, "session_factory", None)
             if session_factory is None:
-                raise RuntimeError("Isolated demo PostgreSQL session factory is unavailable.")
+                raise DemoSeedError(
+                    "postgres_session_factory",
+                    "session_factory_unavailable",
+                    "Isolated demo PostgreSQL session factory is unavailable.",
+                )
             seed_isolated_demo_tenants_on_startup(session_factory)
         except Exception as exc:
+            stage = getattr(exc, "stage", "startup_bootstrap")
+            reason_code = getattr(exc, "reason_code", "unexpected_bootstrap_error")
             logger.error(
-                "isolated_demo_seed_failed; demo sessions remain disabled (error_type=%s)",
+                "isolated_demo_seed_failed; demo sessions remain disabled "
+                "(stage=%s reason_code=%s error_type=%s)",
+                stage,
+                reason_code,
                 type(exc).__name__,
             )
         else:

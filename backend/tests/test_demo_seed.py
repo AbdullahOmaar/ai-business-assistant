@@ -6,7 +6,7 @@ from sqlalchemy import create_engine, select, func
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.demo_seed import seed_isolated_demo_tenants
+from app.demo_seed import DemoSeedError, seed_isolated_demo_tenants
 from app.models import Base, Business, BusinessMembership, PlatformRoleGrant
 
 HOST = "ep-twilight-wind-bhe7oehr-pooler.c-10.eu-central-1.aws.neon.tech"
@@ -72,6 +72,37 @@ def test_seed_is_idempotent_across_restarts_and_keeps_tenants_separate(seed_cont
         assert memberships[1].business_id == BUSINESS_B
         assert memberships[1].user_subject == "firebase:ai-business-assistant-48eb9:firebase-uid-b"
         assert memberships[0].business_id != memberships[1].business_id
+
+
+def test_seed_reports_missing_firebase_web_api_key_stage_without_values(seed_context):
+    factory, _, env, _, lookup = seed_context
+    env.pop("FIREBASE_WEB_API_KEY")
+    env.pop("AIBA_RUNTIME_FIREBASE_API_KEY", None)
+
+    with pytest.raises(DemoSeedError) as failure:
+        seed_isolated_demo_tenants(factory, env=env, lookup_user=lookup)
+
+    assert failure.value.stage == "firebase_api_key_config"
+    assert failure.value.reason_code == "firebase_web_api_key_missing"
+    assert "synthetic-public-web-api-key" not in str(failure.value)
+
+
+def test_seed_reports_exact_tenant_identity_stage_without_provider_details(seed_context, caplog):
+    factory, _, env, _, _ = seed_context
+
+    def failed_b(email, password):
+        if email == EMAIL_B:
+            raise RuntimeError("provider response included synthetic-password-b and token-value")
+        return SimpleNamespace(uid="firebase-uid-a", email=EMAIL_A, id_token="id-token-a",
+                               refresh_token="refresh-a", expires_in=3600)
+
+    with pytest.raises(DemoSeedError) as failure:
+        seed_isolated_demo_tenants(factory, env=env, lookup_user=failed_b)
+
+    assert failure.value.stage == "firebase_identity_b"
+    assert failure.value.reason_code == "identity_sign_in_failed"
+    assert "synthetic-password-b" not in caplog.text
+    assert "token-value" not in caplog.text
 
 
 def test_seed_fails_closed_when_firebase_identity_is_missing_without_partial_rows(seed_context):

@@ -1,6 +1,7 @@
 """Fail-closed, idempotent bootstrap for the isolated Neon demo only."""
 from __future__ import annotations
 
+import logging
 import os
 from types import SimpleNamespace
 
@@ -11,6 +12,21 @@ from sqlalchemy import select, text
 from sqlalchemy.engine import make_url
 
 from app.models import Business, BusinessMembership, MembershipRole, PlatformRoleGrant
+
+logger = logging.getLogger(__name__)
+
+
+class DemoSeedError(RuntimeError):
+    """Structured bootstrap failure with safe stage metadata only."""
+
+    def __init__(self, stage: str, reason_code: str, message: str):
+        super().__init__(message)
+        self.stage = stage
+        self.reason_code = reason_code
+
+
+def _stage_started(stage: str) -> None:
+    logger.info("isolated_demo_seed_stage_started stage=%s", stage)
 
 _DEMO_DATABASE_HOST = "ep-twilight-wind-bhe7oehr-pooler.c-10.eu-central-1.aws.neon.tech"
 _DEMO_DATABASE_NAME = "neondb"
@@ -136,32 +152,68 @@ def seed_isolated_demo_tenants(
     runtime_env = dict(os.environ if env is None else env)
     if runtime_env.get("AIBA_DEPLOYMENT_MODE", "").strip().lower() != "demo":
         return
-    _require_isolated_demo_environment(runtime_env)
-    api_key = _firebase_web_api_key(runtime_env)
+
+    stage = "environment_validation"
+    _stage_started(stage)
+    try:
+        _require_isolated_demo_environment(runtime_env)
+    except Exception as exc:
+        message = str(exc)
+        if "VERCEL_ENV" in message:
+            reason = "vercel_environment_mismatch"
+        elif "AIBA_DEPLOYMENT_MODE" in message:
+            reason = "deployment_mode_mismatch"
+        elif "allowlist" in message:
+            reason = "database_allowlist_mismatch"
+        elif "DATABASE_URL is not" in message or "connection is not configured" in message:
+            reason = "database_url_missing"
+        elif "connection is invalid" in message:
+            reason = "database_url_invalid"
+        elif "DATABASE_URL" in message:
+            reason = "database_url_target_mismatch"
+        elif "Firebase project" in message:
+            reason = "firebase_project_mismatch"
+        elif "Tenant A" in message or "Tenant B" in message:
+            reason = "tenant_environment_mismatch"
+        else:
+            reason = "environment_validation_failed"
+        raise DemoSeedError(stage, reason, message) from exc
+
+    stage = "firebase_api_key_config"
+    _stage_started(stage)
+    try:
+        api_key = _firebase_web_api_key(runtime_env)
+    except Exception as exc:
+        raise DemoSeedError(stage, "firebase_web_api_key_missing", "Firebase Web API key is not configured.") from exc
     if lookup_user is None:
         lookup_user = lambda email, password: sign_in_demo_identity(email, password, api_key=api_key)
 
     project_id = runtime_env["FIREBASE_PROJECT_ID"].strip()
     resolved = []
     for tenant in _TENANTS:
+        slot = tenant["slot"]
+        stage = f"firebase_identity_{slot.lower()}"
+        _stage_started(stage)
         try:
-            password = runtime_env.get(f"DEMO_TENANT_{tenant['slot']}_PASSWORD", "")
+            password = runtime_env.get(f"DEMO_TENANT_{slot}_PASSWORD", "")
             if not password:
                 raise RuntimeError("Synthetic demo password is not configured.")
             user = lookup_user(tenant["email"], password)
         except Exception as exc:
-            raise RuntimeError(f"Firebase demo identity {tenant['slot']} is missing or unavailable.") from exc
+            raise DemoSeedError(stage, "identity_sign_in_failed", f"Firebase demo identity {slot} is missing or unavailable.") from exc
         if (
             not getattr(user, "uid", None)
             or getattr(user, "email", None) != tenant["email"]
             or not getattr(user, "id_token", None)
             or not getattr(user, "refresh_token", None)
         ):
-            raise RuntimeError(f"Firebase demo identity {tenant['slot']} is missing or conflicting.")
+            raise DemoSeedError(stage, "identity_response_invalid", f"Firebase demo identity {slot} is missing or conflicting.")
         resolved.append((tenant, user.uid, _firebase_subject(user.uid, project_id)))
 
+    stage = "identity_security_validation"
+    _stage_started(stage)
     if resolved[0][1] == resolved[1][1] or resolved[0][2] == resolved[1][2]:
-        raise RuntimeError("Tenant A and Tenant B must resolve to distinct Firebase identities.")
+        raise DemoSeedError(stage, "tenant_identities_not_distinct", "Tenant A and Tenant B must resolve to distinct Firebase identities.")
 
     configured_admins = {
         item.strip()
@@ -170,73 +222,90 @@ def seed_isolated_demo_tenants(
     }
     for tenant, uid, subject in resolved:
         if uid in configured_admins or subject in configured_admins:
-            raise RuntimeError(f"Demo Tenant {tenant['slot']} is configured as a platform administrator.")
+            raise DemoSeedError(stage, "demo_identity_is_platform_admin", f"Demo Tenant {tenant['slot']} is configured as a platform administrator.")
 
-    with session_factory() as session:
-        with session.begin():
-            if session.bind.dialect.name == "postgresql":
-                session.execute(text("SELECT pg_advisory_xact_lock(734820251226)"))
+    stage = "database_seed_transaction"
+    _stage_started(stage)
+    try:
+        with session_factory() as session:
+            with session.begin():
+                if session.bind.dialect.name == "postgresql":
+                    session.execute(text("SELECT pg_advisory_xact_lock(734820251226)"))
 
-            # Validate every existing identity/workspace before inserting any row.
-            for tenant, uid, subject in resolved:
-                if session.scalar(select(PlatformRoleGrant.id).where(
-                    PlatformRoleGrant.user_subject == subject,
-                    PlatformRoleGrant.is_active.is_(True),
-                ).limit(1)) is not None:
-                    raise RuntimeError(f"Demo Tenant {tenant['slot']} has an active delegated platform role.")
+                # Validate every existing identity/workspace before inserting any row.
+                for tenant, uid, subject in resolved:
+                    if session.scalar(select(PlatformRoleGrant.id).where(
+                        PlatformRoleGrant.user_subject == subject,
+                        PlatformRoleGrant.is_active.is_(True),
+                    ).limit(1)) is not None:
+                        raise RuntimeError(f"Demo Tenant {tenant['slot']} has an active delegated platform role.")
 
-                business = session.get(Business, tenant["business_id"])
-                if business is not None and (
-                    business.name != tenant["name"]
-                    or business.currency_code != "EGP"
-                    or business.locale != "ar"
-                    or business.timezone != "Africa/Cairo"
-                    or not business.is_active
-                ):
-                    raise RuntimeError(f"Reserved Demo Tenant {tenant['slot']} workspace ID is occupied or inactive.")
+                    business = session.get(Business, tenant["business_id"])
+                    if business is not None and (
+                        business.name != tenant["name"]
+                        or business.currency_code != "EGP"
+                        or business.locale != "ar"
+                        or business.timezone != "Africa/Cairo"
+                        or not business.is_active
+                    ):
+                        raise RuntimeError(f"Reserved Demo Tenant {tenant['slot']} workspace ID is occupied or inactive.")
 
-                identity_memberships = session.scalars(select(BusinessMembership).where(
-                    BusinessMembership.user_subject == subject,
-                )).all()
-                if identity_memberships and (
-                    len(identity_memberships) != 1
-                    or identity_memberships[0].business_id != tenant["business_id"]
-                    or identity_memberships[0].role != MembershipRole.OWNER
-                ):
-                    raise RuntimeError(f"Demo Tenant {tenant['slot']} identity has a conflicting workspace membership.")
-
-                if business is not None:
-                    workspace_memberships = session.scalars(select(BusinessMembership).where(
-                        BusinessMembership.business_id == tenant["business_id"],
+                    identity_memberships = session.scalars(select(BusinessMembership).where(
+                        BusinessMembership.user_subject == subject,
                     )).all()
-                    if any(member.user_subject != subject for member in workspace_memberships):
-                        raise RuntimeError(f"Reserved Demo Tenant {tenant['slot']} workspace has an unexpected member.")
+                    if identity_memberships and (
+                        len(identity_memberships) != 1
+                        or identity_memberships[0].business_id != tenant["business_id"]
+                        or identity_memberships[0].role != MembershipRole.OWNER
+                    ):
+                        raise RuntimeError(f"Demo Tenant {tenant['slot']} identity has a conflicting workspace membership.")
 
-            for tenant, uid, subject in resolved:
-                business = session.get(Business, tenant["business_id"])
-                if business is None:
-                    business = Business(
-                        id=tenant["business_id"],
-                        name=tenant["name"],
-                        currency_code="EGP",
-                        locale="ar",
-                        timezone="Africa/Cairo",
-                        is_active=True,
-                    )
-                    session.add(business)
-                    session.flush()
+                    if business is not None:
+                        workspace_memberships = session.scalars(select(BusinessMembership).where(
+                            BusinessMembership.business_id == tenant["business_id"],
+                        )).all()
+                        if any(member.user_subject != subject for member in workspace_memberships):
+                            raise RuntimeError(f"Reserved Demo Tenant {tenant['slot']} workspace has an unexpected member.")
 
-                membership = session.scalar(select(BusinessMembership).where(
-                    BusinessMembership.user_subject == subject,
-                ))
-                if membership is None:
-                    session.add(BusinessMembership(
-                        id=uuid5(NAMESPACE_URL, f"aiba:isolated-demo:membership:{tenant['slot']}:v1"),
-                        business_id=tenant["business_id"],
-                        user_subject=subject,
-                        role=MembershipRole.OWNER,
+                for tenant, uid, subject in resolved:
+                    business = session.get(Business, tenant["business_id"])
+                    if business is None:
+                        business = Business(
+                            id=tenant["business_id"],
+                            name=tenant["name"],
+                            currency_code="EGP",
+                            locale="ar",
+                            timezone="Africa/Cairo",
+                            is_active=True,
+                        )
+                        session.add(business)
+                        session.flush()
+
+                    membership = session.scalar(select(BusinessMembership).where(
+                        BusinessMembership.user_subject == subject,
                     ))
-            session.flush()
+                    if membership is None:
+                        session.add(BusinessMembership(
+                            id=uuid5(NAMESPACE_URL, f"aiba:isolated-demo:membership:{tenant['slot']}:v1"),
+                            business_id=tenant["business_id"],
+                            user_subject=subject,
+                            role=MembershipRole.OWNER,
+                        ))
+                session.flush()
+    except DemoSeedError:
+        raise
+    except Exception as exc:
+        safe_message = str(exc)
+        if "delegated platform role" in safe_message:
+            reason = "delegated_platform_role_detected"
+        elif "workspace" in safe_message or "membership" in safe_message or "platform administrator" in safe_message:
+            reason = "tenant_isolation_validation_failed"
+        else:
+            reason = "database_seed_transaction_failed"
+        public_message = safe_message if isinstance(exc, RuntimeError) else "Isolated demo database seed transaction failed."
+        raise DemoSeedError(stage, reason, public_message) from exc
+
+    logger.info("isolated_demo_seed_stage_succeeded stage=%s", stage)
 
 
 def seed_isolated_demo_tenants_on_startup(session_factory) -> None:
