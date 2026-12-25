@@ -440,7 +440,8 @@ export class ApiService {
     return await response.json() as ReleaseInfo;
   }
 
-  async createDemoSession(): Promise<{ custom_token: string }> {
+  async createDemoSession(tenantSlot: 'A' | 'B'): Promise<{ custom_token: string }> {
+    if (tenantSlot !== 'A' && tenantSlot !== 'B') throw new Error('Choose an isolated demo workspace.');
     const config = await this.auth.getRuntimeConfig();
     const base = (config.apiBaseUrl || '').trim().replace(/\/$/, '');
     if (!base || base.includes('YOUR-BACKEND')) throw new Error('The backend URL is not configured.');
@@ -449,7 +450,8 @@ export class ApiService {
     try {
       const response = await fetch(base + '/api/v1/demo/session', {
         method: 'POST',
-        headers: { 'Accept': 'application/json' },
+        headers: { 'Accept': 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tenant_slot: tenantSlot }),
         cache: 'no-store',
         signal: controller.signal,
       });

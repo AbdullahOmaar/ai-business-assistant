@@ -16,16 +16,17 @@ test('login offers a localized public demo action only outside sign-up mode', ()
   assert.match(authScreen, /demo\.login\.note/);
 });
 
-test('demo login prefers configured public synthetic credentials and preserves custom-token fallback', () => {
-  assert.match(app, /config\.demo\?\.email && config\.demo\.password/);
-  assert.match(app, /this\.auth\.signIn\(config\.demo\.email, config\.demo\.password\)/);
-  assert.match(app, /this\.api\.createDemoSession\(\)/);
-  assert.match(app, /this\.auth\.signInWithCustomToken\(\(await this\.api\.createDemoSession\(\)\)\.custom_token\)/);
-  assert.match(auth, /signIn\(email: string, password: string\)/);
-  assert.match(auth, /auth\.signInWithEmailAndPassword/);
+test('demo login requires explicit A/B slot and never falls back to shared credentials', () => {
+  assert.match(app, /selectedDemoTenantSlot\(\): 'A' \| 'B'/);
+  assert.match(app, /getAll\('demoTenant'\)/);
+  assert.match(app, /values\.length !== 1/);
+  assert.match(app, /this\.api\.createDemoSession\(slot\)/);
+  assert.doesNotMatch(app, /config\.demo\?\.email|config\.demo\.password/);
   assert.match(auth, /signInWithCustomToken\(customToken: string\)/);
   assert.match(auth, /auth\.signInWithCustomToken/);
-  assert.match(api, /\/api\/v1\/demo\/session/);
+  assert.match(api, /createDemoSession\(tenantSlot: 'A' \| 'B'\)/);
+  assert.match(api, /JSON\.stringify\(\{ tenant_slot: tenantSlot \}\)/);
+  assert.match(api, /cache: 'no-store'/);
   assert.doesNotMatch(app + auth + api, /admin@demo-aiba\.test|N8v!q4L/);
 });
 

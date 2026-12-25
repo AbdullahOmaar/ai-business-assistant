@@ -2047,15 +2047,21 @@ export class AppComponent implements OnInit, OnDestroy {
     }
   }
 
-  // Prefer direct Firebase email/password sign-in when public credentials
-  // for the isolated synthetic demo account are configured. These values are
-  // public by design and must never identify a real user or privileged account.
-  // Otherwise preserve the existing server-minted custom-token flow.
+  // URL selects only a fixed server-side slot; invalid or absent values never
+  // fall back to the former shared identity.
+  private selectedDemoTenantSlot(): 'A' | 'B' {
+    const values = new URLSearchParams(window.location.search).getAll('demoTenant');
+    if (values.length !== 1 || (values[0] !== 'A' && values[0] !== 'B')) {
+      throw new Error('Open the demo using an approved Tenant A or Tenant B link.');
+    }
+    return values[0];
+  }
+
   private async runDemoLogin(): Promise<void> {
-    const config = await this.auth.getRuntimeConfig();
-    const user = config.demo?.email && config.demo.password
-      ? await this.auth.signIn(config.demo.email, config.demo.password)
-      : await this.auth.signInWithCustomToken((await this.api.createDemoSession()).custom_token);
+    const slot = this.selectedDemoTenantSlot();
+    const user = await this.auth.signInWithCustomToken(
+      (await this.api.createDemoSession(slot)).custom_token,
+    );
     this.currentAuthUid = user.uid;
     this.currentAuthEmail = user.email ?? null;
     this.signedIn = true;
