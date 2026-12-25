@@ -32,6 +32,12 @@ def _platform_plan_schema_available(session: Session) -> bool:
 
 
 
+def require_platform_plan_schema(session: Session) -> None:
+    """Raise when the plan catalogue schema is unavailable; callers must fail closed."""
+    if not _platform_plan_schema_available(session):
+        raise RuntimeError("Platform plan schema is unavailable; WhatsApp sending is disabled.")
+
+
 def current_plan_assignment(session: Session, *, business_id: UUID) -> PlatformPlanAssignment | None:
     """Return the current assignment record, including paused/expired states."""
     if not _platform_plan_schema_available(session):
