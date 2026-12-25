@@ -2,12 +2,14 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { assertSkipWriteFlag, getApiDeploymentMode, guardReadOnlyRoute, isIsolatedDemoAuthorized, isolatedDemoGateReason, recordBrowserStepsNotRun, readOnlyGet, runIsolatedDemoBrowser } from '../scripts/preview-readonly-policy.mjs';
 import { ORIGIN_POLICY } from '../scripts/runtime-config-env.mjs';
+import { fetchCloudflarePreviewDeploymentSha } from '../scripts/isolated-demo-acceptance.mjs';
 
 const webOrigin = (process.env.AIBA_PREVIEW_WEB_URL || '').trim();
 const apiOrigin = (process.env.AIBA_PREVIEW_API_URL || '').trim();
-const expectedCommit = (process.env.AIBA_EXPECTED_COMMIT || '').trim().slice(0, 12);
+const expectedCommitFull = (process.env.AIBA_EXPECTED_COMMIT || '').trim();
+const expectedCommit = expectedCommitFull.slice(0, 12);
 assertSkipWriteFlag(process.argv);
-if (!/^[a-f0-9]{12}$/.test(expectedCommit)) throw new Error('AIBA_EXPECTED_COMMIT must identify the exact PR head.');
+if (!/^[a-f0-9]{40}$/.test(expectedCommitFull)) throw new Error('AIBA_EXPECTED_COMMIT must be the full exact 40-character PR head SHA.');
 for (const [label, value, allowed] of [
   ['web', webOrigin, ORIGIN_POLICY.demoPreview.webOrigins],
   ['API', apiOrigin, ORIGIN_POLICY.demoPreview.apiOrigins],
@@ -23,11 +25,27 @@ const out = 'artifacts/preview-readonly';
 await mkdir(out, { recursive: true });
 const failures = [];
 const getRequests = [];
+let cloudflareDeployment = null;
+try {
+  cloudflareDeployment = await fetchCloudflarePreviewDeploymentSha({
+    accountId: process.env.CF_ACCOUNT_ID,
+    projectName: process.env.CF_PAGES_PROJECT_NAME,
+    apiToken: process.env.CLOUDFLARE_API_TOKEN,
+    expectedCommit: expectedCommitFull,
+  });
+  if (cloudflareDeployment.sha !== expectedCommitFull) throw new Error('Cloudflare Pages deployment full SHA does not match the expected PR head.');
+} catch (error) {
+  failures.push(`Cloudflare deployment metadata: ${String(error)}`);
+}
 const apiChecks = [];
 const evidence = {
   mode: 'read-only PR Preview acceptance',
   skipWrite: true,
   expectedCommit,
+  expectedCommitFull,
+  cloudflareDeploymentSha: cloudflareDeployment?.sha || 'UNVERIFIED',
+  cloudflareDeploymentId: cloudflareDeployment?.deploymentId || 'UNVERIFIED',
+  cloudflareDeploymentUrl: cloudflareDeployment?.deploymentUrl || 'UNVERIFIED',
   webOrigin,
   apiOrigin,
   enforcedCsp: 'NOT RUN',
@@ -96,7 +114,8 @@ try {
 await writeFile(`${out}/csp-diagnostic.json`, JSON.stringify({
   ...cspDiagnostic,
   responseMetadata,
-  deploymentSha: 'UNVERIFIED — Pages deployment metadata is not available to this workflow.',
+  deploymentSha: cloudflareDeployment?.sha || 'UNVERIFIED',
+  deploymentId: cloudflareDeployment?.deploymentId || 'UNVERIFIED',
 }, null, 2));
 
 try {
@@ -119,7 +138,10 @@ for (const path of ['/health', '/readyz', '/version']) {
     if (path === '/version') apiDeploymentMode = getApiDeploymentMode(body);
     if (path === '/health' && body.status !== 'ok') throw new Error('health status is not ok');
     if (path === '/readyz' && body.status !== 'ready') throw new Error('readyz status is not ready');
-    if (path === '/version' && apiDeploymentMode !== 'demo') throw new Error('API deploymentMode is not explicitly demo');
+    if (path === '/version') {
+      if (apiDeploymentMode !== 'demo') throw new Error('API deploymentMode is not explicitly demo');
+      if (body.commit !== expectedCommit) throw new Error(`API /version commit ${String(body.commit || 'missing')} does not match expected ${expectedCommit}.`);
+    }
   } catch (error) {
     apiChecks.push({ path, status: 'NOT VERIFIED', error: String(error) });
     failures.push(`API ${path}: ${String(error)}`);
@@ -162,6 +184,30 @@ const browserRun = await runIsolatedDemoBrowser(isolatedDemoSignal, apiDeploymen
         evidence.browserCors = `FAIL: ${String(error)}`;
         failures.push(evidence.browserCors);
       }
+      try {
+        const deniedPage = await browser.newPage({ viewport: { width: 390, height: 844 } });
+        await deniedPage.route('https://cors-reject.invalid/**', route => route.fulfill({
+          status: 200, contentType: 'text/html', body: '<!doctype html><title>Disallowed CORS origin probe</title>',
+        }));
+        await deniedPage.route('**/*', route => guardReadOnlyRoute(route, evidence, { apiOrigin }));
+        await deniedPage.goto('https://cors-reject.invalid/', { waitUntil: 'domcontentloaded' });
+        const rejected = await deniedPage.evaluate(async ({ apiOrigin, probeHeader }) => {
+          try {
+            const response = await fetch(`${apiOrigin}/version`, {
+              method: 'GET', headers: { Accept: 'application/json', [probeHeader]: '1' }, cache: 'no-store',
+            });
+            return { rejected: false, status: response.status };
+          } catch (error) {
+            return { rejected: true, error: String(error) };
+          }
+        }, { apiOrigin, probeHeader: ORIGIN_POLICY.probeHeader });
+        evidence.browserCorsReject = rejected.rejected ? 'PASS — disallowed origin was blocked by browser CORS.' : `FAIL — disallowed origin received readable HTTP ${rejected.status}.`;
+        if (!rejected.rejected) failures.push('Disallowed-origin CORS rejection probe unexpectedly succeeded.');
+        await deniedPage.close();
+      } catch (error) {
+        evidence.browserCorsReject = `FAIL: ${String(error)}`;
+        failures.push(evidence.browserCorsReject);
+      }
     } catch (error) {
       failures.push(`Browser preview: ${String(error)}`);
       evidence.browser = `FAIL: ${String(error)}`;
@@ -181,7 +227,8 @@ evidence.skipWriteZeroWriteCapture = {
 if (evidence.writeMethodsObserved.length) failures.push('Browser attempted one or more non-read-only methods.');
 evidence.failures = failures;
 evidence.cloudflareResponse = responseMetadata;
-evidence.cloudflareDeploymentSha = 'UNVERIFIED — requires read-only Pages deployment metadata.';
+evidence.cloudflareDeploymentSha = cloudflareDeployment?.sha || 'UNVERIFIED';
+evidence.cloudflareDeploymentId = cloudflareDeployment?.deploymentId || 'UNVERIFIED';
 await writeFile(`${out}/evidence.json`, JSON.stringify(evidence, null, 2));
 console.log(JSON.stringify({ ...evidence, cspDiagnostic: 'csp-diagnostic.json' }, null, 2));
 if (failures.length) throw new Error(`Read-only Preview acceptance has ${failures.length} failure(s); see evidence.json.`);
