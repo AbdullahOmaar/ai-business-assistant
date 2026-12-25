@@ -58,3 +58,27 @@ def test_health_response_includes_server_generated_request_id() -> None:
     request_id = response.headers["X-Request-ID"]
     assert str(UUID(request_id)) == request_id
     assert request_id != "caller-controlled-value"
+
+
+def test_demo_seed_failure_does_not_abort_api_startup(monkeypatch):
+    import asyncio
+    from app import demo_seed
+    from app import main as main_module
+
+    monkeypatch.setenv("AIBA_DEPLOYMENT_MODE", "demo")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setattr(main_module, "configure_firebase_auth", lambda app: True)
+    monkeypatch.setattr(
+        demo_seed, "seed_isolated_demo_tenants_on_startup",
+        lambda factory: (_ for _ in ()).throw(RuntimeError("synthetic seed failure")),
+    )
+
+    async def no_queue(stop):
+        return None
+
+    monkeypatch.setattr(main_module, "serve_local_queue_forever", no_queue)
+    asyncio.run(main_module.configure_runtime())
+
+    assert app.state.demo_seed_ready is False
+    assert app.state.durable_queue_task.done()
+    assert app.state.durable_queue_task.exception() is None

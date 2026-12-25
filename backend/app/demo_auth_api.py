@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select, text
 
 from app.cors import load_origin_policy
-from app.firebase_auth import get_firebase_admin_app
+from app.firebase_auth import get_firebase_admin_app_for_demo_identity
 from app.models import Business, BusinessMembership, PlatformRoleGrant
 
 router = APIRouter(prefix="/api/v1/demo", tags=["demo access"])
@@ -107,13 +107,15 @@ def create_demo_session(payload: DemoSessionInput, request: Request, response: R
         raise HTTPException(status_code=404, detail="Demo access is not enabled.")
     if os.getenv("DEMO_LOGIN_ENABLED", "").strip().casefold() != "true":
         raise HTTPException(status_code=404, detail="Demo access is not enabled.")
+    if getattr(request.app.state, "demo_seed_ready", False) is not True:
+        raise HTTPException(status_code=503, detail="Isolated demo bootstrap is unavailable; demo sign-in remains disabled.")
     _enforce_demo_origin(request)
     email, expected_business_id = _slot_configuration(payload.tenant_slot)
     _enforce_demo_rate_limit(request)
 
     try:
         from firebase_admin import auth
-        firebase_app = get_firebase_admin_app()
+        firebase_app = get_firebase_admin_app_for_demo_identity()
         user = auth.get_user_by_email(email, app=firebase_app)
         project_id = os.getenv("FIREBASE_PROJECT_ID", "").strip()
         if not project_id:

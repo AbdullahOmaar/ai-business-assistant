@@ -95,9 +95,9 @@ def seed_isolated_demo_tenants(
     _require_isolated_demo_environment(runtime_env)
     if lookup_user is None:
         from firebase_admin import auth
-        from app.firebase_auth import get_firebase_admin_app
+        from app.firebase_auth import get_firebase_admin_app_for_demo_identity
 
-        firebase_app = get_firebase_admin_app()
+        firebase_app = get_firebase_admin_app_for_demo_identity()
         lookup_user = lambda email: auth.get_user_by_email(email, app=firebase_app)
 
     project_id = runtime_env["FIREBASE_PROJECT_ID"].strip()

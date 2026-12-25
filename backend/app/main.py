@@ -1,5 +1,6 @@
 """FastAPI application entry point and production runtime configuration."""
 import asyncio
+import logging
 import os
 from uuid import uuid4
 
@@ -40,6 +41,8 @@ from app.whatsapp_api import webhook_router as whatsapp_webhook_router
 # Error monitoring stays off unless SENTRY_DSN is set by the operator; it
 # must be configured before the app serves requests (see app/monitoring.py).
 configure_sentry()
+
+logger = logging.getLogger(__name__)
 
 CORS_ALLOWED_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 
@@ -133,8 +136,23 @@ async def configure_runtime() -> None:
         )
     configure_firebase_auth(app)
     if os.getenv("AIBA_DEPLOYMENT_MODE", "").strip().lower() == "demo":
-        from app.demo_seed import seed_isolated_demo_tenants_on_startup
-        seed_isolated_demo_tenants_on_startup(app.state.session_factory)
+        # Demo bootstrap is optional: its failure must not take down the API.
+        # Demo sessions remain disabled until the complete seed succeeds.
+        app.state.demo_seed_ready = False
+        try:
+            from app.demo_seed import seed_isolated_demo_tenants_on_startup
+            session_factory = getattr(app.state, "session_factory", None)
+            if session_factory is None:
+                raise RuntimeError("Isolated demo PostgreSQL session factory is unavailable.")
+            seed_isolated_demo_tenants_on_startup(session_factory)
+        except Exception as exc:
+            logger.exception(
+                "isolated_demo_seed_failed; demo sessions remain disabled (error_type=%s)",
+                type(exc).__name__,
+            )
+        else:
+            app.state.demo_seed_ready = True
+            logger.info("isolated_demo_seed_succeeded; demo sessions enabled")
     stop = asyncio.Event()
     queue_task = asyncio.create_task(serve_local_queue_forever(stop))
     app.state.durable_queue_stop = stop

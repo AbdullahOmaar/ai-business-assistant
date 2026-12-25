@@ -343,6 +343,16 @@ def configure_firebase_auth(app) -> bool:
     return True
 
 
+def get_firebase_admin_app_for_demo_identity():
+    """Allow Firebase Admin only for isolated synthetic-demo identity operations."""
+    if os.getenv("AIBA_DEPLOYMENT_MODE", "").strip().lower() != "demo":
+        raise RuntimeError("Demo identity Admin access requires explicit demo mode.")
+    app = _firebase_app()
+    if app is None:
+        raise RuntimeError("Firebase Admin credentials are required for isolated demo identity operations.")
+    return app
+
+
 def get_firebase_admin_app():
     """Return the Admin app only outside demo mode for trusted Admin-only calls."""
     if os.getenv("AIBA_DEPLOYMENT_MODE", "").strip().lower() == "demo":

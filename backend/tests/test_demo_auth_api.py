@@ -50,6 +50,8 @@ def demo_db(monkeypatch):
         ])
         session.commit()
     monkeypatch.setattr(app.state, "session_factory", factory, raising=False)
+    # Successful seed is the normal fixture state; failure cases override it.
+    monkeypatch.setattr(app.state, "demo_seed_ready", True, raising=False)
     monkeypatch.setenv("AIBA_DEPLOYMENT_MODE", "demo")
     monkeypatch.setenv("DEMO_LOGIN_ENABLED", "true")
     monkeypatch.setenv("FIREBASE_PROJECT_ID", "test-project")
@@ -67,7 +69,7 @@ def demo_firebase(monkeypatch):
     from firebase_admin import auth
     from app import demo_auth_api
     calls = {"lookups": [], "mints": []}
-    monkeypatch.setattr(demo_auth_api, "get_firebase_admin_app", lambda: object())
+    monkeypatch.setattr(demo_auth_api, "get_firebase_admin_app_for_demo_identity", lambda: object())
 
     def get_user(email, app=None):
         calls["lookups"].append(email)
@@ -94,6 +96,14 @@ def post(slot="A", *, headers=None, body=None):
         json=body if body is not None else {"tenant_slot": slot},
         headers=request_headers,
     )
+
+
+def test_demo_session_fails_closed_when_startup_seed_is_not_ready(demo_db, demo_firebase, monkeypatch):
+    monkeypatch.setattr(app.state, "demo_seed_ready", False, raising=False)
+    response = post("A")
+    assert response.status_code == 503
+    assert demo_firebase["lookups"] == []
+    assert demo_firebase["mints"] == []
 
 
 def test_demo_session_requires_explicit_demo_mode_and_kill_switch(demo_db, monkeypatch):
