@@ -73,7 +73,7 @@ import { LocalizationService } from '../../localization.service';
       <div class="workspace-context">
         <div class="workspace-copy">
           <span class="context-label">{{ t('ui.m_qhibn3') }}</span>
-          <strong aria-live="polite" aria-atomic="true">{{ workspaceName }}</strong>
+          <strong aria-live="polite" aria-atomic="true"><span class="workspace-brand-mark" aria-hidden="true">{{ brandMark }}</span>{{ workspaceName }}</strong>
         </div>
         @if (businesses.length > 1) {
           <label class="workspace-switch">
