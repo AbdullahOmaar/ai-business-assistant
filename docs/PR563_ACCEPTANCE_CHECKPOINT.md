@@ -60,3 +60,27 @@ The preview smoke stops at the enforced CSP gate. The artifact explicitly record
 - Other exact-SHA status evidence: Cloudflare Pages **FAILURE** (as reported in the execution pulse); Vercel API **SUCCESS**; Vercel Web **FAILURE**; Semaphore pipeline **FAILURE**. Combined commit-status contexts independently show the Semaphore failure and Vercel API/Web states on this SHA.
 - This checkpoint makes no claim that the read-only acceptance failure is caused by the isolated-demo spec mismatch; the two results are recorded separately.
 - No spec edit, gate widening, feature work, provider write, deployment, migration, main write, Ready transition or merge. PR remains HOLD.
+
+
+## EXEC-DECISION-20261225-0613 — post-window acceptance sequence (HOLD)
+
+This is the single ordered execution contract for the next authorized acceptance window. It is a read-only acceptance plan until a separate explicit deployment authorization exists. It does not authorize Ready, merge, deployment, migrations, provider configuration changes, database access, or application-data writes.
+
+0. **Reconfirm the control plane.** Read PR #563 and the branch head. Require PR OPEN / DRAFT / UNMERGED / HOLD, branch `aiba/platform-tenant-identity-theme`, and the exact head recorded in this checkpoint. STOP on any unexpected PR state, base change, branch change, or head movement.
+1. **Confirm the external rate-limit window has elapsed.** Use the current Cairo time and a fresh provider response. STOP if the reset time is uncertain or the provider still returns rate limiting. Do not infer availability from elapsed time alone.
+2. **Check deployment eligibility without initiating deployment.** Inspect existing CI and deployment records for the exact head, and verify required read-only metadata access is already available. STOP on missing credentials/metadata, failed or pending required checks, or any need to change provider settings. No deployment is started in this step.
+3. **One explicitly authorized API deployment attempt only.** This step is NOT AUTHORIZED by this checkpoint. It may occur only after a separate owner authorization naming the exact target and SHA. If authorized, make one attempt; STOP on failure and do not retry.
+4. **Read deployment metadata.** Read the resulting deployment record without changing provider state. Require successful deployment status, a deployment ID, and full 40-character source SHA exactly equal to the authorized candidate SHA. STOP on missing, failed, ambiguous, or mismatched metadata.
+5. **Read `/health`.** Require HTTP success and `status=ok`. STOP on transport failure or any other response.
+6. **Read `/readyz`.** Require HTTP success and `status=ready`. This is a read-only endpoint check; do not configure or connect a database from this procedure. STOP if not ready.
+7. **Read `/version`.** Require `commit` to equal the expected first 12 characters of the exact candidate SHA and require `deploymentMode=demo` for this isolated-demo acceptance path. STOP on mismatch or missing fields.
+8. **Read `/runtime-config.json`.** Require the exact approved API origin and complete expected public runtime configuration. Do not print credentials or secret values. STOP on redirect, missing configuration, wildcard, or origin mismatch.
+9. **Run browser CORS positive and negative probes.** From the approved preview origin, require the allowed-origin `/version` fetch to succeed. From a deliberately unapproved origin, require the browser to deny JavaScript access to the same API response. Record both outcomes. STOP unless both behave as expected. Do not change CORS settings.
+10. **Capture authenticated visual acceptance.** Only through the separately gated synthetic demo path; require successful synthetic login and screenshots at 390×844 and 1440×900. STOP if login or either screenshot is unavailable. Do not use a real customer identity.
+11. **Verify tenant A/B isolation evidence.** Require the exact-head isolated backend contract tests to pass: cross-tenant reads and mutations are denied and both tenants' original records remain unchanged. This is CI evidence only; do not connect to or mutate a live database. STOP on missing or failed evidence.
+12. **Verify rollback/LKG readiness.** Identify the previous known-good deployment separately for each affected surface (API and Web), validate it against the LKG criteria in `docs/ROLLBACK_RUNBOOK.md`, and record its immutable deployment ID and full source SHA. STOP if no qualifying LKG exists or if its recovery path cannot be confirmed without changing provider settings.
+
+**Global STOP rules:** any SHA/deployment-ID mismatch; a failed or pending required CI gate; rate limiting; missing read-only metadata; health/readiness/version/runtime-config failure; either CORS probe failing; absent authenticated screenshots; tenant-isolation test failure; or no verified LKG. On STOP: preserve evidence, keep PR HOLD, make no second deployment attempt, do not mark Ready, do not merge, do not deploy further, do not run migrations, do not change provider settings, and do not perform database or application-data writes.
+
+**Scope guard:** trial remains dynamic 14 days (never 10); WhatsApp service caps remain 300/1,000/2,000; offers remain 10/30/60; top-up remains 100 = 490 EGP / 30 SAR. No product behavior or commercial constants are changed by this acceptance batch.
+
