@@ -447,23 +447,30 @@ def test_trial_assignment_is_one_time_per_tenant(plan_admin_environment):
     })
     assert first.status_code == 200, first.text
 
+    paid_assignment = client.post(f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan", json={
+        "plan_id": plan["id"], "status": "active",
+        "reason": "Move tenant to an explicitly active plan",
+    })
+    assert paid_assignment.status_code == 200, paid_assignment.text
+
     second = client.post(f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan", json={
         "plan_id": plan["id"], "status": "trialing",
-        "reason": "Attempt a second tenant trial",
+        "reason": "Attempt a second tenant trial after the first ended",
     })
     assert second.status_code == 409
     with env["factory"]() as session:
         assignments = session.scalars(select(PlatformPlanAssignment).where(
             PlatformPlanAssignment.business_id == UUID(env["alpha_id"])
         )).all()
-        assert len(assignments) == 1
-        assert assignments[0].status == "trialing"
-        assert assignments[0].is_current is True
+        assert len(assignments) == 2
+        assert sum(row.status == "trialing" for row in assignments) == 1
+        assert sum(row.is_current for row in assignments) == 1
+        assert next(row for row in assignments if row.is_current).status == "active"
         audit_events = session.scalars(select(PlatformPlanAuditEvent).where(
             PlatformPlanAuditEvent.target_id == env["alpha_id"],
             PlatformPlanAuditEvent.action == "platform.tenant_plan.assigned",
         )).all()
-        assert len(audit_events) == 1
+        assert len(audit_events) == 2
 
 
 def test_trial_assignment_requires_a_future_end_and_expires_from_entitlements(plan_admin_environment):
