@@ -40,7 +40,7 @@ test('mobile header removes duplicate version chrome and uses existing workspace
   assert.match(source, /businessChange\.emit\(\$event\)/);
   assert.match(source, /business\.name/);
   assert.match(appSource, /\[appVersion\]="appVersion"/);
-  assert.match(appSource, /\[workspaceName\]="business\.name"/);
+  assert.match(appSource, /\[workspaceName\]="tenantWorkspaceName"/);
   assert.match(appSource, /\[businesses\]="businesses"/);
   assert.match(appSource, /\(businessChange\)="switchBusiness\(\$event\)"/);
   assert.match(appSource, /readonly appVersion = APP_BUILD_INFO\.version/);
