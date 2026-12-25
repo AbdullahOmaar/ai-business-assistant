@@ -2,7 +2,7 @@ import { CommonModule } from '@angular/common';
 import { LocalizationService } from './localization.service';
 import { Component, ElementRef, HostListener, OnDestroy, OnInit, ViewChild, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ApiService, ApiRequestError, AuditEvent, Business, Customer, CustomerStatement, Dashboard, DataIntegrityReport, Expense, Invoice, InvoiceDetail, Payment, Product, NotificationRecord, OperationalHealth, PurchaseOrder, RecurringInvoiceSchedule, Supplier, WorkspaceMembership } from './api.service';
+import { ApiService, ApiRequestError, AuditEvent, Business, BusinessFeatures, TenantIdentityProfile, Customer, CustomerStatement, Dashboard, DataIntegrityReport, Expense, Invoice, InvoiceDetail, Payment, Product, NotificationRecord, OperationalHealth, PurchaseOrder, RecurringInvoiceSchedule, Supplier, WorkspaceMembership } from './api.service';
 import { AuthService, type AuthUserSnapshot } from './auth.service';
 import { createServiceWorkerUpdateHandler } from './service-worker-update';
 import { WorkspaceLoadGuard, isCurrentTenantRequest, type TenantRequestContext, runTenantScopedRequest } from './workspace-load-guard';
@@ -38,7 +38,7 @@ import { ExperienceCenterComponent } from './experience-center.component';
 import { isDemoAccessDisabledError } from './experience-center-utils';
 import { NotificationsWorkspaceComponent } from './notifications-workspace.component';
 import { transportEnabledFromSettings, transportUnitNameFromSettings } from './transport-settings';
-import { canAccessWorkspaceTab, isMobileMoreTab as isMobileMoreTabValue } from './module-access';
+import { canAccessWorkspaceTab, hasWorkspaceModuleEntitlement, isMobileMoreTab as isMobileMoreTabValue, type WorkspaceModuleTab } from './module-access';
 import { resolveWorkspacePath, workspacePathFor, workspaceUrlFor } from './core/navigation/workspace-route';
 import { filterWorkspaceModules, selectHomeQuickAccessModules, WORKSPACE_MODULE_CATALOG, WORKSPACE_MODULE_GROUPS, type WorkspaceModuleCard, type WorkspaceModuleGroup } from './workspace-module-catalog';
 import { AbaConfirmDialogComponent } from './shared/ui/aba-confirm-dialog.component';
@@ -62,6 +62,7 @@ import type { InvoiceDraftDriver, InvoiceDraftLine, InvoiceDraftPayload, Invoice
 import { InvoiceDraftOutcomeVault } from './invoice-draft';
 import { createPaymentRetrySnapshot, paymentRequestFromRetrySnapshot, PaymentRetryVault } from './payment-retry-snapshot';
 import type { PaymentRetrySnapshot } from './payment-retry-snapshot';
+import { readWorkspaceHomeCache, writeWorkspaceHomeCache, clearWorkspaceHomeCache } from './workspace-home-cache';
 
 type Tab = 'overview' | 'customers' | 'products' | 'invoices' | 'payments' | 'expenses' | 'employees' | 'assistant' | 'reports' | 'taxes' | 'audit' | 'integrity' | 'release-guide' | 'platform-admin' | 'suppliers' | 'purchases' | 'recurring' | 'notifications' | 'health' | 'team';
 type OperationsMessageTab = 'notifications' | 'purchases' | 'recurring';
@@ -73,8 +74,8 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
   standalone: true,
   imports: [CommonModule, FormsModule, PlatformAdminComponent, EmployeePayrollComponent, ReleaseGuideComponent, CustomerWorkspaceComponent, ProductWorkspaceComponent, InventoryMovementLedgerComponent, InventoryCountComponent, PurchasingWorkspaceComponent, CreditNoteIssuanceComponent, AuditEventsWorkspaceComponent, ReportsWorkspaceComponent, AssistantWorkspaceComponent, OverviewWorkspaceComponent, ExpensesWorkspaceComponent, SuppliersWorkspaceComponent, RecurringWorkspaceComponent, IntegrityWorkspaceComponent, TaxesWorkspaceComponent, CustomerOrdersComponent, InvoiceDetailDrawerComponent, PaymentsWorkspaceComponent, AuthScreenComponent, AttendancePageComponent, ExperienceCenterComponent, NotificationsWorkspaceComponent, InvoiceDraftEditorComponent, WorkspaceInvitationsComponent, AbaConfirmDialogComponent, AbaCardComponent, AbaSectionHeaderComponent, AbaRecordTableComponent, AbaStateMessageComponent, AbaLoadingLogoComponent, AbaSkeletonComponent, AbaDateRangeComponent, AbaFilterBarComponent, AbaSearchFieldComponent, AbaIconComponent, AbaMobileAppHeaderComponent, AbaDeferPlaceholderComponent],
   template: `
-    <div class="shell" [class.auth-shell]="!signedIn" [class.english]="language === 'en'" [class.keyboard-open]="keyboardOpen" [attr.lang]="language" [attr.dir]="language === 'ar' ? 'rtl' : 'ltr'" (keydown.escape)="closeMobileMoreOnEscape()">
-      @if (initialized && signedIn && !startupFailed && !setupNeeded) {
+    <div class="shell" [class.auth-shell]="!signedIn" [class.english]="language === 'en'" [class.keyboard-open]="keyboardOpen" [attr.lang]="language" [attr.dir]="language === 'ar' ? 'rtl' : 'ltr'" [attr.data-tenant-theme]="tenantTheme" [attr.data-tenant-mark]="tenantIdentity?.brand_mark || 'monogram'" (keydown.escape)="closeMobileMoreOnEscape()">
+      @if (initialized && signedIn && (!startupFailed || staleWorkspaceCacheActive) && !setupNeeded) {
         <a class="skip-link" href="#main-content">{{ t('ui.m_1561v1f') }}</a>
       }
       @if (loading && initialized) { <div class="global-loading" role="status" aria-live="polite"><aba-loading-logo [announce]="false" /><span class="loading-label">{{ t('ui.m_1rza5t5') }}</span></div> }
@@ -96,7 +97,7 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
           </section>
         }
       } @else {
-        @if (!initialized || startupFailed || setupNeeded || !signedIn) {
+        @if (!initialized || (startupFailed && !staleWorkspaceCacheActive) || setupNeeded || !signedIn) {
         @if (experienceCenterOpen) {
           @defer (when experienceCenterOpen) {
           <aba-experience-center
@@ -144,7 +145,7 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
         }
         } @else {
         <aside class="sidebar" role="navigation" [attr.aria-label]="t('ui.m_9jbcg2')">
-          <a class="brand" href="#" (click)="$event.preventDefault(); setTab('overview')"><span class="brand-mark small">A</span><span>{{ t('common.app_title') }}</span></a>
+          <a class="brand" href="#" (click)="$event.preventDefault(); setTab('overview')"><span class="brand-mark small" [attr.data-mark]="tenantIdentity?.brand_mark || 'monogram'">{{ tenantMarkText }}</span><span>{{ tenantDisplayName }}</span></a>
           <nav class="sidebar-nav-scroll" [attr.aria-label]="t('ui.m_criw1m')">
             <div class="desktop-sidebar-groups">
               @for (group of desktopNavigationGroups; track group.id) {
@@ -189,7 +190,7 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
                     <button class="nav-item" type="button" [class.active]="tab === module.tab" [attr.aria-current]="tab === module.tab ? 'page' : null" (click)="selectMobileMoreTab(module.tab)">
                       <span class="nav-icon" aria-hidden="true">{{ module.icon }}</span>
                       <span>{{ t(module.titleKey) }}</span>
-                    </button>
+                      </button>
                   }
                 </section>
                 }
@@ -202,6 +203,7 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
           </div>
         }
 
+        @if (isModuleTabAvailable(tab)) {
         <main class="main" id="main-content" tabindex="-1">
           @if (!isInstalled) {
             <section class="mobile-install-card" [attr.aria-label]="t('ui.m_1ig5s72')">
@@ -233,7 +235,12 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
                 }
           } @else {
           <header class="topbar">
-            <div class="topbar-identity"><span class="topbar-mark" aria-hidden="true"><svg viewBox="0 0 100 100" aria-hidden="true" focusable="false"><polygon points="68.75,4.73 76.52,23.48 95.27,31.25 87.50,50.00 95.27,68.75 76.52,76.52 68.75,95.27 50.00,87.50 31.25,95.27 23.48,76.52 4.73,68.75 12.50,50.00 4.73,31.25 23.48,23.48 31.25,4.73 50.00,12.50" fill="#FFFFFF"/><rect x="27.25" y="49.00" width="11.5" height="20" rx="3.68" fill="#093A44"/><rect x="44.25" y="35.00" width="11.5" height="34" rx="3.68" fill="#093A44"/><rect x="61.25" y="19.00" width="11.5" height="50" rx="3.68" fill="#F5A623"/><circle cx="67.00" cy="9.80" r="5.17" fill="#F5A623"/></svg></span><span class="topbar-app-name">{{ t('common.app_title') }}</span></div>
+            <div class="topbar-identity">@if (hasCustomTenantIdentity) {
+              <span class="topbar-mark" [attr.data-mark]="tenantIdentity?.brand_mark || 'monogram'" aria-hidden="true">{{ tenantMarkText }}</span>
+            } @else {
+              <span class="topbar-mark" aria-hidden="true"><svg viewBox="0 0 100 100" aria-hidden="true" focusable="false"><polygon points="68.75,4.73 76.52,23.48 95.27,31.25 87.50,50.00 95.27,68.75 76.52,76.52 68.75,95.27 50.00,87.50 31.25,95.27 23.48,76.52 4.73,68.75 12.50,50.00 4.73,31.25 23.48,23.48 31.25,4.73 50.00,12.50" fill="#FFFFFF"/><rect x="27.25" y="49.00" width="11.5" height="20" rx="3.68" fill="#093A44"/><rect x="44.25" y="35.00" width="11.5" height="34" rx="3.68" fill="#093A44"/><rect x="61.25" y="19.00" width="11.5" height="50" rx="3.68" fill="#F5A623"/><circle cx="67.00" cy="9.80" r="5.17" fill="#F5A623"/></svg></span><span class="topbar-app-name">{{ tenantDisplayName }}</span>
+            }
+            @if (showPlatformNameTag) { <small class="topbar-platform-name">{{ t('common.app_title') }}</small> }</div>
             <div class="topbar-heading"><p class="eyebrow">{{ t('ui.m_criw1m') }}</p><h1>{{ pageTitle }}</h1></div>
             <div class="user-area">@if (!isInstalled) { <button class="secondary install-button" type="button" (click)="installApp()">{{ t('ui.m_1ig5s72') }}</button> }<button class="secondary language-toggle" type="button" (click)="toggleLanguage()">{{ language === 'ar' ? t('common.languages.english') : t('common.languages.arabic') }}</button><span>{{ userEmail }}</span><button class="secondary" type="button" (click)="logout()">{{ t('ui.m_r2b303') }}</button></div>
           </header>
@@ -298,7 +305,7 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
 
             @if (tab === 'overview') {
               @defer (when tab === 'overview') {
-                <aba-overview-workspace [businessId]="business?.id || null" [dashboard]="dashboard" [loading]="loading" [error]="error" [role]="business?.role" [platformAdminAvailable]="platformAdminAvailable" [language]="language" (navigate)="setTab($event)" (newInvoiceDraft)="startNewInvoiceDraft()" (newCustomer)="customerCreateOpen = true" (newProduct)="productCreateOpen = true" (invitationsAccepted)="loadBusinesses()" />
+                <aba-overview-workspace [businessId]="business?.id || null" [dashboard]="dashboard" [loading]="loading" [error]="error" [role]="business?.role" [platformAdminAvailable]="platformAdminAvailable" [disabledModuleTabs]="disabledModuleTabs" [moduleStatusUnavailable]="featureResolutionUnavailable" [language]="language" (navigate)="setTab($event)" (newInvoiceDraft)="startNewInvoiceDraft()" (newCustomer)="customerCreateOpen = true" (newProduct)="productCreateOpen = true" (invitationsAccepted)="loadBusinesses()" />
               } @placeholder {
                 <aba-defer-placeholder [description]="t('ui.m_1xguwi5')" />
               } @error {
@@ -463,8 +470,11 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
                        disabled states are unchanged; no action was added or removed. -->
                   <section abaCard class="panel statement-panel">
                     <aba-section-header [level]="3" [title]="t('ui.m_152dm1w') + ' · ' + (customerStatement?.customer?.name || statementCustomerName)" [description]="t('ui.m_ysb7zm')">
-                      <button class="secondary statement-action" type="button" (click)="customerStatement=null; statementVisible=false; statementError=''"><aba-icon name="close" />{{ t('ui.m_1whnkun') }}</button>
+                      <button class="secondary statement-action" type="button" (click)="customerStatement=null; statementVisible=false; statementUnavailable=false; statementError=''"><aba-icon name="close" />{{ t('ui.m_1whnkun') }}</button>
                     </aba-section-header>
+                    @if (statementUnavailable) {
+                      <aba-state-message kind="info" [description]="t(featureResolutionUnavailable ? 'ui.moduleStatusUnavailable' : 'ui.moduleComingSoon')" />
+                    } @else {
                     <div class="inline-form statement-filters">
                       <div class="statement-filters__dates">
                         <aba-date-range>
@@ -485,6 +495,7 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
                       <aba-record-table [ariaLabel]="t('ui.m_152dm1w')" [columns]="customerStatementTableColumns" [rows]="customerStatementTableRows" [emptyTitle]="t('ui.m_3op8q6')" [emptyDescription]="t('ui.m_18o73kt')" />
                       <div class="statement-pager"><span class="muted">{{ statementOffset + 1 }}–{{ statementOffset + customerStatement.items.length }} / {{ customerStatement.total }}</span><div class="statement-pager__actions"><button class="secondary statement-action" type="button" (click)="loadCustomerStatementPage(statementOffset > 50 ? statementOffset - 50 : 0)" [disabled]="statementLoading || statementOffset === 0"><aba-icon name="chevron-left" class="statement-pager__chevron" />{{ t('ui.m_14wy3hz') }}</button><button class="secondary statement-action" type="button" (click)="loadCustomerStatementPage(statementOffset + 50)" [disabled]="statementLoading || statementOffset + customerStatement.items.length >= customerStatement.total">{{ t('ui.m_thb9eg') }}<aba-icon name="chevron-right" class="statement-pager__chevron" /></button></div></div>
                       @for (limitation of customerStatement.limitations; track limitation) { <p class="muted">• {{ limitation }}</p> }
+                    }
                     }
                   </section>
                 }
@@ -520,6 +531,7 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
                       <small id="product-price-error" class="field-error" aria-live="polite">{{ productPriceModel.errors?.['required'] ? t('ui.m_9pqcpe') : t('ui.m_1hiyjor') }}</small>
                     }
                   </label>
+                  @if (businessFeatures?.features?.inventory?.enabled === true) {
                   <label class="check"><input name="stockTracked" type="checkbox" [(ngModel)]="stockTracked"> {{ t('ui.m_13pn7xu') }}</label>
                   @if (stockTracked) {
                     @if (business?.role === 'owner') {
@@ -527,6 +539,7 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
                     } @else {
                       <small class="muted">{{ t('ui.m_1xw7d7y') }}</small>
                     }
+                  }
                   }
                   <button class="primary" type="submit" [disabled]="loading">{{ t('ui.m_eex0xa') }}</button>
                 </form>
@@ -563,7 +576,8 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
                     [role]="business.role === 'owner' ? 'owner' : 'staff'"
                     [locale]="language"
                     [currencyCode]="business?.currency_code || ''"
-                    [refreshRequest]="productRefreshRequest" />
+                    [refreshRequest]="productRefreshRequest"
+                    [inventoryEnabled]="businessFeatures?.features?.inventory?.enabled === true" />
                 } @placeholder {
                   <aba-defer-placeholder [description]="t('ui.m_1oo6dkn')" />
                 } @error {
@@ -571,6 +585,7 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
                     <aba-state-message kind="error" [description]="t('ui.m_deferr1')" />
                   </section>
                 }
+                @if (businessFeatures?.features?.inventory?.enabled === true) {
                 @defer (when tab === 'products' && business?.id) {
                   <aba-inventory-movement-ledger
                     [businessId]="business.id"
@@ -586,6 +601,8 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
                     <aba-state-message kind="error" [description]="t('ui.m_deferr1')" />
                   </section>
                 }
+                }
+                @if (businessFeatures?.features?.inventory?.enabled === true) {
                 @defer (when tab === 'products' && business?.id) {
                   <aba-inventory-count
                     [businessId]="business.id"
@@ -598,6 +615,11 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
                 } @error {
                   <section abaCard class="panel narrow">
                     <aba-state-message kind="error" [description]="t('ui.m_deferr1')" />
+                  </section>
+                }
+                } @else {
+                  <section abaCard class="panel narrow">
+                    <aba-state-message kind="info" [description]="t('ui.moduleComingSoon')" />
                   </section>
                 }
               </section>
@@ -720,7 +742,7 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
                                 } @else if (invoice.status === 'issued') {
                                   <button class="secondary" type="button" (click)="printInvoice(invoice)" [disabled]="loading">{{ t('ui.m_qskvru') }}</button>
                                   @if (business?.role === 'owner') {
-                                    @if (hasOutstandingBalance(invoice)) { <button class="secondary" type="button" (click)="payInvoice(invoice)" [disabled]="loading">{{ t('ui.m_1r6bzbj') }}</button> }
+                                    @if (hasOutstandingBalance(invoice) && isModuleTabAvailable('payments')) { <button class="secondary" type="button" (click)="payInvoice(invoice)" [disabled]="loading">{{ t('ui.m_1r6bzbj') }}</button> }
                                     <button class="secondary danger" type="button" (click)="requestInvoiceVoid(invoice, $event)" [disabled]="loading">{{ t('ui.m_lnwycg') }}</button>
                                   }
                                 }
@@ -797,7 +819,7 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
                           } @else if (invoice.status === 'issued') {
                             <button class="secondary" type="button" (click)="printInvoice(invoice)" [disabled]="loading">{{ t('ui.m_qskvru') }}</button>
                             @if (business?.role === 'owner') {
-                              @if (hasOutstandingBalance(invoice)) { <button class="secondary" type="button" (click)="payInvoice(invoice)" [disabled]="loading">{{ t('ui.m_1r6bzbj') }}</button> }
+                              @if (hasOutstandingBalance(invoice) && isModuleTabAvailable('payments')) { <button class="secondary" type="button" (click)="payInvoice(invoice)" [disabled]="loading">{{ t('ui.m_1r6bzbj') }}</button> }
                               <button class="secondary danger" type="button" (click)="requestInvoiceVoid(invoice, $event)" [disabled]="loading">{{ t('ui.m_lnwycg') }}</button>
                             }
                           }
@@ -833,6 +855,7 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
                     [statusTone]="invoiceCardStatusTone(selectedInvoiceForDetails)"
                     [statusLabel]="invoiceCardStatusLabel(selectedInvoiceForDetails)"
                     [hasOutstanding]="hasOutstandingBalance(selectedInvoiceForDetails)"
+                     [paymentsAvailable]="isModuleTabAvailable('payments')"
                     [transportUnitName]="transportUnitName"
                     (close)="closeInvoiceDetails()"
                     (edit)="editInvoiceFromDetails()"
@@ -1044,6 +1067,13 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
           <footer>{{ t('ui.m_1ajyrpz') }} <span>{{ t('ui.m_1f5dk3e') }}</span></footer>
           }
         </main>
+        } @else {
+          <main class="main" id="main-content" tabindex="-1">
+            <section abaCard class="panel narrow">
+              <aba-state-message kind="info" [description]="t(featureResolutionUnavailable ? 'ui.moduleStatusUnavailable' : 'ui.moduleComingSoon')" />
+            </section>
+          </main>
+        }
         }
       }
       @if (pendingInvoiceVoid) {
@@ -1197,6 +1227,8 @@ export class AppComponent implements OnInit, OnDestroy {
   private currentAuthUid: string | null = null;
   private currentAuthEmail: string | null = null;
   private businessListRequestVersion = 0;
+  staleWorkspaceCacheActive = false;
+  private staleWorkspaceCacheBusinessId: string | null = null;
   private authTransitionVersion = 0;
   private pendingAuthSnapshot: AuthUserSnapshot | null | undefined;
   private applyingBrowserRoute = false;
@@ -1221,6 +1253,9 @@ export class AppComponent implements OnInit, OnDestroy {
   private auditActorsBusinessId = '';
   businesses: Business[] = [];
   business: Business | null = null;
+  businessFeatures: BusinessFeatures | null = null;
+  featureResolutionUnavailable = false;
+  tenantIdentity: TenantIdentityProfile | null = null;
   selectedBusinessId = '';
   dashboard: Dashboard | null = null;
   customers: Customer[] = [];
@@ -1228,6 +1263,7 @@ export class AppComponent implements OnInit, OnDestroy {
   statementLoading = false;
   statementError = '';
   statementVisible = false;
+  statementUnavailable = false;
   customerCreateRequest = 0;
   statementCustomerName = '';
   statementCustomerId = '';
@@ -1330,7 +1366,7 @@ export class AppComponent implements OnInit, OnDestroy {
   invoiceDiscountRate = '0';
   invoiceTaxRate = '0';
   invoiceMessage = '';
-  invoiceMessageKind: 'success' | 'warning' = 'success';
+  invoiceMessageKind: 'success' | 'warning' | 'info' = 'success';
   pendingInvoiceVoid: Invoice | null = null;
   invoiceVoidError = '';
   pendingPurchaseReceipt: PurchaseOrder | null = null;
@@ -1830,7 +1866,6 @@ export class AppComponent implements OnInit, OnDestroy {
       }
       void this.handleExternalAuthState(user);
     });
-    void this.loadApiVersion();
     void this.initializeApp();
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
       const handleControllerChange = createServiceWorkerUpdateHandler(
@@ -1872,7 +1907,9 @@ export class AppComponent implements OnInit, OnDestroy {
   };
 
   private async handleExternalAuthState(user: AuthUserSnapshot | null): Promise<void> {
+    const previousUid = this.currentAuthUid;
     const nextUid = user?.uid ?? null;
+    if (previousUid && previousUid !== nextUid) clearWorkspaceHomeCache(window.sessionStorage, previousUid);
     const nextEmail = user?.email ?? null;
     if (nextUid === this.currentAuthUid && nextEmail === this.currentAuthEmail) return;
 
@@ -1896,9 +1933,9 @@ export class AppComponent implements OnInit, OnDestroy {
     this.userEmail = user.email || this.t('common.signedInUser');
     this.loading = true;
     try {
-      await this.checkPlatformAdminAccess();
       if (transitionVersion !== this.authTransitionVersion) return;
       await this.loadBusinesses();
+      this.startNonCriticalStartupRequests();
     } catch (error) {
       if (transitionVersion === this.authTransitionVersion) this.error = this.message(error, 'auth');
     } finally {
@@ -1916,6 +1953,8 @@ export class AppComponent implements OnInit, OnDestroy {
 
   private resetSignedOutState(): void {
     this.businessListRequestVersion++;
+    this.staleWorkspaceCacheActive = false;
+    this.staleWorkspaceCacheBusinessId = null;
     this.initialRouteApplied = false;
     this.closeExperienceCenter();
     this.signedIn = false;
@@ -1938,6 +1977,13 @@ export class AppComponent implements OnInit, OnDestroy {
       this.apiVersionLabel = this.t('ui.m_1qagjrx');
       this.apiCommitLabel = 'unknown';
     }
+  }
+
+  private startNonCriticalStartupRequests(): void {
+    // Workspace membership is the startup critical path. Optional control-plane
+    // and release metadata reads begin only after the workspace shell is selected.
+    void this.checkPlatformAdminAccess();
+    void this.loadApiVersion();
   }
 
   private async checkPlatformAdminAccess(): Promise<void> {
@@ -1974,8 +2020,8 @@ export class AppComponent implements OnInit, OnDestroy {
       this.currentAuthEmail = user.email ?? null;
       this.signedIn = true;
       this.userEmail = user.email || this.t('common.signedInUser');
-      await this.checkPlatformAdminAccess();
       await this.loadBusinesses();
+      this.startNonCriticalStartupRequests();
     } catch (error) {
       this.error = this.message(error, 'auth');
     } finally {
@@ -2001,20 +2047,28 @@ export class AppComponent implements OnInit, OnDestroy {
     }
   }
 
-  // The one demo-login flow (docs/PUBLIC_DEMO_ACCESS.md): the API
-  // mints a Firebase custom token for the shared demo identity and the
-  // visitor lands in the demo workspace under ordinary tenant
-  // authorization. There is no other demo auth path; the auth screen
-  // and the Experience Center both run through here.
+  // URL selects only a fixed server-side slot; invalid or absent values never
+  // fall back to the former shared identity.
+  private selectedDemoTenantSlot(): 'A' | 'B' {
+    const values = new URLSearchParams(window.location.search).getAll('demoTenant');
+    if (values.length !== 1 || (values[0] !== 'A' && values[0] !== 'B')) {
+      throw new Error('Open the demo using an approved Tenant A or Tenant B link.');
+    }
+    return values[0];
+  }
+
   private async runDemoLogin(): Promise<void> {
-    const session = await this.api.createDemoSession();
-    const user = await this.auth.signInWithCustomToken(session.custom_token);
+    const slot = this.selectedDemoTenantSlot();
+    const session = await this.api.createDemoSession(slot);
+    const user = await this.auth.signInWithIdToken(
+      session.id_token, session.refresh_token, session.expires_in, session.local_id, session.email,
+    );
     this.currentAuthUid = user.uid;
     this.currentAuthEmail = user.email ?? null;
     this.signedIn = true;
     this.userEmail = user.email || this.t('common.signedInUser');
-    await this.checkPlatformAdminAccess();
     await this.loadBusinesses();
+    this.startNonCriticalStartupRequests();
   }
 
   openExperienceCenter(): void {
@@ -2056,11 +2110,13 @@ export class AppComponent implements OnInit, OnDestroy {
     this.loading = true;
     try {
       await this.auth.signOut();
+      this.clearCachedWorkspaceForCurrentUser();
       this.currentAuthUid = null;
       this.currentAuthEmail = null;
       this.resetSignedOutState();
       this.error = '';
     } catch (error) {
+      this.startupFailed = true;
       this.error = this.message(error);
     } finally {
       this.authFlowInProgress = false;
@@ -2085,17 +2141,82 @@ export class AppComponent implements OnInit, OnDestroy {
     void this.initializeApp();
   }
 
+  get tenantTheme(): TenantIdentityProfile['theme_preset'] {
+    return this.tenantIdentity?.theme_preset || 'modern-hybrid';
+  }
+
+  get tenantDisplayName(): string {
+    const profile = this.tenantIdentity;
+    const localized = this.language === 'ar'
+      ? (profile?.display_name_ar || profile?.display_name_en)
+      : (profile?.display_name_en || profile?.display_name_ar);
+    if (localized?.trim()) return localized.trim();
+    if (profile && !profile.show_platform_name) return this.business?.name || this.t('common.app_title');
+    return this.t('common.app_title');
+  }
+
+  get tenantMarkText(): string {
+    switch (this.tenantIdentity?.brand_mark || 'monogram') {
+      case 'spark': return '✦';
+      case 'store': return '▦';
+      case 'briefcase': return '▣';
+      default: {
+        const profile = this.tenantIdentity;
+        const customName = this.language === 'ar'
+          ? (profile?.display_name_ar || profile?.display_name_en)
+          : (profile?.display_name_en || profile?.display_name_ar);
+        if (customName?.trim()) return Array.from(customName.trim())[0] || 'A';
+        if (profile && !profile.show_platform_name && this.business?.name) return Array.from(this.business.name)[0] || 'A';
+        return 'A';
+      }
+    }
+  }
+
+  get hasCustomTenantIdentity(): boolean {
+    const profile = this.tenantIdentity;
+    return Boolean(profile && (
+      profile.display_name_ar || profile.display_name_en || profile.brand_mark !== 'monogram'
+    ));
+  }
+
+  get showPlatformNameTag(): boolean {
+    const profile = this.tenantIdentity;
+    return Boolean(profile?.show_platform_name && (profile.display_name_ar || profile.display_name_en));
+  }
+
   async loadBusinesses(): Promise<void> {
     const requestVersion = ++this.businessListRequestVersion;
     const requestUid = this.currentAuthUid;
-    this.loading = true;
+    this.staleWorkspaceCacheActive = this.restoreCachedWorkspace();
+    this.loading = !this.staleWorkspaceCacheActive;
     this.error = '';
+    // A UID-matched cached Home is sufficient to keep the authenticated shell
+    // visible while membership refresh is retried; the cache carries no role.
+    if (this.staleWorkspaceCacheActive) this.startupFailed = false;
     try {
-      const businesses = await this.api.listBusinesses();
+      const businesses = await this.listBusinessesWithTimeoutRetry(requestVersion, requestUid);
       if (requestVersion !== this.businessListRequestVersion ||
           !this.signedIn || requestUid !== this.currentAuthUid) return;
+      // A verified membership response supersedes a transient startup
+      // runtime-config/session timeout; do not leave its banner over a usable Home.
+      if (this.startupFailed) {
+        this.startupFailed = false;
+        this.error = '';
+      }
       this.businesses = businesses;
       if (!this.businesses.length) {
+        // An empty/transient membership response must not replace a known
+        // UID-matched cached Home with the first-workspace creation screen.
+        // Cached records have no role; protected API access still requires a
+        // fresh membership response.
+        if (this.staleWorkspaceCacheActive && this.business) {
+          this.error = '';
+          this.loading = false;
+          return;
+        }
+        this.staleWorkspaceCacheActive = false;
+        this.staleWorkspaceCacheBusinessId = null;
+        this.clearCachedWorkspaceForCurrentUser();
         this.business = null;
         this.selectedBusinessId = '';
         this.clearWorkspaceData();
@@ -2107,6 +2228,11 @@ export class AppComponent implements OnInit, OnDestroy {
         return;
       }
       const chosen = this.businesses.find(item => item.id === this.selectedBusinessId) || this.businesses[0];
+      if (this.staleWorkspaceCacheActive && chosen.id !== this.staleWorkspaceCacheBusinessId) {
+        this.staleWorkspaceCacheActive = false;
+        this.staleWorkspaceCacheBusinessId = null;
+        this.clearCachedWorkspaceForCurrentUser();
+      }
       const workspaceAccessChanged = this.business?.id !== chosen.id || this.business?.role !== chosen.role;
       this.selectedBusinessId = chosen.id;
       this.business = chosen;
@@ -2117,10 +2243,21 @@ export class AppComponent implements OnInit, OnDestroy {
       if (workspaceAccessChanged) this.clearWorkspaceData();
       if (workspaceAccessChanged && this.initialRouteApplied) this.syncWorkspaceUrl('overview', true);
       this.applyInitialWorkspaceRoute();
-      await this.loadWorkspaceData();
+      // Membership is enough to render the selected workspace. Fetch the
+      // dashboard and secondary resources after the shell can paint.
+      this.loading = false;
+      void this.loadWorkspaceData(false);
     } catch (error) {
       if (requestVersion !== this.businessListRequestVersion ||
           !this.signedIn || requestUid !== this.currentAuthUid) return;
+      if (this.staleWorkspaceCacheActive && !this.isDefinitiveAuthFailure(error)) {
+        this.error = '';
+        this.loading = false;
+        return;
+      }
+      if (this.isDefinitiveAuthFailure(error)) this.clearCachedWorkspaceForCurrentUser();
+      this.staleWorkspaceCacheActive = false;
+      this.staleWorkspaceCacheBusinessId = null;
       this.business = null;
       this.selectedBusinessId = '';
       this.clearWorkspaceData();
@@ -2133,7 +2270,70 @@ export class AppComponent implements OnInit, OnDestroy {
     }
   }
 
+  private async listBusinessesWithTimeoutRetry(
+    requestVersion: number,
+    requestUid: string | null,
+  ): Promise<Business[]> {
+    const retryDelaysMs = [500, 1_000, 2_000] as const;
+    let lastError: unknown;
+    for (let attempt = 0; attempt <= retryDelaysMs.length; attempt += 1) {
+      if (requestVersion !== this.businessListRequestVersion ||
+          !this.signedIn || requestUid !== this.currentAuthUid) {
+        throw lastError ?? new Error('Workspace membership request was superseded');
+      }
+      try {
+        return await this.api.listBusinesses();
+      } catch (error) {
+        lastError = error;
+        if (!this.isTimeoutError(error) || attempt === retryDelaysMs.length) throw error;
+        // Keep the cached workspace visible during each increasing backoff.
+        await new Promise(resolve => setTimeout(resolve, retryDelaysMs[attempt]));
+      }
+    }
+    throw lastError;
+  }
+
+  private restoreCachedWorkspace(): boolean {
+    if (!this.currentAuthUid || !this.signedIn) return false;
+    const snapshot = readWorkspaceHomeCache(window.sessionStorage, this.currentAuthUid);
+    if (!snapshot) return false;
+    this.businesses = snapshot.businesses.map(item => ({ ...item, role: undefined }));
+    this.business = { ...snapshot.business, role: undefined };
+    this.selectedBusinessId = snapshot.business.id;
+    this.staleWorkspaceCacheBusinessId = snapshot.business.id;
+    this.dashboard = null;
+    this.businessFeatures = null;
+    this.featureResolutionUnavailable = true;
+    this.tenantIdentity = null;
+    this.unreadSummaryCount = 0;
+    this.homeDashboardError = '';
+    this.error = '';
+    this.loading = false;
+    this.applyInitialWorkspaceRoute();
+    return true;
+  }
+
+  private persistWorkspaceHomeCache(): void {
+    if (!this.currentAuthUid || !this.business || !this.signedIn) return;
+    writeWorkspaceHomeCache(window.sessionStorage, {
+      uid: this.currentAuthUid, businesses: this.businesses, business: this.business,
+      dashboard: this.dashboard, businessFeatures: this.businessFeatures,
+      tenantIdentity: this.tenantIdentity, unreadSummaryCount: this.unreadSummaryCount,
+      savedAt: Date.now(),
+    });
+  }
+
+  private clearCachedWorkspaceForCurrentUser(): void {
+    if (this.currentAuthUid) clearWorkspaceHomeCache(window.sessionStorage, this.currentAuthUid);
+  }
+
+  private isDefinitiveAuthFailure(error: unknown): boolean {
+    const status = (error as { status?: unknown } | null)?.status;
+    return status === 401 || status === 403;
+  }
+
   private clearWorkspaceData(): void {
+    this.tenantIdentity = null;
     // T18 Slice B: this invalidates every in-flight request guard below, so
     // those operations' results are discarded — release their loading counts
     // too, or a superseded operation whose guarded finally never fires would
@@ -2189,10 +2389,13 @@ export class AppComponent implements OnInit, OnDestroy {
     this.statementLoading = false;
     this.statementError = '';
     this.statementVisible = false;
+    this.statementUnavailable = false;
     this.statementCustomerName = '';
     this.statementCustomerId = '';
     this.statementOffset = 0;
     this.dashboard = null;
+    this.businessFeatures = null;
+    this.featureResolutionUnavailable = false;
     this.unreadSummaryCount = 0;
     this.homeDashboardError = '';
     // Never carry an OWNER-only opening-stock value into another workspace or role.
@@ -2315,6 +2518,7 @@ export class AppComponent implements OnInit, OnDestroy {
       return;
     }
     this.statementVisible = false;
+    this.statementUnavailable = false;
     this.customerStatement = null;
     this.statementCustomerId = '';
     this.statementError = '';
@@ -2355,7 +2559,7 @@ export class AppComponent implements OnInit, OnDestroy {
     if (this.business?.id === id) this.unreadSummaryCount = items.filter(item => !item.read_at).length;
   }
 
-  async loadWorkspaceData(): Promise<void> {
+  async loadWorkspaceData(showGlobalLoading = true): Promise<void> {
     const loadVersion = this.workspaceLoadGuard.begin();
     this.customerPickerLoadGuard.invalidate();
     this.productPickerLoadGuard.invalidate();
@@ -2388,26 +2592,56 @@ export class AppComponent implements OnInit, OnDestroy {
       this.showPaymentForm = true;
       this.paymentIdempotencyKey = savedPaymentRetry.payload.idempotency_key;
     }
-    this.loading = true;
+    this.loading = showGlobalLoading && !this.staleWorkspaceCacheActive;
     this.error = '';
     try {
-      const paymentsRequest = this.canAccessTab('payments') ? this.api.payments(id) : Promise.resolve([]);
-      // 3A-256 C6: lazy generation on workspace load — the due summary is
-      // created (once per period) before the list loads, so the bell badge
-      // includes it without opening the notifications tab. A failed
-      // generation never breaks the workspace load.
-      await this.api.generateSummary(id).catch(() => null);
-      const [dashboard, customerPage, productPage, invoicePage, paymentPage, settings, employeePage, summaries] = await Promise.all([
-        this.api.dashboard(id), this.api.customers(id), this.api.products(id), this.api.invoices(id), paymentsRequest,
+      // Fetch entitlement metadata alongside tenant-safe baseline data. These
+      // reads are independent, so a cold API/Neon connection is paid once
+      // rather than serially for each request.
+      const featureSnapshotPromise = this.api.features(id).catch(() => null);
+      // Summary generation is advisory and must never sit on the critical
+      // path to the Home shell. Refresh the badge after it completes.
+      const summaryGenerationPromise = this.api.generateSummary(id).catch(() => null);
+      const [featureSnapshot, customerPage, settings, employeePage, identityProfile] = await Promise.all([
+        featureSnapshotPromise,
+        this.api.customers(id),
         this.api.listSettings(id).catch(() => []),
         // 3A-920 step 4: the employees endpoint is owner-only; staff fail
         // closed to an empty drivers list (the block never offers anyone).
         this.api.employees(id).catch(() => []),
+        this.api.businessIdentity(id).catch(() => null),
+      ]);
+      const invoicesEnabled = featureSnapshot?.features.invoices?.enabled ?? false;
+      const catalogEnabled = featureSnapshot?.features.catalog?.enabled ?? false;
+      const accountingEnabled = featureSnapshot?.features.accounting?.enabled ?? false;
+      const paymentsRequest = this.canAccessTab('payments') && accountingEnabled && invoicesEnabled
+        ? this.api.payments(id)
+        : Promise.resolve([]);
+      const [dashboard, productPage, invoicePage, paymentPage, summaries] = await Promise.all([
+        accountingEnabled && invoicesEnabled ? this.api.dashboard(id) : Promise.resolve(null),
+        catalogEnabled ? this.api.products(id) : Promise.resolve([]),
+        invoicesEnabled ? this.api.invoices(id) : Promise.resolve([]),
+        paymentsRequest,
         this.api.summaries(id).catch(() => []),
       ]);
       if (!this.workspaceLoadGuard.isCurrent(loadVersion, this.business?.id, id)) return;
+      // A successful protected workspace response is authoritative recovery
+      // from a transient startup/configuration failure.
+      this.startupFailed = false;
+      this.error = '';
+      void summaryGenerationPromise.then(generated => {
+        if (!generated || !this.workspaceLoadGuard.isCurrent(loadVersion, this.business?.id, id)) return;
+        void this.api.summaries(id).then(items => {
+          if (this.workspaceLoadGuard.isCurrent(loadVersion, this.business?.id, id)) {
+            this.unreadSummaryCount = items.filter(item => !item.read_at).length;
+          }
+        }).catch(() => undefined);
+      });
       // 3A-920 step 3: the invoice editor's selling-unit selector renders
       // only while the switch is on; a failed settings read fails closed.
+      this.businessFeatures = featureSnapshot;
+      this.featureResolutionUnavailable = featureSnapshot === null;
+      this.tenantIdentity = identityProfile;
       this.transportEnabled = transportEnabledFromSettings(settings);
       this.transportUnitName = transportUnitNameFromSettings(settings, this.t('ui.assistantSettings.transport.defaultUnitName'));
       this.invoiceDrivers = employeePage
@@ -2421,15 +2655,26 @@ export class AppComponent implements OnInit, OnDestroy {
       this.setProductPage(productPage);
       this.setInvoicePage(invoicePage);
       this.setPaymentPage(paymentPage);
+      this.staleWorkspaceCacheActive = false;
+      this.staleWorkspaceCacheBusinessId = null;
+      this.persistWorkspaceHomeCache();
       if (!this.invoiceProductId && this.products.length) this.invoiceProductId = this.products[0].id;
       if (!this.paymentInvoiceId) this.paymentInvoiceId = this.invoices.find(item => item.status === 'issued')?.id || '';
     } catch (error) {
       if (this.workspaceLoadGuard.isCurrent(loadVersion, this.business?.id, id)) {
+        if (this.staleWorkspaceCacheActive && !this.isDefinitiveAuthFailure(error)) {
+          this.error = '';
+          this.loading = false;
+          return;
+        }
+        if (this.isDefinitiveAuthFailure(error)) {
+          this.staleWorkspaceCacheActive = false;
+          this.staleWorkspaceCacheBusinessId = null;
+          this.clearCachedWorkspaceForCurrentUser();
+        }
         this.clearWorkspaceData();
         this.syncWorkspaceUrl('overview', true);
         this.error = this.message(error);
-        // clearWorkspaceData invalidates the request generation, so this failure path
-        // must release the loading state itself instead of relying on the guarded finally.
         this.loading = false;
       }
     } finally {
@@ -2607,7 +2852,7 @@ export class AppComponent implements OnInit, OnDestroy {
       async () => {
         // 3A-351: expenses are owned by the expenses workspace now; the shell
         // only refreshes the dashboard here and signals the workspace to reload.
-        const dashboard = await this.api.dashboard(requestContext.workspaceId);
+        const dashboard = this.isModuleTabAvailable('payments') ? await this.api.dashboard(requestContext.workspaceId) : null;
         return { dashboard };
       },
       {
@@ -2747,8 +2992,8 @@ export class AppComponent implements OnInit, OnDestroy {
       if (user) {
         this.signedIn = true;
         this.userEmail = user.email || this.t('common.signedInUser');
-        await this.checkPlatformAdminAccess();
         await this.loadBusinesses();
+        this.startNonCriticalStartupRequests();
       }
     } catch (error) {
       this.error = this.message(error);
@@ -3059,7 +3304,7 @@ export class AppComponent implements OnInit, OnDestroy {
         const [orders, products, dashboard] = await Promise.all([
           this.api.purchaseOrders(businessId),
           this.api.products(businessId),
-          this.api.dashboard(businessId),
+          this.isModuleTabAvailable('payments') ? this.api.dashboard(businessId) : Promise.resolve(null),
         ]);
         if (this.business?.id === businessId) {
           this.purchaseOrders = orders;
@@ -3236,6 +3481,16 @@ export class AppComponent implements OnInit, OnDestroy {
     }
   }
 
+  isModuleTabAvailable(tab: Tab): boolean {
+    return hasWorkspaceModuleEntitlement(tab, this.businessFeatures);
+  }
+
+  get disabledModuleTabs(): readonly WorkspaceModuleTab[] {
+    return WORKSPACE_MODULE_CATALOG
+      .filter(module => !this.isModuleTabAvailable(module.tab))
+      .map(module => module.tab);
+  }
+
   canAccessTab(tab: Tab): boolean {
     return canAccessWorkspaceTab(tab, this.business?.role, this.platformAdminAvailable);
   }
@@ -3382,6 +3637,17 @@ export class AppComponent implements OnInit, OnDestroy {
     const business = this.business;
     const userId = this.currentAuthUid;
     if (!business || !this.signedIn || !userId || !customerId) return;
+    if (!this.isModuleTabAvailable('reports')) {
+      this.statementVisible = true;
+      this.statementUnavailable = true;
+      this.statementLoading = false;
+      this.statementError = '';
+      this.customerStatement = null;
+      this.statementCustomerId = customerId;
+      this.scrollStatementIntoView();
+      return;
+    }
+    this.statementUnavailable = false;
     const businessId = business.id;
     const role = business.role ?? null;
     const requestVersion = this.statementLoadGuard.begin();
@@ -3445,6 +3711,14 @@ export class AppComponent implements OnInit, OnDestroy {
 
   async loadCustomerStatementPage(offset: number): Promise<void> {
     if (!this.business || !this.statementCustomerId || !this.signedIn || !this.currentAuthUid) return;
+    if (!this.isModuleTabAvailable('reports')) {
+      this.statementUnavailable = true;
+      this.statementLoading = false;
+      this.statementError = '';
+      this.customerStatement = null;
+      return;
+    }
+    this.statementUnavailable = false;
     const requestVersion = this.statementLoadGuard.begin();
     const requestedCustomerId = this.statementCustomerId;
     const businessId = this.business.id;
@@ -3933,7 +4207,7 @@ export class AppComponent implements OnInit, OnDestroy {
       try {
         const [invoices, dashboard] = await Promise.all([
           this.api.invoices(businessId),
-          this.api.dashboard(businessId),
+          this.isModuleTabAvailable('payments') ? this.api.dashboard(businessId) : Promise.resolve(null),
         ]);
         if (!isCurrent()) return;
         this.setInvoicePage(invoices);
@@ -4184,7 +4458,7 @@ export class AppComponent implements OnInit, OnDestroy {
       try {
         const [invoices, dashboard, products] = await Promise.all([
           this.api.invoices(businessId),
-          this.api.dashboard(businessId),
+          this.isModuleTabAvailable('payments') ? this.api.dashboard(businessId) : Promise.resolve(null),
           this.api.products(businessId),
         ]);
         if (!isCurrent()) return;
@@ -4247,7 +4521,7 @@ export class AppComponent implements OnInit, OnDestroy {
       try {
         const [invoices, dashboard, products] = await Promise.all([
           this.api.invoices(businessId),
-          this.api.dashboard(businessId),
+          this.isModuleTabAvailable('payments') ? this.api.dashboard(businessId) : Promise.resolve(null),
           this.api.products(businessId),
         ]);
         if (!isCurrent()) return;
@@ -4278,6 +4552,11 @@ export class AppComponent implements OnInit, OnDestroy {
   }
 
   payInvoice(invoice: Invoice): void {
+    if (!this.isModuleTabAvailable('payments')) {
+      this.invoiceMessage = this.t(this.featureResolutionUnavailable ? 'ui.moduleStatusUnavailable' : 'ui.moduleComingSoon');
+      this.invoiceMessageKind = 'info';
+      return;
+    }
     if (this.paymentLoading || this.paymentRetryPending) {
       this.error = this.t('ui.m_1c87pqx');
       return;
@@ -4305,6 +4584,11 @@ export class AppComponent implements OnInit, OnDestroy {
 
 
   async createPayment(): Promise<void> {
+    if (!this.isModuleTabAvailable('payments')) {
+      this.paymentMessage = this.t(this.featureResolutionUnavailable ? 'ui.moduleStatusUnavailable' : 'ui.moduleComingSoon');
+      this.paymentMessageKind = 'info';
+      return;
+    }
     const businessSnapshot = this.business;
     if (!businessSnapshot || businessSnapshot.role !== 'owner' || !this.signedIn || !this.currentAuthUid || this.paymentLoading) return;
     const businessId = businessSnapshot.id;
@@ -4376,7 +4660,7 @@ export class AppComponent implements OnInit, OnDestroy {
       try {
         const [payments, dashboard, invoices] = await Promise.all([
           this.api.payments(businessId),
-          this.api.dashboard(businessId),
+          this.isModuleTabAvailable('payments') ? this.api.dashboard(businessId) : Promise.resolve(null),
           this.api.invoices(businessId),
         ]);
         if (!isCurrent()) return;
@@ -4491,6 +4775,9 @@ export class AppComponent implements OnInit, OnDestroy {
       const translated = this.t('ui.m_1nbaoyf');
       this.lastErrorMessage = translated;
       return translated;
+    }
+    if (/^(?:Invoices|Inventory|Ledger|Accounting) is disabled for this business\.$/.test(deniedMessage)) {
+      return this.t('ui.moduleComingSoon');
     }
     if (/AI chat is not configured/i.test(message)) return this.t('ui.m_1kpvtc1');
     if (/timed out/i.test(message)) return this.t('ui.m_1wa8x7o');

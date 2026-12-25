@@ -773,3 +773,34 @@ aba-metric-card.metric-card-action:active .aba-metric-card {
     align-self: flex-start;
   }
 }
+
+
+/* Tenant identity presets: data values are server-allowlisted keys, never user CSS. */
+.shell[data-tenant-theme="ocean"] {
+  --aba-color-primary:#075985; --aba-color-primary-strong:#0c4a6e;
+  --aba-color-primary-soft:#e0f2fe; --aba-color-primary-border:#7dd3fc;
+  --aiba-brand:#075985; --aiba-brand-strong:#0c4a6e; --aiba-brand-bright:#0284c7;
+  --aiba-brand-soft:#e0f2fe; --aiba-brand-line:#7dd3fc;
+  --aiba-brand-teal:#075985; --aiba-brand-teal-deep:#0c4a6e; --aiba-brand-teal-light:#0284c7;
+  --aiba-nav-accent:#7dd3fc;
+}
+.shell[data-tenant-theme="forest"] {
+  --aba-color-primary:#166534; --aba-color-primary-strong:#14532d;
+  --aba-color-primary-soft:#dcfce7; --aba-color-primary-border:#86efac;
+  --aiba-brand:#166534; --aiba-brand-strong:#14532d; --aiba-brand-bright:#16a34a;
+  --aiba-brand-soft:#dcfce7; --aiba-brand-line:#86efac;
+  --aiba-brand-teal:#166534; --aiba-brand-teal-deep:#14532d; --aiba-brand-teal-light:#16a34a;
+  --aiba-nav-accent:#86efac;
+}
+.shell[data-tenant-theme="warm"] {
+  --aba-color-primary:#9a3412; --aba-color-primary-strong:#7c2d12;
+  --aba-color-primary-soft:#ffedd5; --aba-color-primary-border:#fdba74;
+  --aiba-brand:#9a3412; --aiba-brand-strong:#7c2d12; --aiba-brand-bright:#c2410c;
+  --aiba-brand-soft:#ffedd5; --aiba-brand-line:#fdba74;
+  --aiba-brand-teal:#9a3412; --aiba-brand-teal-deep:#7c2d12; --aiba-brand-teal-light:#c2410c;
+  --aiba-nav-accent:#fdba74;
+}
+
+.shell[data-tenant-theme="ocean"] .brand-mark.small{background:#e0f2fe;color:#0c4a6e}
+.shell[data-tenant-theme="forest"] .brand-mark.small{background:#dcfce7;color:#14532d}
+.shell[data-tenant-theme="warm"] .brand-mark.small{background:#ffedd5;color:#7c2d12}

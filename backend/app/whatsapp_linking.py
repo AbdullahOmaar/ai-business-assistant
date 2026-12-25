@@ -122,12 +122,18 @@ def business_id_for_phone_number_id(
     mechanism lives here)."""
     if not phone_number_id:
         return None
-    return session.scalar(
-        select(BusinessSetting.business_id).where(
+    matches = session.scalars(
+        select(BusinessSetting.business_id)
+        .where(
             BusinessSetting.setting_key == CHANNEL_PHONE_NUMBER_ID_KEY,
             BusinessSetting.setting_value == phone_number_id,
         )
-    )
+        .distinct()
+        .limit(2)
+    ).all()
+    # A provider receiving-number ID must resolve to exactly one tenant.
+    # Ambiguous configuration is not a first-row-wins routing decision.
+    return matches[0] if len(matches) == 1 else None
 
 
 # ---------------------------------------------------------------------------

@@ -162,6 +162,76 @@ class TestPageIntegrity(unittest.TestCase):
         self.assertEqual(parsed["inline"], ["boot"])
 
 
+class TestLiveAccessHeaders(unittest.TestCase):
+    def test_public_origin_uses_no_access_headers(self) -> None:
+        with patch.dict("os.environ", {}, clear=True):
+            headers, note = smoke._live_access_headers()
+        self.assertEqual(headers, {})
+        self.assertIn("not configured", note)
+
+    def test_partial_access_configuration_fails_closed(self) -> None:
+        with patch.dict("os.environ", {"CF_ACCESS_CLIENT_ID": "client-id"}, clear=True):
+            headers, note = smoke._live_access_headers()
+        self.assertEqual(headers, {})
+        self.assertIn("incomplete", note)
+
+    def test_complete_access_configuration_is_forwarded_without_logging(self) -> None:
+        with patch.dict(
+            "os.environ",
+            {"CF_ACCESS_CLIENT_ID": "client-id", "CF_ACCESS_CLIENT_SECRET": "client-secret"},
+            clear=True,
+        ):
+            headers, note = smoke._live_access_headers()
+        self.assertEqual(
+            headers,
+            {
+                "CF-Access-Client-Id": "client-id",
+                "CF-Access-Client-Secret": "client-secret",
+            },
+        )
+        self.assertEqual(note, "configured")
+
+
+
+class TestSkipWriteReadOnly(unittest.TestCase):
+    def test_skip_write_never_sends_a_write_request(self) -> None:
+        calls: list[tuple[str, str]] = []
+
+        def fake_http(method: str, url: str, **kwargs):
+            calls.append((method, url))
+            if url.endswith("/"):
+                return 200, {
+                    "content-security-policy": "default-src 'self'; script-src 'self'",
+                    "x-frame-options": "DENY",
+                    "x-content-type-options": "nosniff",
+                    "referrer-policy": "strict-origin-when-cross-origin",
+                    "permissions-policy": "camera=()",
+                    "strict-transport-security": "max-age=31536000",
+                }, "<html><body>preview</body></html>", 0.01
+            if url.endswith("/sw.js"):
+                return 200, {}, "const CACHE_NAME = 'aba-shell-v1.17.0-abcdef123456';", 0.01
+            if url.endswith("/health"):
+                return 200, {}, '{"status":"ok"}', 0.01
+            if url.endswith("/version"):
+                return 200, {}, '{"version":"1.17.0","commit":"abcdef123456","environment":"production"}', 0.01
+            if url.endswith("/readyz"):
+                return 200, {}, '{"status":"ready"}', 0.01
+            if url.endswith(("/docs", "/redoc", "/openapi.json")):
+                return 404, {}, "Not Found", 0.01
+            self.fail(f"Unexpected request in strict read-only mode: {method} {url}")
+
+        with patch.object(smoke, "http", side_effect=fake_http):
+            result = smoke.run_live("https://api.example.test", "https://web.example.test", skip_write=True)
+
+        self.assertTrue(result.passed())
+        self.assertTrue(calls)
+        self.assertTrue(all(method == "GET" for method, _url in calls), calls)
+        self.assertFalse(any("/api/v1/demo/session" in url for _method, url in calls))
+        skipped = {flow.name: flow.detail for flow in result.flows if flow.name.startswith("demo-")}
+        self.assertEqual(set(skipped), {"demo-session", "demo-auth", "demo-reads", "demo-write-cycle"})
+        self.assertTrue(all("no write request issued" in detail for detail in skipped.values()))
+
+
 class TestHttpHelper(unittest.TestCase):
     def _mock_response(self, status: int, body: str) -> MagicMock:
         response = MagicMock()

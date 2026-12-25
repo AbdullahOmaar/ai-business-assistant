@@ -1,5 +1,5 @@
 // Keep each worker release isolated so a failed install cannot delete the active worker's cache.
-const CACHE_NAME = 'aba-shell-v1.17.0-3e4397f8b167';
+const CACHE_NAME = 'aba-shell-v1.17.0-d61a5a8-sw3';
 const CACHE_PREFIX = 'aba-shell-';
 const SHELL_URLS = [
   // Public client bootstrap config; this contains no server credentials or business records.
@@ -57,6 +57,8 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
   if (url.pathname.startsWith('/api/')) return;
+  // Never let a controlled page satisfy the browser's worker-script request from cache.
+  if (url.pathname === '/sw.js' || url.pathname === '/service-worker.js') return;
 
   // Runtime config is public bootstrap data. Refresh it online, but keep the last
   // successful version available when the network is unavailable.
@@ -79,19 +81,21 @@ self.addEventListener('fetch', (event) => {
 
   if (url.pathname === '/runtime-config.json') {
     event.respondWith((async () => {
-      try {
-        const response = await fetch(request);
+      const cache = await caches.open(CACHE_NAME);
+      const cached = await cache.match('/runtime-config.json');
+      const refresh = fetch(request).then(async response => {
         if (response.ok) {
-          const cache = await caches.open(CACHE_NAME);
           await cache.put('/runtime-config.json', response.clone()).catch(() => undefined);
-          return response;
         }
-        const cache = await caches.open(CACHE_NAME);
-        return (await cache.match('/runtime-config.json')) || response;
-      } catch {
-        const cache = await caches.open(CACHE_NAME);
-        return (await cache.match('/runtime-config.json')) || Response.error();
+        return response;
+      }).catch(() => null);
+      // Runtime config gates Firebase initialization. Return the cached public
+      // config immediately when available and refresh it off the startup path.
+      if (cached) {
+        event.waitUntil?.(refresh);
+        return cached;
       }
+      return (await refresh) || Response.error();
     })());
     return;
   }
@@ -107,7 +111,15 @@ self.addEventListener('fetch', (event) => {
   if (/\.(?:js|css|svg|webmanifest)$/.test(url.pathname)) {
     event.respondWith((async () => {
       const cache = await caches.open(CACHE_NAME);
-      return (await cache.match(request)) || fetch(request);
+      // Network-first prevents a still-controlled tab from pinning a previous
+      // deployment's bundle. Keep the current release cached for offline use.
+      try {
+        const response = await fetch(request);
+        if (response.ok) await cache.put(request, response.clone());
+        return response;
+      } catch {
+        return (await cache.match(request)) || Response.error();
+      }
     })());
   }
 });

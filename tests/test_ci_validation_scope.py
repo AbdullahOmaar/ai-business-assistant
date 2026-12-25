@@ -55,18 +55,18 @@ class ChangeAwareValidationScopeTests(unittest.TestCase):
         self.git("commit", "-m", message)
         return self.git("rev-parse", "HEAD")
 
-    def run_selector(self, base: str | None = None) -> dict[str, str]:
+    def run_selector(self, base: str | None = None, *, head_repo: str = "owner/repo", event_name: str = "pull_request") -> dict[str, str]:
         head = self.git("rev-parse", "HEAD")
         output = self.root.parent / f"{self.root.name}-github-output.txt"
         env = os.environ.copy()
         env.update({
             "GITHUB_OUTPUT": str(output),
-            "EVENT_NAME": "pull_request",
+            "EVENT_NAME": event_name,
             "PR_BASE_SHA": base or self.base,
             "PUSH_BEFORE": "",
             "HEAD_SHA": head,
             "PR_HEAD_REF": "test-change-aware-scope",
-            "PR_HEAD_REPO": "owner/repo",
+            "PR_HEAD_REPO": head_repo,
             "REPOSITORY": "owner/repo",
             "REF_NAME": "refs/pull/1/merge",
         })
@@ -97,6 +97,14 @@ class ChangeAwareValidationScopeTests(unittest.TestCase):
             index += 1
         output.unlink(missing_ok=True)
         return values
+
+    def test_authenticated_api_smoke_runs_for_same_repository_pull_requests(self) -> None:
+        plan = self.run_selector()
+        self.assertEqual(plan["api_smoke"], "true")
+
+    def test_authenticated_api_smoke_skips_fork_pull_requests(self) -> None:
+        plan = self.run_selector(head_repo="contributor/fork")
+        self.assertEqual(plan["api_smoke"], "false")
 
     def test_selector_and_backend_audit_verify_exact_candidate_sha(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
@@ -329,6 +337,44 @@ class ChangeAwareValidationScopeTests(unittest.TestCase):
         self.assertEqual(plan["frontend_full"], "true")
         self.assertEqual(plan["backend_container"], "true")
 
+class LiveReleaseWorkflowContractTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.workflow = (REPO_ROOT / ".github" / "workflows" / "live-release-smoke.yml").read_text(encoding="utf-8")
+        self.live_job = self.workflow.split("  live:", 1)[1]
+
+    def test_production_smoke_is_not_triggered_by_pull_requests(self) -> None:
+        triggers = self.workflow.split("permissions:", 1)[0]
+        self.assertIn("  push:", triggers)
+        self.assertIn("branches: [main]", triggers)
+        self.assertIn("  workflow_dispatch:", triggers)
+        self.assertIn("  pull_request:", triggers)
+        self.assertIn("if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'", self.live_job)
+        preview_job = self.workflow.split("  preview-readonly:", 1)[1]
+        self.assertIn("github.event_name == 'pull_request'", preview_job)
+        self.assertIn("github.event.pull_request.head.ref == 'aiba/platform-tenant-identity-theme'", preview_job)
+        self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", preview_job)
+        self.assertIn("preview-readonly-smoke.mjs --skip-write", preview_job)
+
+    def test_live_release_checks_exact_main_sha_and_requires_persistent_origins(self) -> None:
+        self.assertIn("ref: ${{ github.sha }}", self.live_job)
+        self.assertIn('test "$(git rev-parse HEAD)" = "${{ github.sha }}"', self.live_job)
+        self.assertIn("AIBA_LIVE_WEB_URL", self.live_job)
+        self.assertIn("AIBA_LIVE_API_URL", self.live_job)
+        self.assertIn("refusing preview or fallback routing", self.live_job)
+        self.assertIn("Cloudflare PR preview aliases are forbidden", self.live_job)
+        self.assertIn("Legacy Vercel and Pages preview API hosts are forbidden", self.live_job)
+        self.assertNotIn("CF_ACCESS_CLIENT_SECRET", self.live_job)
+
+    def test_production_smoke_is_read_only_and_requires_authenticated_viewport_evidence(self) -> None:
+        self.assertIn("production_smoke.py --skip-write --api", self.live_job)
+        self.assertIn("Capture authenticated live screenshots at 390px and 1440px", self.live_job)
+        self.assertIn("node tools/live-release-smoke.mjs", self.live_job)
+        browser_smoke = (REPO_ROOT / "frontend" / "tools" / "live-release-smoke.mjs").read_text(encoding="utf-8")
+        self.assertIn(".demo-login-button:visible", browser_smoke)
+        self.assertIn("'Authenticated workspace: ' + (authenticated ? 'PASS' : 'NOT AVAILABLE')", browser_smoke)
+        self.assertIn("'Authenticated workspace: FAIL'", browser_smoke)
+        self.assertIn("live-390.png", browser_smoke)
+        self.assertIn("live-1440.png", browser_smoke)
 
 if __name__ == "__main__":
     unittest.main()

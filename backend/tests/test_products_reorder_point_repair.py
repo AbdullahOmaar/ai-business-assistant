@@ -1,41 +1,36 @@
-"""Repair of products.reorder_point on a database behind the migration
-chain (live incident 2026-11-30: production's schema was stuck at
-migration 0022, so GET /products and 7 more endpoints returned 500;
-the fix is migrations 0023-0029 + ``alembic upgrade head``).
+"""Repair products.reorder_point on a database whose schema diverged.
 
-Why this test exists: every other test builds its schema with
-``Base.metadata.create_all`` from the models, so a database whose
-schema lags the migration chain is invisible to the suite — that is
-exactly how production ended up six migrations behind while CI stayed
-green. These tests build the schema ONLY by running the Alembic
-migrations on a scratch PostgreSQL database, then:
+Why this test exists: ``alembic upgrade head`` is a no-op when the
+revision marker says the database is current, even if an operator or
+an earlier deployment has lost a column. The test starts with a scratch
+PostgreSQL database at the historical 0028 revision, catches it up to
+the current model schema, then removes only ``products.reorder_point``.
+It proves that the API fails closed on the divergent schema and that
+the idempotent 0029 repair function restores the missing column and
+check constraint without changing the already-current Alembic marker.
 
-- prove the catch-up path works: a database at 0022 upgraded to head
-  gains every object 0023-0029 adds (including
-  ``products.reorder_point``, which 0024 adds) and lands on the current
-  head (pinned in exactly one place: test_ledger_schema.py);
-- reproduce the diverged-database symptom (drop the column on a
-  database stamped at the old head -> 500) and prove migration 0029
-  repairs it (-> 200) idempotently — 0029 is still needed for the
-  check constraint no migration ever created, and for any database
-  stamped at/above 0024 without the column;
-- guard the whole migrated schema against the models (the drift
-  check CI's ``alembic check`` failed to provide).
+A separate test proves the 0028-to-current migration chain and guards
+the whole migrated schema against the models (the drift check CI's
+``alembic check`` failed to provide).
 
 Needs a PostgreSQL server: skipped when ``DATABASE_URL`` is unset (CI
 always sets it for the backend job). The scratch database is created
 and dropped by the fixture, so the shared CI test database is untouched.
 """
 
+import importlib.util
 import os
 import subprocess
 import sys
 import uuid
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import patch
 from uuid import UUID
 
 import pytest
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import make_url
@@ -48,8 +43,6 @@ from app.security import AuthenticatedPrincipal
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 OWNER = "reorder-point-repair-test-owner"
-REPAIR_REVISION = "0029_reorder_point_repair"
-
 # Captured at import time: an earlier test file in the full run
 # (test_byok_keys.py) pops DATABASE_URL from the process environment
 # in its teardown, so re-reading os.environ inside the fixtures
@@ -94,9 +87,7 @@ def _alembic(*args: str, database_url: str) -> subprocess.CompletedProcess[str]:
 
 @pytest.fixture
 def migrated_db(monkeypatch):
-    """Scratch PostgreSQL database migrated to 0028 by Alembic — the
-    pre-repair state: the chain is at its old head and the repair
-    migration 0029 has not run yet."""
+    """Scratch PostgreSQL database migrated to 0028 for chain catch-up coverage."""
     scratch = f"aiba_repair_{uuid.uuid4().hex[:12]}"
     server = create_engine(_server_url(), isolation_level="AUTOCOMMIT")
     with server.connect() as conn:
@@ -123,6 +114,11 @@ def migrated_db(monkeypatch):
 
 @pytest.fixture
 def api_env(migrated_db, monkeypatch):
+    # The current ORM includes migration 0040's legacy_core_access column.
+    # Bring this scratch database to the application schema before exercising
+    # the deliberately divergent products.reorder_point column below.
+    upgraded = _alembic("upgrade", "head", database_url=migrated_db)
+    assert upgraded.returncode == 0, upgraded.stdout + upgraded.stderr
     engine = create_engine(migrated_db)
     previous_factory = getattr(app.state, "session_factory", None)
     previous_resolver = getattr(app.state, "principal_resolver", None)
@@ -137,6 +133,11 @@ def api_env(migrated_db, monkeypatch):
         )
         assert created.status_code == 201, created.text
         business_id = created.json()["id"]
+        inventory_enabled = client.put(
+            f"/api/v1/businesses/{business_id}/settings/inventory.enabled",
+            json={"setting_value": "true"},
+        )
+        assert inventory_enabled.status_code == 200, inventory_enabled.text
         yield {"client": client, "business_id": business_id, "engine": engine,
                "database_url": migrated_db}
     finally:
@@ -172,32 +173,39 @@ def test_products_list_500_without_column_then_200_after_repair(api_env):
 
     # Reproduce the diverged-database state: the column is gone, so the
     # list endpoint (which selects every mapped Product column) 500s.
-    # Upgrading to the then-head (0028) on this database is a no-op —
-    # Alembic already believes it is there — which is why the column
-    # could only come back through a repair migration.
+    # Alembic already records the current head, so a normal upgrade is a
+    # no-op and cannot repair this manually diverged schema.
     with engine.begin() as conn:
         conn.execute(text("ALTER TABLE products DROP COLUMN reorder_point"))
-    assert _alembic("upgrade", "0028_ledger_schema",
+    assert _alembic("upgrade", "head",
                     database_url=api_env["database_url"]).returncode == 0
     assert client.get(_products_url(api_env)).status_code == 500
 
-    # The repair migration restores the column (and the check constraint
-    # the chain never created) on the diverged database.
-    repaired = _alembic("upgrade", REPAIR_REVISION,
-                        database_url=api_env["database_url"])
-    assert repaired.returncode == 0, repaired.stdout + repaired.stderr
+    # Re-run the idempotent repair migration against the diverged schema
+    # without rewriting Alembic's already-current revision marker.
+    migration_path = BACKEND_DIR / "migrations" / "versions" / "0029_reorder_point_repair.py"
+    spec = importlib.util.spec_from_file_location("migration_0029_repair", migration_path)
+    assert spec is not None and spec.loader is not None
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    with engine.begin() as connection:
+        operations = Operations(MigrationContext.configure(connection))
+        with patch.object(migration, "op", operations):
+            migration.upgrade()
     current = _alembic("current", database_url=api_env["database_url"])
-    assert REPAIR_REVISION in current.stdout, current.stdout
+    assert "0044_demo_default_trial_plan" in current.stdout, current.stdout
 
     listed = client.get(_products_url(api_env))
     assert listed.status_code == 200, listed.text
     assert listed.json()[0]["name"] == "Sand"
     assert listed.json()[0]["reorder_point"] is None
 
-    # Idempotency: re-running the repair (and upgrade head) is a no-op.
+    # Idempotency: re-running the repair and upgrading head are no-ops.
+    with engine.begin() as connection:
+        operations = Operations(MigrationContext.configure(connection))
+        with patch.object(migration, "op", operations):
+            migration.upgrade()
     assert _alembic("upgrade", "head",
-                    database_url=api_env["database_url"]).returncode == 0
-    assert _alembic("upgrade", REPAIR_REVISION,
                     database_url=api_env["database_url"]).returncode == 0
     assert client.get(_products_url(api_env)).status_code == 200
 

@@ -28,6 +28,11 @@ import { ApiService, PlatformPlan, PlatformBusinessEntitlements } from './api.se
             } @else {
               <p class="price-note">{{ t('app.platformPlans.copy.priceUnset') }}</p>
             }
+            @if (plan.is_default_trial) {
+              <p class="price-note" role="status">{{ t('app.platformPlans.copy.defaultTrialSelected') }}</p>
+            } @else if (canManage && plan.status === 'published') {
+              <button class="outline-button" type="button" [disabled]="saving || !reason.trim()" (click)="setDefaultTrialPlan(plan)">{{ t('app.platformPlans.copy.setDefaultTrial') }}</button>
+            }
             <div class="feature-list">
               @for (key of featureKeys; track key) {
                 <span [class.enabled]="plan.features[key] === true">{{ featureLabel(key) }} · {{ plan.features[key] === true ? t('app.platformPlans.copy.on') : t('app.platformPlans.copy.off') }}</span>
@@ -92,9 +97,9 @@ import { ApiService, PlatformPlan, PlatformBusinessEntitlements } from './api.se
               <label><span>{{ t('app.platformPlans.copy.workspaceId') }}</span><input name="businessId" [(ngModel)]="businessId" required></label>
               <label><span>{{ t('app.platformPlans.copy.publishedPlanVersion') }}</span><select name="selectedPlanId" [(ngModel)]="selectedPlanId" required><option value="">{{ t('app.platformPlans.copy.selectPlan') }}</option>@for (plan of publishedPlans; track plan.id) { <option [value]="plan.id">{{ plan.plan_key }} v{{ plan.version }} · {{ language === 'ar' ? plan.name_ar : plan.name_en }}</option> }</select></label>
               <label><span>{{ t('app.platformPlans.copy.lifecycleState') }}</span><select name="assignmentStatus" [(ngModel)]="assignmentStatus"><option value="active">{{ t('app.platformPlans.copy.active') }}</option><option value="trialing">{{ t('app.platformPlans.copy.trial') }}</option><option value="paused">{{ t('app.platformPlans.copy.paused') }}</option><option value="expired">{{ t('app.platformPlans.copy.expired') }}</option></select></label>
-              @if (assignmentStatus === 'trialing') { <label><span>{{ t('app.platformPlans.copy.trialEnd') }}</span><input type="datetime-local" name="trialEndsAt" [(ngModel)]="trialEndsAt" required></label> }
+              @if (assignmentStatus === 'trialing') { <p class="price-note">{{ t('app.platformPlans.copy.trial') }}</p> }
               <label><span>{{ t('app.platformPlans.copy.assignmentReason') }}</span><textarea name="assignmentReason" [(ngModel)]="assignmentReason" maxlength="500" rows="2" required></textarea></label>
-              <button class="primary-button" type="submit" [disabled]="saving || !businessId.trim() || !selectedPlanId || !assignmentReason.trim() || (assignmentStatus === 'trialing' && !trialEndsAt)">{{ t('app.platformPlans.copy.assign') }}</button>
+              <button class="primary-button" type="submit" [disabled]="saving || !businessId.trim() || !selectedPlanId || !assignmentReason.trim()">{{ t('app.platformPlans.copy.assign') }}</button>
             </form>
           </article>
 
@@ -148,8 +153,8 @@ export class PlatformPlansAdminComponent implements OnInit {
   @Input() language: 'ar' | 'en' = 'ar';
   @Input() canManage = false;
 
-  readonly featureKeys = ['hr', 'ledger', 'byok', 'durable_engine', 'transport', 'mcp'];
-  readonly limitKeys = ['ASSISTANT_CHAT', 'ASSISTANT_EXECUTION', 'CSV_IMPORT', 'MCP_TOOLS'];
+  readonly featureKeys = ['hr', 'ledger', 'byok', 'durable_engine', 'transport', 'mcp', 'invoices', 'inventory', 'accounting', 'catalog'];
+  readonly limitKeys = ['ASSISTANT_CHAT', 'ASSISTANT_EXECUTION', 'CSV_IMPORT', 'MCP_TOOLS', 'whatsapp.service.basic.monthly', 'whatsapp.service.growth.monthly', 'whatsapp.service.pro.monthly', 'whatsapp.offer.basic.monthly', 'whatsapp.offer.growth.monthly', 'whatsapp.offer.pro.monthly', 'whatsapp.topup.messages', 'whatsapp.topup.egp_minor', 'whatsapp.topup.sar_minor', 'whatsapp.trial_days'];
   plans: PlatformPlan[] = [];
   loading = false;
   saving = false;
@@ -162,13 +167,12 @@ export class PlatformPlansAdminComponent implements OnInit {
   planKey = '';
   nameAr = '';
   nameEn = '';
-  featureValues: Record<string, boolean> = { hr: false, ledger: false, byok: false, durable_engine: false, transport: false, mcp: false };
-  limitValues: Record<string, string> = { ASSISTANT_CHAT: '', ASSISTANT_EXECUTION: '', CSV_IMPORT: '', MCP_TOOLS: '' };
+  featureValues: Record<string, boolean> = { hr: false, ledger: false, byok: false, durable_engine: false, transport: false, mcp: false, invoices: false, inventory: false, accounting: false, catalog: false };
+  limitValues: Record<string, string> = Object.fromEntries(['ASSISTANT_CHAT', 'ASSISTANT_EXECUTION', 'CSV_IMPORT', 'MCP_TOOLS', 'whatsapp.service.basic.monthly', 'whatsapp.service.growth.monthly', 'whatsapp.service.pro.monthly', 'whatsapp.offer.basic.monthly', 'whatsapp.offer.growth.monthly', 'whatsapp.offer.pro.monthly', 'whatsapp.topup.messages', 'whatsapp.topup.egp_minor', 'whatsapp.topup.sar_minor', 'whatsapp.trial_days'].map(key => [key, '']));
   reason = '';
   businessId = '';
   selectedPlanId = '';
   assignmentStatus: 'active' | 'trialing' | 'paused' | 'expired' = 'active';
-  trialEndsAt = '';
   assignmentReason = '';
   overrideBusinessId = '';
   overrideFeature = 'hr';
@@ -202,6 +206,10 @@ export class PlatformPlansAdminComponent implements OnInit {
       durable_engine: 'app.platformPlans.feature.durableEngine',
       transport: 'app.platformPlans.feature.transport',
       mcp: 'app.platformPlans.feature.mcp',
+      invoices: 'app.platformPlans.feature.invoices',
+      inventory: 'app.platformPlans.feature.inventory',
+      accounting: 'app.platformPlans.feature.accounting',
+      catalog: 'app.platformPlans.feature.catalog',
     };
     return keys[key] ? this.t(keys[key]) : key;
   }
@@ -294,12 +302,23 @@ export class PlatformPlansAdminComponent implements OnInit {
     finally { this.saving = false; }
   }
 
+  async setDefaultTrialPlan(plan: PlatformPlan): Promise<void> {
+    if (plan.status !== 'published' || !this.reason.trim()) return;
+    this.saving = true; this.error = ''; this.success = '';
+    try {
+      await this.api.platformSetDefaultTrialPlan(plan.id, this.reason.trim());
+      this.success = this.t('app.platformPlans.copy.defaultTrialSaved');
+      this.reason = ''; await this.load();
+    } catch { this.error = this.t('app.platformPlans.copy.defaultTrialFailed'); }
+    finally { this.saving = false; }
+  }
+
   async assignPlan(): Promise<void> {
     this.saving = true; this.error = ''; this.success = '';
     try {
       await this.api.platformAssignPlan(this.businessId.trim(), {
         plan_id: this.selectedPlanId, status: this.assignmentStatus,
-        trial_ends_at: this.assignmentStatus === 'trialing' ? new Date(this.trialEndsAt).toISOString() : undefined,
+        trial_ends_at: undefined,
         reason: this.assignmentReason.trim(),
       });
       this.success = this.t('app.platformPlans.copy.assignmentSaved');

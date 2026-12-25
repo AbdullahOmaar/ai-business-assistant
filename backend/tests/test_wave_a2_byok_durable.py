@@ -90,6 +90,7 @@ def env():
     previous_resolver = getattr(app.state, "principal_resolver", None)
     previous_master_key = os.environ.get("BYOK_MASTER_KEY")
     previous_platform_key = os.environ.get("OPENAI_API_KEY")
+    previous_firebase_project = os.environ.get("FIREBASE_PROJECT_ID")
     master_key = Fernet.generate_key().decode()
     app.state.session_factory = factory
     subject = {"value": OWNER}
@@ -98,6 +99,10 @@ def env():
     )
     os.environ["BYOK_MASTER_KEY"] = master_key
     os.environ.pop("OPENAI_API_KEY", None)
+    # The fixture installs a synthetic principal resolver below. Do not let
+    # an inherited Firebase project make application startup replace it
+    # with the production token resolver.
+    os.environ.pop("FIREBASE_PROJECT_ID", None)
     with TestClient(app, raise_server_exceptions=False) as client:
         yield {
             "client": client, "factory": factory,
@@ -111,6 +116,10 @@ def env():
         os.environ.pop("OPENAI_API_KEY", None)
     else:
         os.environ["OPENAI_API_KEY"] = previous_platform_key
+    if previous_firebase_project is None:
+        os.environ.pop("FIREBASE_PROJECT_ID", None)
+    else:
+        os.environ["FIREBASE_PROJECT_ID"] = previous_firebase_project
     if previous_factory is None:
         if hasattr(app.state, "session_factory"):
             del app.state.session_factory

@@ -36,7 +36,7 @@ from __future__ import annotations
 import json
 import logging
 from typing import Callable
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
@@ -53,9 +53,11 @@ from app.security import (
     authorize_membership,
 )
 from app.services import _audit as _service_audit
+from app.whatsapp_billing import compensate_failed_send, resolve_plan_tier, reserve_message
 from app.whatsapp_transport import (
     InboundMessage,
     WhatsAppProvider,
+    WhatsAppDeliveryRejected,
     WhatsAppProviderUnavailable,
     create_provider,
 )
@@ -216,14 +218,48 @@ def _send_text(
     kind: str = "text",
     conversation_id: UUID | None = None,
     proposal_id: UUID | None = None,
+    category: str = "service",
+    idempotency_key: str | None = None,
 ) -> None:
     """Send one text and record it in the ledger. A send failure is
     logged, never raised — the webhook still answers 200 so the
     provider does not retry a message we already claimed."""
+    if category not in {"service", "offer"}:
+        logger.error("WhatsApp send rejected for unsupported category")
+        return
+    reservation_key = idempotency_key or f"whatsapp-outbound:{uuid4().hex}"
+    try:
+        reservation = reserve_message(
+            session,
+            business_id=business_id,
+            plan_tier=resolve_plan_tier(session, business_id=business_id),
+            category=category,
+            currency_code=(session.get(Business, business_id).currency_code or "EGP").upper(),
+            idempotency_key=reservation_key,
+        )
+    except Exception:
+        logger.exception("WhatsApp allowance reservation failed for business %s", business_id)
+        return
+    if reservation not in {"included", "credit"}:
+        logger.info("WhatsApp message not sent: allowance unavailable or duplicate (business %s)", business_id)
+        return
     try:
         message_id = provider.send_text(to_wa_id=to_wa_id, body=body)
-    except Exception:  # noqa: BLE001 - a transport failure must not fail the webhook
-        logger.exception("WhatsApp send failed for business %s", business_id)
+    except WhatsAppDeliveryRejected:
+        # Refund only when the provider explicitly guarantees non-delivery.
+        # A generic timeout is ambiguous and keeps the reservation to avoid
+        # double delivery if the provider accepted the request.
+        try:
+            compensate_failed_send(
+                session, business_id=business_id,
+                idempotency_key=reservation_key,
+            )
+        except Exception:
+            logger.exception("WhatsApp rejected-send compensation failed for business %s", business_id)
+        logger.warning("WhatsApp provider explicitly rejected delivery for business %s", business_id)
+        return
+    except Exception:  # noqa: BLE001 - outcome is ambiguous; retain reservation
+        logger.exception("WhatsApp send outcome is unknown for business %s", business_id)
         return
     linking.record_outbound(
         session,
@@ -277,12 +313,14 @@ async def _run_pipeline(
             "WhatsApp pipeline failed for business %s (HTTP %s)", business_id, exc.status_code
         )
         _send_text(session, provider, business_id=business_id,
-                   to_wa_id=message.wa_id, body=_PIPELINE_ERROR)
+                   to_wa_id=message.wa_id, body=_PIPELINE_ERROR,
+                   idempotency_key=f"whatsapp:{message.wamid}:pipeline-error")
         return
     except Exception:  # noqa: BLE001 - one bad turn must not fail the webhook
         logger.exception("WhatsApp pipeline crashed for business %s", business_id)
         _send_text(session, provider, business_id=business_id,
-                   to_wa_id=message.wa_id, body=_PIPELINE_ERROR)
+                   to_wa_id=message.wa_id, body=_PIPELINE_ERROR,
+                   idempotency_key=f"whatsapp:{message.wamid}:pipeline-error")
         return
 
     answer = result.get("answer", "") if isinstance(result, dict) else ""
@@ -320,6 +358,7 @@ async def _run_pipeline(
         _send_text(
             session, provider, business_id=business_id, to_wa_id=message.wa_id,
             body=sent_body, conversation_id=conversation_id, proposal_id=proposal_id,
+            idempotency_key=f"whatsapp:{message.wamid}:assistant-reply",
         )
 
 
@@ -376,7 +415,8 @@ async def _run_voice_pipeline(
     )
     if not outcome.understood or not outcome.text:
         _send_text(session, provider, business_id=business_id,
-                   to_wa_id=message.wa_id, body=_VOICE_NOT_UNDERSTOOD)
+                   to_wa_id=message.wa_id, body=_VOICE_NOT_UNDERSTOOD,
+                   idempotency_key=f"whatsapp:{message.wamid}:voice-fallback")
         return True
     await _run_pipeline(
         session, provider, business_id=business_id,
@@ -434,20 +474,24 @@ async def _process_message(
         session.commit()
         if outcome == "linked":
             _send_text(session, provider, business_id=business_id,
-                       to_wa_id=message.wa_id, body=_WELCOME.format(name=name))
+                       to_wa_id=message.wa_id, body=_WELCOME.format(name=name),
+                       idempotency_key=f"whatsapp:{message.wamid}:welcome")
         elif outcome == "number_taken":
             _send_text(session, provider, business_id=business_id,
-                       to_wa_id=message.wa_id, body=_NUMBER_TAKEN.format(name=name))
+                       to_wa_id=message.wa_id, body=_NUMBER_TAKEN.format(name=name),
+                       idempotency_key=f"whatsapp:{message.wamid}:number-taken")
         else:  # user_has_other
             _send_text(session, provider, business_id=business_id,
-                       to_wa_id=message.wa_id, body=_USER_HAS_OTHER.format(name=name))
+                       to_wa_id=message.wa_id, body=_USER_HAS_OTHER.format(name=name),
+                       idempotency_key=f"whatsapp:{message.wamid}:other-link")
         return "processed"
 
     link = linking.find_active_link(session, business_id=business_id, wa_id=message.wa_id)
     if link is None:
         if not linking.intro_already_sent(session, business_id=business_id, wa_id=message.wa_id):
             _send_text(session, provider, business_id=business_id,
-                       to_wa_id=message.wa_id, body=_INTRO.format(name=name), kind="intro")
+                       to_wa_id=message.wa_id, body=_INTRO.format(name=name), kind="intro",
+                       idempotency_key=f"whatsapp:{message.wamid}:intro")
         return "processed"
     if message.kind == "audio":
         # Voice (phase ص): transcribed only when media bytes AND a
@@ -463,7 +507,8 @@ async def _process_message(
         # a polite text-only answer, never a silent drop and never
         # a guess.
         _send_text(session, provider, business_id=business_id,
-                   to_wa_id=message.wa_id, body=_TEXT_ONLY)
+                   to_wa_id=message.wa_id, body=_TEXT_ONLY,
+                   idempotency_key=f"whatsapp:{message.wamid}:text-only")
         return "processed"
     await _run_pipeline(
         session, provider, business_id=business_id,

@@ -4,6 +4,17 @@ import { isDefinitiveNoWriteHttpStatus } from './api-request-error';
 
 export interface ReleaseInfo { version: string; commit: string; environment: string; }
 
+export interface TenantIdentityProfile {
+  business_id: string;
+  display_name_ar: string | null;
+  display_name_en: string | null;
+  brand_mark: 'monogram' | 'spark' | 'store' | 'briefcase';
+  theme_preset: 'modern-hybrid' | 'ocean' | 'forest' | 'warm';
+  show_platform_name: boolean;
+  version: number;
+  updated_at: string | null;
+}
+
 export interface Business {
   id: string;
   name: string;
@@ -253,7 +264,7 @@ export interface PlatformRoleAuditEventPage {
 
 export interface PlatformPlan {
   id: string; plan_key: string; version: number; name_ar: string; name_en: string;
-  status: 'draft' | 'published' | 'retired'; price_amount: string | null; currency_code: string | null;
+  status: 'draft' | 'published' | 'retired'; is_default_trial: boolean; price_amount: string | null; currency_code: string | null;
   features: Record<string, boolean>; limits: Record<string, number>;
   published_at: string | null; created_at: string | null; updated_at: string | null;
 }
@@ -353,9 +364,8 @@ export interface BusinessSettingItem { id: string; setting_key: string; setting_
 // D7 — one resolved feature state per registered flag, from
 // GET /api/v1/businesses/{business_id}/features (tier default +
 // per-business override + per-flag kill switch, resolved server-side).
-// The six flags are named explicitly: the contract tests pin exactly
-// this set, and a new flag must add its key here (and in the
-// contract tests) rather than slipping through an index signature.
+// Feature keys are explicit so the client contract stays aligned with
+// the server's canonical registry; unknown keys must not silently pass.
 export interface BusinessFeatureState { enabled: boolean; killed: boolean; }
 export interface BusinessFeatures {
   business_id: string;
@@ -367,6 +377,10 @@ export interface BusinessFeatures {
     durable_engine: BusinessFeatureState;
     transport: BusinessFeatureState;
     mcp: BusinessFeatureState;
+    invoices: BusinessFeatureState;
+    inventory: BusinessFeatureState;
+    catalog: BusinessFeatureState;
+    accounting: BusinessFeatureState;
   };
 }
 // The resumed-card state chip needs only the proposal's identity, action
@@ -426,7 +440,10 @@ export class ApiService {
     return await response.json() as ReleaseInfo;
   }
 
-  async createDemoSession(): Promise<{ custom_token: string }> {
+  async createDemoSession(tenantSlot: 'A' | 'B'): Promise<{
+    id_token: string; refresh_token: string; expires_in: number; local_id: string; email: string;
+  }> {
+    if (tenantSlot !== 'A' && tenantSlot !== 'B') throw new Error('Choose an isolated demo workspace.');
     const config = await this.auth.getRuntimeConfig();
     const base = (config.apiBaseUrl || '').trim().replace(/\/$/, '');
     if (!base || base.includes('YOUR-BACKEND')) throw new Error('The backend URL is not configured.');
@@ -435,7 +452,8 @@ export class ApiService {
     try {
       const response = await fetch(base + '/api/v1/demo/session', {
         method: 'POST',
-        headers: { 'Accept': 'application/json' },
+        headers: { 'Accept': 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tenant_slot: tenantSlot }),
         cache: 'no-store',
         signal: controller.signal,
       });
@@ -447,11 +465,18 @@ export class ApiService {
         } catch { /* Keep the safe fallback for non-JSON provider responses. */ }
         throw new ApiRequestError(message, response.status);
       }
-      const payload = await response.json() as { custom_token?: unknown };
-      if (typeof payload.custom_token !== 'string' || !payload.custom_token.trim()) {
+      const payload = await response.json() as {
+        id_token?: unknown; refresh_token?: unknown; expires_in?: unknown; local_id?: unknown; email?: unknown;
+      };
+      if (typeof payload.id_token !== 'string' || !payload.id_token.trim() ||
+          typeof payload.refresh_token !== 'string' || !payload.refresh_token.trim() ||
+          !Number.isFinite(Number(payload.expires_in)) || Number(payload.expires_in) <= 0 ||
+          typeof payload.local_id !== 'string' || !payload.local_id.trim() ||
+          typeof payload.email !== 'string' || !payload.email.trim()) {
         throw new Error('Demo sign-in returned an invalid session.');
       }
-      return { custom_token: payload.custom_token };
+      return { id_token: payload.id_token, refresh_token: payload.refresh_token,
+        expires_in: Number(payload.expires_in), local_id: payload.local_id, email: payload.email };
     } catch (error) {
       if ((error as { name?: string } | null)?.name === 'AbortError') {
         throw new Error('Demo sign-in timed out. Check your connection and retry.');
@@ -462,7 +487,7 @@ export class ApiService {
     }
   }
 
-  private async request<T>(path: string, method = 'GET', body?: unknown, extraHeaders: Record<string, string> = {}): Promise<T> {
+  private async request<T>(path: string, method = 'GET', body?: unknown, extraHeaders: Record<string, string> = {}, timeoutMs = 15_000): Promise<T> {
     const config = await this.auth.getRuntimeConfig();
     const base = (config.apiBaseUrl || '').trim().replace(/\/$/, '');
     if (!base || base.includes('YOUR-BACKEND')) {
@@ -470,7 +495,7 @@ export class ApiService {
     }
     const token = await this.auth.idToken();
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 15_000);
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
     try {
       let response: Response;
       try {
@@ -722,6 +747,12 @@ export class ApiService {
     );
   }
 
+  platformSetDefaultTrialPlan(planId: string, reason: string): Promise<PlatformPlan> {
+    return this.request<PlatformPlan>(
+      `/api/v1/platform-admin/plans/${encodeURIComponent(planId)}/default-trial`, 'POST', { reason }
+    );
+  }
+
   platformAssignPlan(businessId: string, body: {
     plan_id: string; status: 'trialing' | 'active' | 'paused' | 'expired';
     starts_at?: string; ends_at?: string; trial_ends_at?: string; reason: string;
@@ -803,6 +834,23 @@ export class ApiService {
     );
   }
 
+  businessIdentity(businessId: string): Promise<TenantIdentityProfile> {
+    return this.request<TenantIdentityProfile>(`/api/v1/businesses/${encodeURIComponent(businessId)}/identity`);
+  }
+
+  platformBusinessIdentity(businessId: string): Promise<TenantIdentityProfile> {
+    return this.request<TenantIdentityProfile>(`/api/v1/platform-admin/businesses/${encodeURIComponent(businessId)}/identity`);
+  }
+
+  platformUpdateBusinessIdentity(businessId: string, body: {
+    display_name_ar: string | null; display_name_en: string | null;
+    brand_mark: TenantIdentityProfile['brand_mark']; theme_preset: TenantIdentityProfile['theme_preset'];
+    show_platform_name: boolean; expected_version: number; reason: string;
+  }): Promise<TenantIdentityProfile> {
+    return this.request<TenantIdentityProfile>(
+      `/api/v1/platform-admin/businesses/${encodeURIComponent(businessId)}/identity`, 'PATCH', body
+    );
+  }
   platformBusinessStatus(businessId: string, body: { is_active: boolean; reason: string }): Promise<{
     business: PlatformBusiness; changed: boolean; message: string;
   }> {
@@ -858,7 +906,7 @@ export class ApiService {
   }
 
   listBusinesses(): Promise<Business[]> {
-    return this.request<Business[]>('/api/v1/businesses');
+    return this.request<Business[]>('/api/v1/businesses', 'GET', undefined, {}, 30_000);
   }
   createBusiness(body: { name: string; currency_code: string }): Promise<Business> {
     return this.request<Business>('/api/v1/businesses', 'POST', body);

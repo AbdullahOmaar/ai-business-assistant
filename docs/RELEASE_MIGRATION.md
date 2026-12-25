@@ -24,6 +24,18 @@ from the API project's **Build Command** in the Vercel dashboard:
 
   (If there is no existing build command, the script alone is the
   Build Command.)
+
+- The same Build Command supports an explicitly isolated Demo Preview
+  database. The Preview environment must set `AIBA_DEPLOYMENT_MODE=demo`,
+  `AIBA_DEMO_MIGRATIONS_ENABLED=true`, and the exact non-secret
+  `AIBA_DEMO_DATABASE_HOST` and `AIBA_DEMO_DATABASE_NAME` allowlists.
+  The sensitive `DATABASE_URL` must point to that exact Neon host and
+  database name. Generic Preview builds skip; Demo mode without the
+  opt-in or exact match fails closed. Production keeps its existing
+  guarded path. The script upgrades from the initial revision through
+  Alembic head, which creates `businesses` (0001) and applies 0039–0043.
+  Alembic's revision table makes repeat `upgrade head` invocations a
+  no-op after success.
 - If the root is the repository root, use:
 
   ```
@@ -35,6 +47,13 @@ works. This is a **dashboard setting applied once by the manager** —
 the repository cannot set it, and this PR does not try to.
 
 ## Why this shape (and what was ruled out)
+
+- **Demo Preview is build-time only and opt-in.** It requires the Vercel
+  Preview environment, explicit demo mode, a separate migration opt-in,
+  and an exact Neon hostname/database-name allowlist. It never runs for
+  a generic Preview, and refuses if the configured URL does not match
+  both allowlist values. Keep these variables configured only in the
+  isolated Demo Preview environment; never copy the Production URL.
 
 - **Build time, not app startup.** The app deliberately does not
   auto-run Alembic at startup (repository rule). A migration at startup

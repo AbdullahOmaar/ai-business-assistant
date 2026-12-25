@@ -81,8 +81,10 @@ import { AbaStateMessageComponent } from './shared/ui/aba-state-message.componen
                           <button class="secondary danger" type="button" (click)="voidRequest.emit($event)">{{ t('ui.m_lnwycg') }}</button>
                         }
                       } @else if (detail.status === 'issued') {
-                        @if (role === 'owner' && hasOutstanding) {
+                        @if (role === 'owner' && hasOutstanding && paymentsAvailable) {
                           <button class="primary" type="button" (click)="pay.emit()">{{ t('ui.m_1r6bzbj') }}</button>
+                        } @else if (role === 'owner' && hasOutstanding) {
+                          <small class="muted">{{ t('ui.moduleComingSoon') }}</small>
                         }
                         <button class="secondary" type="button" (click)="print.emit()">{{ t('ui.m_qskvru') }}</button>
                         @if (role === 'owner') { <button class="secondary danger" type="button" (click)="voidRequest.emit($event)">{{ t('ui.m_lnwycg') }}</button> }
@@ -149,6 +151,7 @@ export class InvoiceDetailDrawerComponent {
   @Input() statusTone = '';
   @Input() statusLabel = '';
   @Input() hasOutstanding = false;
+  @Input() paymentsAvailable = true;
   @Input() transportUnitName = '';
 
   @Output() close = new EventEmitter<void>();

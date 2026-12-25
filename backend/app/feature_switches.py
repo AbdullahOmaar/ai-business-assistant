@@ -16,11 +16,12 @@ The mechanism:
 - The company-size tier is itself a per-business BusinessSetting
   (``company.size_tier``: small | medium | large), DEFAULT ``small``;
   an unset or unparsable stored value falls back to ``small``.
-- Resolution (``is_feature_enabled``): the per-business override —
-  the BusinessSetting ``<feature>.enabled``, written through the
-  existing generic owner-only PUT /settings/{key} endpoint, exactly
-  like the older switches — WINS when present; otherwise the
-  registry default for the business's size tier applies.
+- Resolution (``is_feature_enabled``): operator kill switch first,
+  then an explicit Platform Admin tenant override, then the active
+  published plan entitlement. Legacy owner-managed BusinessSetting
+  overrides remain available only to migration-grandfathered tenants
+  without a current plan assignment; new tenants cannot self-enable
+  paid core modules through generic settings.
 - Kill switch (D7): the operator env var ``FEATURE_<KEY>_KILL``
   (e.g. ``FEATURE_HR_KILL=1``) forces a feature OFF for EVERY
   business, beating the tier default AND the per-business override.
@@ -80,14 +81,56 @@ from __future__ import annotations
 import os
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import inspect, select
 from sqlalchemy.orm import Session
 
-from app.models import BusinessSetting
-from app.platform_plan_resolution import assigned_plan_feature, tenant_feature_override
+from app.models import Business, BusinessSetting
+from app.platform_plan_resolution import current_plan_assignment, resolve_plan_feature
 
 # Configuration keys (BusinessSetting rows, per business).
 COMPANY_SIZE_TIER_KEY = "company.size_tier"
+
+# These core modules were already released before plan entitlements existed.
+# Only workspaces explicitly marked by migration 0040 may continue using the
+# legacy owner-managed BusinessSetting fallback.
+LEGACY_CORE_FEATURE_KEYS = frozenset({"invoices", "inventory", "accounting", "catalog"})
+LEGACY_CORE_SETTING_KEYS = frozenset(
+    f"{key}.enabled" for key in LEGACY_CORE_FEATURE_KEYS
+)
+
+
+def _legacy_core_marker_column_available(session: Session) -> bool:
+    cache_key = "_aiba_legacy_core_marker_column_available"
+    if cache_key not in session.info:
+        columns = {
+            column["name"]
+            for column in inspect(session.connection()).get_columns("businesses")
+        }
+        session.info[cache_key] = "legacy_core_access" in columns
+    return bool(session.info[cache_key])
+
+
+def legacy_core_access_enabled(session: Session, *, business_id: UUID) -> bool:
+    """Whether this workspace was grandfathered by migration 0040.
+
+    The release migration must install this marker before the new resolver
+    is deployed. If the column is absent, fail closed rather than treating
+    an unclassified tenant as grandfathered.
+    """
+    if not _legacy_core_marker_column_available(session):
+        return False
+    value = session.scalar(
+        select(Business.legacy_core_access).where(Business.id == business_id)
+    )
+    return bool(value)
+
+
+def legacy_core_settings_writable(session: Session, *, business_id: UUID) -> bool:
+    """Only unassigned, migration-grandfathered workspaces may edit legacy grants."""
+    return (
+        legacy_core_access_enabled(session, business_id=business_id)
+        and current_plan_assignment(session, business_id=business_id) is None
+    )
 
 SIZE_TIERS = ("small", "medium", "large")
 DEFAULT_SIZE_TIER = "small"
@@ -107,6 +150,13 @@ FEATURE_DEFAULTS: dict[str, dict[str, bool]] = {
     "durable_engine": {"small": False, "medium": False, "large": False},
     "transport": {"small": False, "medium": False, "large": False},
     "mcp": {"small": False, "medium": False, "large": False},
+    # These modules are explicitly managed and remain OFF until a tenant
+    # setting or a published assigned plan grants access. Existing core
+    # operations that are not behind these module guards remain unchanged.
+    "invoices": {"small": False, "medium": False, "large": False},
+    "inventory": {"small": False, "medium": False, "large": False},
+    "accounting": {"small": False, "medium": False, "large": False},
+    "catalog": {"small": False, "medium": False, "large": False},
 }
 
 # Display labels for the designed refusal (``require_feature``): the
@@ -119,6 +169,10 @@ FEATURE_LABELS: dict[str, str] = {
     "durable_engine": "Durable engine",
     "transport": "Transport",
     "mcp": "MCP",
+    "invoices": "Invoices",
+    "inventory": "Inventory",
+    "accounting": "Accounting",
+    "catalog": "Product catalog",
 }
 
 _TRUE_VALUES = ("true", "1", "yes", "on")
@@ -173,11 +227,12 @@ def company_size_tier(session: Session, *, business_id: UUID) -> str:
 def is_feature_enabled(session: Session, *, business_id: UUID, feature_key: str) -> bool:
     """Resolve one feature for one business.
 
-    Order: the operator kill switch wins over everything (a killed
-    feature is OFF even with a per-business ``true``); then the
-    per-business override (``<feature>.enabled``) wins when it
-    holds a parseable boolean; otherwise the registry default for
-    the business's size tier applies. An unregistered feature key is
+    Order: operator kill switch; explicit Platform Admin tenant
+    override; active published plan entitlement; migration-marked
+    legacy owner setting only for a grandfathered tenant with no current
+    assignment; then registry default for the business's size tier.
+    New tenants cannot self-enable core modules by writing legacy keys.
+    An unregistered feature key is
     a programming error and raises — a silent default here could
     either hide a paid feature or expose an unfinished one.
     """
@@ -185,25 +240,41 @@ def is_feature_enabled(session: Session, *, business_id: UUID, feature_key: str)
         raise ValueError(f"Unregistered feature key: {feature_key!r}")
     if is_feature_killed(feature_key):
         return False
-    # Platform Admin's explicit tenant override is first; legacy owner-set
-    # BusinessSetting overrides remain honored for backward compatibility.
-    platform_override = tenant_feature_override(
-        session, business_id=business_id, feature_key=feature_key
+    # Inventory is an extension of the product catalogue, never a standalone
+    # product master. A plan/override cannot expose stock operations when the
+    # tenant has no catalogue entitlement.
+    if feature_key == "inventory" and not is_feature_enabled(
+        session, business_id=business_id, feature_key="catalog"
+    ):
+        return False
+    # One resolver owns tenant override, current assignment and fail-closed behavior.
+    plan_feature = resolve_plan_feature(session, business_id=business_id, feature_key=feature_key)
+    if plan_feature is not None:
+        return plan_feature
+    # Preserve legacy owner settings for pre-rollout workspaces only.
+    # New tenants receive marker=False from migration 0040 and cannot
+    # self-enable these core modules through generic BusinessSettings.
+    may_use_legacy_setting = (
+        feature_key not in LEGACY_CORE_FEATURE_KEYS
+        or legacy_core_access_enabled(session, business_id=business_id)
     )
-    if platform_override is not None:
-        return platform_override
-    raw = _setting(session, business_id=business_id, key=feature_override_key(feature_key))
+    raw = (
+        _setting(session, business_id=business_id, key=feature_override_key(feature_key))
+        if may_use_legacy_setting
+        else None
+    )
+    # Backward compatibility: before catalog became its own entitlement,
+    # grandfathered tenants used inventory.enabled to unlock product CRUD.
+    # Keep that grant for legacy tenants only; new tenants cannot self-grant
+    # catalog through either legacy setting.
+    if raw is None and feature_key == "catalog" and may_use_legacy_setting:
+        raw = _setting(session, business_id=business_id, key="inventory.enabled")
     if raw is not None:
         value = raw.strip().lower()
         if value in _TRUE_VALUES:
             return True
         if value in _FALSE_VALUES:
             return False
-    assigned = assigned_plan_feature(
-        session, business_id=business_id, feature_key=feature_key
-    )
-    if assigned is not None:
-        return assigned
     tier = company_size_tier(session, business_id=business_id)
     return FEATURE_DEFAULTS[feature_key][tier]
 

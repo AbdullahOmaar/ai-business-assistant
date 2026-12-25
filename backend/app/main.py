@@ -1,5 +1,6 @@
 """FastAPI application entry point and production runtime configuration."""
 import asyncio
+import logging
 import os
 from uuid import uuid4
 
@@ -14,7 +15,7 @@ from app.assistant_api import router as assistant_router
 from app.bulk_api import router as bulk_router
 from app.byok_keys_api import router as byok_keys_router
 from app.core_features_api import router as core_features_router
-from app.cors import cors_settings
+from app.cors import cors_settings, load_origin_policy
 from app.database import create_database_engine
 from app.demo_auth_api import router as demo_auth_router
 from app.durable_engine import serve_local_queue_forever
@@ -30,6 +31,7 @@ from app.monitoring import configure_sentry
 from app.orders_api import router as orders_router
 from app.org_api import router as org_router
 from app.platform_admin_api import router as platform_admin_router
+from app.tenant_copy_api import router as tenant_copy_router
 from app.platform_plans_api import router as platform_plans_router
 from app.purchasing_api import router as purchasing_router
 from app.summaries_api import router as summaries_router
@@ -39,6 +41,8 @@ from app.whatsapp_api import webhook_router as whatsapp_webhook_router
 # Error monitoring stays off unless SENTRY_DSN is set by the operator; it
 # must be configured before the app serves requests (see app/monitoring.py).
 configure_sentry()
+
+logger = logging.getLogger(__name__)
 
 CORS_ALLOWED_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 
@@ -77,18 +81,15 @@ async def attach_request_id(request, call_next):
     return response
 
 
-# Exact origins plus an optional origin regex (see app/cors.py). The regex
-# keeps Vercel preview and alias hostnames usable without listing each one;
-# without either setting the browser blocks every API call.
-allowed_origins, allowed_origin_regex = cors_settings()
-if allowed_origins or allowed_origin_regex:
+# CORS is exact-origin only. Every browser origin must be explicitly listed.
+allowed_origins = cors_settings()
+if allowed_origins:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=allowed_origins,
-        allow_origin_regex=allowed_origin_regex,
         allow_credentials=True,
         allow_methods=CORS_ALLOWED_METHODS,
-        allow_headers=["Authorization", "Content-Type", "Accept"],
+        allow_headers=["Authorization", "Content-Type", "Accept", load_origin_policy()["probeHeader"]],
         expose_headers=["X-Request-ID"],
     )
 
@@ -99,6 +100,7 @@ app.include_router(extended_business_router)
 app.include_router(purchasing_router)
 app.include_router(assistant_router)
 app.include_router(platform_admin_router)
+app.include_router(tenant_copy_router)
 app.include_router(platform_plans_router)
 app.include_router(employee_payroll_router)
 app.include_router(orders_router)
@@ -133,6 +135,33 @@ async def configure_runtime() -> None:
             bind=engine, autoflush=False, expire_on_commit=False
         )
     configure_firebase_auth(app)
+    if os.getenv("AIBA_DEPLOYMENT_MODE", "").strip().lower() == "demo":
+        # Demo bootstrap is optional: its failure must not take down the API.
+        # Demo sessions remain disabled until the complete seed succeeds.
+        app.state.demo_seed_ready = False
+        try:
+            from app.demo_seed import DemoSeedError, seed_isolated_demo_tenants_on_startup
+            session_factory = getattr(app.state, "session_factory", None)
+            if session_factory is None:
+                raise DemoSeedError(
+                    "postgres_session_factory",
+                    "session_factory_unavailable",
+                    "Isolated demo PostgreSQL session factory is unavailable.",
+                )
+            seed_isolated_demo_tenants_on_startup(session_factory)
+        except Exception as exc:
+            stage = getattr(exc, "stage", "startup_bootstrap")
+            reason_code = getattr(exc, "reason_code", "unexpected_bootstrap_error")
+            logger.error(
+                "isolated_demo_seed_failed; demo sessions remain disabled "
+                "(stage=%s reason_code=%s error_type=%s)",
+                stage,
+                reason_code,
+                type(exc).__name__,
+            )
+        else:
+            app.state.demo_seed_ready = True
+            logger.info("isolated_demo_seed_succeeded; demo sessions enabled")
     stop = asyncio.Event()
     queue_task = asyncio.create_task(serve_local_queue_forever(stop))
     app.state.durable_queue_stop = stop
@@ -171,7 +200,10 @@ def version_info() -> dict[str, str]:
     return {
         "version": app.version,
         "commit": commit[:12],
+        # Keep provider environment separate from the explicit app mode:
+        # a Vercel Production deployment can host an isolated internal demo.
         "environment": os.getenv("VERCEL_ENV", "unknown"),
+        "deploymentMode": os.getenv("AIBA_DEPLOYMENT_MODE", "").strip().lower() or "unknown",
     }
 
 

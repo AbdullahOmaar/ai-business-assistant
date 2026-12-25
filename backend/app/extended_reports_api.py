@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 
 from app.core_features_api import _day_bounds
 from app.dependencies import get_principal, get_session
+from app.feature_switches import require_feature
 from app.extended_common import (
     ZERO,
     _authorized,
@@ -66,6 +67,8 @@ def receivables_aging(
     """Return open issued-invoice balances by currency without cross-currency netting."""
     try:
         _authorized(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="accounting")
+        require_feature(session, business_id=business_id, feature_key="invoices")
         report_date = as_of or datetime.now(UTC).date()
         invoices = session.scalars(
             select(Invoice).where(
@@ -230,6 +233,8 @@ def payables_aging(
     """
     try:
         _authorized(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="accounting")
+        require_feature(session, business_id=business_id, feature_key="inventory")
         report_date = as_of or datetime.now(UTC).date()
         orders = session.scalars(
             select(PurchaseOrder).where(
@@ -324,6 +329,9 @@ def assistant_insights(business_id: UUID,
     """Deterministic, read-only insights grounded in stored data; no external AI call."""
     try:
         membership = _authorized(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="accounting")
+        require_feature(session, business_id=business_id, feature_key="invoices")
+        require_feature(session, business_id=business_id, feature_key="inventory")
         invoice_rows = session.execute(select(
             Invoice.currency_code, func.count(Invoice.id), func.coalesce(func.sum(Invoice.total), 0)
         ).where(Invoice.business_id == business_id, Invoice.status == "issued")
@@ -381,6 +389,8 @@ def customer_statement(
     """Build a currency-separated customer statement with SQL-side pagination and balances."""
     try:
         _authorized(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="accounting")
+        require_feature(session, business_id=business_id, feature_key="invoices")
         if from_date is not None and to_date is not None and from_date > to_date:
             raise HTTPException(status_code=422, detail="from_date must be on or before to_date")
         customer = session.scalars(select(Customer).where(
@@ -702,6 +712,8 @@ def report_data_integrity(
             business_id=business_id,
             allowed_roles={MembershipRole.OWNER},
         )
+        require_feature(session, business_id=business_id, feature_key="accounting")
+        require_feature(session, business_id=business_id, feature_key="invoices")
         unlinked = select(Invoice).where(
             Invoice.business_id == business_id,
             Invoice.status == "issued",

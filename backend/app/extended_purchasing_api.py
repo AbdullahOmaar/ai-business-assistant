@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from app import byok_keys
 from app.core_features_api import _day_bounds
 from app.dependencies import get_principal, get_session
+from app.feature_switches import require_feature
 from app.domain_rules import money
 from app.extended_common import (
     ZERO,
@@ -58,6 +59,7 @@ def list_suppliers(business_id: UUID, limit: int = Query(default=100, ge=1, le=2
                   principal: AuthenticatedPrincipal = Depends(get_principal)):
     try:
         _authorized(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="inventory")
         items = session.scalars(select(Supplier).where(
             Supplier.business_id == business_id, Supplier.is_active.is_(True),
         ).order_by(Supplier.name, Supplier.id).offset(offset).limit(limit)).all()
@@ -73,6 +75,7 @@ def list_purchase_orders(business_id: UUID, limit: int = Query(default=100, ge=1
                          principal: AuthenticatedPrincipal = Depends(get_principal)):
     try:
         _authorized(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="inventory")
         orders = session.scalars(select(PurchaseOrder).where(
             PurchaseOrder.business_id == business_id,
         ).order_by(PurchaseOrder.created_at.desc(), PurchaseOrder.id.desc()).offset(offset).limit(limit)).all()
@@ -110,6 +113,7 @@ def list_recurring_schedules(business_id: UUID, limit: int = Query(default=100, 
                              principal: AuthenticatedPrincipal = Depends(get_principal)):
     try:
         _authorized(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="invoices")
         items = session.scalars(select(RecurringInvoiceSchedule).where(
             RecurringInvoiceSchedule.business_id == business_id,
         ).order_by(RecurringInvoiceSchedule.next_run_at, RecurringInvoiceSchedule.id).offset(offset).limit(limit)).all()
@@ -170,6 +174,8 @@ def report_tax_summary(
     """Summarize saved tax totals from issued invoices, separated by currency."""
     try:
         _authorized(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="accounting")
+        require_feature(session, business_id=business_id, feature_key="invoices")
     except AuthorizationError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     if start_date and end_date and start_date > end_date:
@@ -210,6 +216,7 @@ def post_purchase_order(business_id: UUID, body: PurchaseOrderInput,
     """Create a draft purchase order; owner approval is a separate privileged step."""
     def op():
         _authorized(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="inventory")
         supplier = session.scalars(select(Supplier).where(
             Supplier.id == body.supplier_id, Supplier.business_id == business_id,
             Supplier.is_active.is_(True),
@@ -260,6 +267,7 @@ def duplicate_purchase_order(business_id: UUID, order_id: UUID,
     """
     def op():
         _authorized(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="inventory")
         source = session.scalars(select(PurchaseOrder).where(
             PurchaseOrder.id == order_id,
             PurchaseOrder.business_id == business_id,
@@ -326,6 +334,7 @@ def approve_purchase_order(business_id: UUID, order_id: UUID,
     """Approve a draft purchase order; only the business owner may authorize it."""
     def op():
         _authorized(session, principal, business_id, owner_only=True)
+        require_feature(session, business_id=business_id, feature_key="inventory")
         po = session.scalars(select(PurchaseOrder).where(
             PurchaseOrder.id == order_id,
             PurchaseOrder.business_id == business_id,
@@ -368,6 +377,7 @@ def receive_purchase_order(
     def op():
         nonlocal request_hash
         _authorized(session, principal, business_id, owner_only=True)
+        require_feature(session, business_id=business_id, feature_key="inventory")
         po = session.scalars(select(PurchaseOrder).where(
             PurchaseOrder.id == order_id,
             PurchaseOrder.business_id == business_id,

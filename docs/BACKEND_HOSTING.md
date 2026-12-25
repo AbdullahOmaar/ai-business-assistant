@@ -1,29 +1,28 @@
-# Backend hosting notes
+# Backend hosting contract — Vercel + Neon
 
-The backend remains FastAPI/Python and PostgreSQL; Firebase Authentication remains the identity provider. `backend/api/index.py` is the serverless entry point for Vercel when the Vercel project root directory is set to `backend`.
+**Target:** FastAPI on Vercel Functions, managed PostgreSQL on Neon, Angular frontend on Cloudflare Pages. This supersedes Cloud Run/Cloud SQL. The Neon project must be dedicated to AIBA and separate from اوس / Mister Supabase.
 
-## Deployment behavior
+## Vercel backend
+- Project Root Directory: backend. Existing backend/main.py is the ASGI entrypoint importing app.main:app.
+- Python 3.12+; verify actual project runtime, root, region, function build and deployment settings during the separately authorized sign-in flow. No sign-in or dashboard changes here.
+- Functions are request-scoped. No permanent polling worker, process-memory durability, or critical background work after response.
+- Use existing Vercel Workflows for durable orchestration and PostgreSQL-backed state.
 
-- A Vercel project must use `backend` as its Root Directory and be linked to this Git repository.
-- Runtime settings such as `DATABASE_URL`, `FIREBASE_PROJECT_ID`, `FIREBASE_SERVICE_ACCOUNT_JSON`, `CORS_ALLOWED_ORIGINS`, and optional `OPENAI_API_KEY` belong in the host's encrypted environment settings, never in Git. `BYOK_MASTER_KEY` (D5, 3A-961) is a platform secret in the same store: the Fernet master key that encrypts customer BYOK keys at rest. Without it, BYOK add/rotate/verify answer a designed 503 and the platform key (or the "not configured" message) still applies — never put any key value in code, docs, logs, or tickets.
-- The service can start without a database configured, but database-dependent routes and readiness checks will not be production-ready until a PostgreSQL URL is supplied.
-- Do not use a transient CI PostgreSQL service as the production database. GitHub Actions' PostgreSQL service is only for tests and is discarded after the workflow.
-- Serverless deployment is a compatibility option, not a claim that Firebase Hosting runs Python. Cloud Run is the Google Cloud-native option for a persistent/containerized FastAPI service, and its billing requirements must be checked before use.
+## Free-tier/commercial gate
+Neon Free advertises $0/no card, 100 CU-hours per project/month, 1 GB storage and 5 GB egress. Compute suspends at CU-hour/egress exhaustion; writes requiring more storage fail at storage cap. Verify current account quota before use.
+Vercel Hobby is restricted to personal/non-commercial use by its Terms. AIBA is a business service, so Hobby is not eligible for live commercial production absent written Vercel authorization or a compliant plan. Hobby may be used only for non-commercial engineering previews/testing. Existing account card requirement is UNVERIFIED; do not add a card or enable billing.
 
-## BYOK master-key rotation (D5, 3A-961)
+## Runtime environment names only
+DATABASE_URL (Neon pooled PostgreSQL), FIREBASE_PROJECT_ID, FIREBASE_SERVICE_ACCOUNT_JSON, CORS_ALLOWED_ORIGINS, OPENAI_API_KEY, BYOK_MASTER_KEY, SENTRY_DSN, VERCEL_ENV, VERCEL_GIT_COMMIT_SHA, GITHUB_SHA. Values belong only in the host encrypted environment store. Never commit values. Do not change auth, CORS, IAM, permissions or allowlists.
 
-Customer keys are Fernet-encrypted under `BYOK_MASTER_KEY`. Rotating
-the master key means re-encrypting every stored key under the new
-master — the plaintext key is never written anywhere during the
-rotation (decrypt with the old master in memory, encrypt with the
-new one, same transaction).
+## Health/lifecycle
+- /health: process liveness only.
+- /readyz: fail closed until PostgreSQL session factory, trusted Firebase resolver and DB query succeed.
+- /version: verify source SHA/environment after separately authorized deployment.
+- Local embedded queue is not the production worker on Vercel; use managed Vercel Workflows.
+- Long-running/resumable work must not occupy HTTP requests; verify function duration and workflow quotas for the actual plan.
 
-1. Generate the new master key: `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. Never paste it into chat, docs, or tickets.
-2. Run `backend/scripts/rotate_byok_master_key.py` with the old master in `BYOK_MASTER_KEY_OLD` and the new master in `BYOK_MASTER_KEY` (both from the secret store, never from a file). The script re-encrypts every `byok_keys` row and reports the count; it refuses to run when either variable is missing and aborts without writing anything if any row fails to decrypt under the old master. Test it on synthetic data only — never on a real customer key outside the production database it belongs to.
-3. Swap the `BYOK_MASTER_KEY` platform secret to the new value and redeploy/restart the API so every instance picks it up.
-4. Verify: `GET /api/v1/businesses/{business_id}/byok-keys` still lists the keys (fingerprint + last4 unchanged — rotation does not change them) and one `POST .../verify` succeeds. A failed verify after rotation means the secret swap and the re-encryption disagree — stop, compare the secret value with the one the script used, and do NOT re-run the script with the values swapped (that would double-encrypt).
-5. Delete the old master from the secret store only after step 4 passes. There is no rollback after the old master is deleted: a row encrypted under the new master cannot be decrypted by the old one, and vice versa.
+## Neon/migrations
+Use Neon pooled endpoint for app traffic; direct endpoint only for controlled migration when required. Keep SQLAlchemy pool small per function instance and prove aggregate connection budget. Run Alembic once through a serialized controlled release runner, never on startup/request. Additive expand/contract migrations only; app rollback does not reverse schema. Verify free-plan recovery/branch capabilities; do not assume PITR/restore features.
 
-## Health checks
-
-`/health` checks process liveness. `/readyz` checks required production dependencies and should be used to confirm operational readiness after secrets and a durable database are configured.
+No Neon resource, Vercel setting, secret, domain, payment method, billing or deployment is created or changed by this document.

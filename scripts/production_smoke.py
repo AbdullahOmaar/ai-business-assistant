@@ -31,15 +31,13 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-API_BASE = "https://ai-business-assistant-api.vercel.app"
-# Live web origin. Override with AIBA_WEB_BASE or --web when the frontend hostname changes;
-# the legacy alias ai-business-assistant-web.vercel.app is attached to a paused Vercel project
-# and answers 402 DEPLOYMENT_DISABLED, so it cannot be the default.
-WEB_BASE = os.getenv("AIBA_WEB_BASE", "https://ai-business-assistant-web-three.vercel.app")
+API_BASE = os.getenv("AIBA_LIVE_API_URL", "").rstrip("/")
+WEB_BASE = os.getenv("AIBA_LIVE_WEB_URL", "").rstrip("/")
 DEMO_BUSINESS_NAME = "Nile Star Trading Demo"
 
 # version field -> (relative path, extractor)
@@ -275,18 +273,22 @@ def _json(text: str) -> dict | list | None:
     return parsed if isinstance(parsed, (dict, list)) else None
 
 
-def _cloudflare_access_headers() -> tuple[dict[str, str], str]:
-    """Build Pages-only Access headers from optional GitHub Actions secrets."""
+def _live_access_headers() -> tuple[dict[str, str], str]:
+    """Build optional Cloudflare Access headers from the runner environment.
+
+    Credentials are never logged or persisted. Public origins need no headers;
+    protected origins require both values and fail closed when only one exists.
+    """
     client_id = os.getenv("CF_ACCESS_CLIENT_ID", "").strip()
     client_secret = os.getenv("CF_ACCESS_CLIENT_SECRET", "").strip()
     if not client_id and not client_secret:
-        return {}, "not configured; public Pages access is expected"
+        return {}, "not configured; origin is expected to be publicly reachable"
     if not client_id or not client_secret:
-        return {}, "incomplete: both CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET are required"
+        return {}, "incomplete: both Cloudflare Access environment values are required"
     return {
         "CF-Access-Client-Id": client_id,
         "CF-Access-Client-Secret": client_secret,
-    }, "configured for Pages requests only"
+    }, "configured"
 
 
 def run_live(
@@ -294,20 +296,23 @@ def run_live(
 ) -> SmokeResult:
     """Run the 11 live smoke flows against the production deployments."""
     result = SmokeResult()
-    web_access_headers, web_access_note = _cloudflare_access_headers()
+    try:
+        api_base = validate_origin(api_base, "API")
+        web_base = validate_origin(web_base, "Web")
+    except ValueError as exc:
+        result.flows.append(Flow("origin-config", False, 0.0, str(exc)))
+        return result
+    web_access_headers, web_access_note = _live_access_headers()
+    if web_access_note.startswith("incomplete:"):
+        result.flows.append(Flow("web-access-config", False, 0.0, web_access_note))
+        return result
 
     def record(name: str, ok: bool, seconds: float, detail: str) -> None:
         result.flows.append(Flow(name, ok, seconds, detail))
 
     # 1. Web shell + security headers (one response carries both checks).
-    record(
-        "web-access-config",
-        not web_access_note.startswith("incomplete:"),
-        0.0,
-        web_access_note,
-    )
     status, headers, shell_html, secs = http(
-        "GET", f"{web_base}/", headers=web_access_headers, timeout=timeout
+        "GET", f"{web_base}/", timeout=timeout
     )
     expected_headers = {
         "content-security-policy": None,
@@ -412,10 +417,16 @@ def run_live(
         "; ".join(f"{path} {code}" for path, code in docs_statuses.items()),
     )
 
-    # 8. Demo session: mints a Firebase custom token; the rate-limit upsert
-    #    is itself a committed write against the production database.
+    # --skip-write is strictly read-only: it exits before the demo-session
+    # POST, which itself commits a rate-limit upsert. Authenticated demo reads
+    # are skipped too because they require minting that session first.
     #    180s + one retry: the first call once took ~116s on a cold
     #    serverless instance (Firebase Admin init).
+    if skip_write:
+        for name in ("demo-session", "demo-auth", "demo-reads", "demo-write-cycle"):
+            record(name, True, 0.0, "skipped (--skip-write; no write request issued)")
+        return result
+
     status, _headers, text, secs = http(
         "POST",
         f"{api_base}/api/v1/demo/session",
@@ -495,9 +506,6 @@ def run_live(
 
     # 11. Synthetic write cycle inside the demo business only: create a
     #    throwaway customer, verify it reads back, delete it in a finally.
-    if skip_write:
-        record("demo-write-cycle", True, 0.0, "skipped (--skip-write)")
-        return result
     started = time.monotonic()
     created_id = None
     try:
@@ -538,13 +546,24 @@ def run_live(
     return result
 
 
+def validate_origin(value: str, label: str) -> str:
+    parsed = urlsplit(value)
+    if (parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password
+            or parsed.query or parsed.fragment or parsed.path not in ("", "/")):
+        raise ValueError(f"{label} must be an exact HTTPS origin without credentials or path.")
+    host = parsed.hostname.lower().rstrip(".")
+    if label == "API" and host.endswith((".vercel.app", ".pages.dev")):
+        raise ValueError("Legacy Vercel and Pages preview API hosts are forbidden.")
+    return f"https://{host}"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="AIBA production smoke + release-loop verification (3A-701).")
-    parser.add_argument("--api", default=API_BASE, help="Production API base URL.")
-    parser.add_argument("--web", default=WEB_BASE, help="Production web base URL.")
+    parser.add_argument("--api", default=API_BASE, help="Configured persistent container API origin.")
+    parser.add_argument("--web", default=WEB_BASE, help="Configured persistent production web origin.")
     parser.add_argument("--repo-root", default=None, help="Repo root (default: parent of scripts/).")
     parser.add_argument("--repo-only", action="store_true", help="Only the repo version-chain check (no network).")
-    parser.add_argument("--skip-write", action="store_true", help="Skip the demo write cycle (flow 11).")
+    parser.add_argument("--skip-write", action="store_true", help="Strict read-only mode: skip demo-session POST, auth, demo reads, and synthetic customer writes.")
     parser.add_argument("--timeout", type=float, default=120.0, help="Per-request timeout in seconds.")
     args = parser.parse_args(argv)
 
@@ -561,6 +580,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.repo_only:
         print(f"RESULT: {'PASS' if repo else 'FAIL'} — repo chain {'consistent' if repo else 'inconsistent'}")
         return 0 if repo else 1
+    if not args.api or not args.web:
+        parser.error("AIBA_LIVE_API_URL and AIBA_LIVE_WEB_URL must be configured; no preview or legacy fallback is permitted.")
 
     result = run_live(args.api, args.web, timeout=args.timeout, skip_write=args.skip_write)
     print("--- live smoke flows ---")

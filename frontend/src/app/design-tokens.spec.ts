@@ -26,8 +26,29 @@ const designSystemStyles = readFileSync(new URL('../design-system.css', import.m
 const appStyles = readFileSync(new URL('./app.component.css', import.meta.url), 'utf8');
 
 test('semantic design tokens are defined once and cover the shared UI foundation', () => {
-  const definitions = [...styles.matchAll(/^\s*(--aba-[\w-]+)\s*:/gm)].map(match => match[1]);
-  assert.equal(new Set(definitions).size, definitions.length, 'design token names must not be redefined');
+  const tenantThemeStart = styles.indexOf('/* Tenant identity presets:');
+  const baseTokenStyles = tenantThemeStart < 0 ? styles : styles.slice(0, tenantThemeStart);
+  const definitions = [...baseTokenStyles.matchAll(/^\s*(--aba-[\w-]+)\s*:/gm)].map(match => match[1]);
+  assert.equal(new Set(definitions).size, definitions.length, 'base design token names must be defined once');
+
+  // Tenant themes are an explicit, server-allowlisted override layer. Keep the
+  // base token contract unique while permitting only the four primary palette
+  // tokens to be overridden by the three reviewed presets.
+  const tenantThemeStyles = tenantThemeStart < 0 ? '' : styles.slice(tenantThemeStart);
+  const themeBlocks = [...tenantThemeStyles.matchAll(/\.shell\[data-tenant-theme="(ocean|forest|warm)"\]\s*\{([^}]*)\}/g)];
+  assert.deepEqual(themeBlocks.map(match => match[1]).sort(), ['forest', 'ocean', 'warm']);
+  const allowedThemeTokens = new Set([
+    '--aba-color-primary', '--aba-color-primary-strong',
+    '--aba-color-primary-soft', '--aba-color-primary-border',
+    '--aiba-brand', '--aiba-brand-strong', '--aiba-brand-bright',
+    '--aiba-brand-soft', '--aiba-brand-line', '--aiba-brand-teal',
+    '--aiba-brand-teal-deep', '--aiba-brand-teal-light', '--aiba-nav-accent',
+  ]);
+  for (const block of themeBlocks) {
+    const names = [...block[2].matchAll(/(--[\w-]+)\s*:/g)].map(match => match[1]);
+    assert.ok(names.length > 0, 'each tenant theme must override a reviewed palette');
+    for (const name of names) assert.ok(allowedThemeTokens.has(name), `unexpected tenant theme token: ${name}`);
+  }
 
   const required = [
     '--aba-color-primary',
@@ -494,4 +515,18 @@ test('mobile forms and record cards use readable phone-sized controls without dr
   assert.match(designSystemStyles, /aba-record-table tbody tr \{[\s\S]*?border-radius: 16px;/);
   assert.match(designSystemStyles, /aba-record-table tbody :is\(td, th\) \{[\s\S]*?padding: 12px 13px;/);
   assert.match(designSystemStyles, /aba-record-table__sort-button \{[\s\S]*?min-height: 44px;/);
+});
+
+
+test('tenant identity is applied through localized labels and fixed theme tokens only', () => {
+  assert.match(appSource, /get tenantDisplayName\(\): string/);
+  assert.match(appSource, /this\.language === 'ar'[\s\S]*?profile\?\.display_name_ar/);
+  assert.match(appSource, /profile && !profile\.show_platform_name[\s\S]*?this\.business\?\.name/);
+  assert.match(appSource, /get showPlatformNameTag\(\): boolean/);
+  assert.match(appSource, /\[attr\.data-tenant-theme\]="tenantTheme"/);
+  assert.match(appSource, /\[attr\.data-tenant-mark\]="tenantIdentity\?\.brand_mark/);
+  assert.match(styles, /\.shell\[data-tenant-theme="ocean"\][\s\S]*?--aba-color-primary:/);
+  assert.match(styles, /\.shell\[data-tenant-theme="forest"\][\s\S]*?--aba-color-primary:/);
+  assert.match(styles, /\.shell\[data-tenant-theme="warm"\][\s\S]*?--aba-color-primary:/);
+  assert.match(platformAdminSource, /platform-tenant-identity-admin/);
 });

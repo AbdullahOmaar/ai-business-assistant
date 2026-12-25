@@ -39,7 +39,7 @@ from sqlalchemy.pool import StaticPool
 
 from answer_eval import freeze, seed
 from app.main import app
-from app.models import Base
+from app.models import Base, PlatformPlan, PlatformPlanLimit
 from app.security import AuthenticatedPrincipal
 
 #: Default regression-gate threshold: every golden case must pass.
@@ -165,6 +165,20 @@ def eval_client():
     app.state.session_factory = sessionmaker(bind=engine, expire_on_commit=False)
     subject = {"value": seed.OWNER}
     app.state.principal_resolver = lambda request: AuthenticatedPrincipal(subject["value"])
+    # The eval database has an explicit published 14-day onboarding plan.
+    with app.state.session_factory() as session:
+        plan = PlatformPlan(
+            plan_key="eval-default-trial", version=1,
+            name_ar="خطة تقييم", name_en="Eval Trial",
+            status="published", is_default_trial=True,
+            created_by_subject="eval-platform-admin", updated_by_subject="eval-platform-admin",
+        )
+        session.add(plan)
+        session.flush()
+        session.add(PlatformPlanLimit(
+            plan_id=plan.id, limit_key="whatsapp.trial_days", limit_value=14,
+        ))
+        session.commit()
     freeze.freeze_time()
     client = TestClient(app)
     try:

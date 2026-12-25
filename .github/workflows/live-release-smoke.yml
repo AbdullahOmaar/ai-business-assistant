@@ -5,80 +5,85 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-    paths:
-      - "frontend/**"
-      - "backend/**"
-      - "scripts/production_smoke.py"
-      - ".github/workflows/live-release-smoke.yml"
+    types: [opened, synchronize, reopened]
   workflow_dispatch:
-    inputs:
-      web_url:
-        description: "Exact frontend URL to verify; defaults to the configured live alias."
-        required: false
-        type: string
-        default: ""
 
 permissions:
   contents: read
 
 concurrency:
-  group: live-release-smoke-${{ github.event.pull_request.head.sha || github.sha }}
+  group: live-release-smoke-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
   live:
     name: live-browser-acceptance
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      AIBA_LIVE_WEB_URL: ${{ inputs.web_url || 'https://ai-business-assistant-web.pages.dev' }}
-      CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
-      CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+      AIBA_LIVE_WEB_URL: ${{ vars.AIBA_LIVE_WEB_URL }}
+      AIBA_LIVE_API_URL: ${{ vars.AIBA_LIVE_API_URL }}
+      AIBA_DEPLOYMENT_MODE: demo
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.sha }}
       - name: Verify exact source SHA
-        run: test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || github.sha }}"
-      - name: Select Cloudflare branch preview URL
-        if: github.event_name == 'pull_request'
+        run: test "$(git rev-parse HEAD)" = "${{ github.sha }}"
+      - name: Require the approved persistent production web origin
+        env:
+          LIVE_WEB_URL: ${{ vars.AIBA_LIVE_WEB_URL }}
+          LIVE_API_URL: ${{ vars.AIBA_LIVE_API_URL }}
         run: |
-          branch_slug="$(printf '%s' "$GITHUB_HEAD_REF" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9-]/-/g' | cut -c1-28)"
-          echo "AIBA_LIVE_WEB_URL=https://${branch_slug}.ai-business-assistant-web.pages.dev" >> "$GITHUB_ENV"
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v6.1.0
-        with:
-          python-version: "3.12"
-      - name: Wait for live frontend alias and run read-only production smoke
+          python - <<'PY'
+          import os
+          from urllib.parse import urlsplit
+
+          value = os.environ.get("LIVE_WEB_URL", "").strip()
+          api_value = os.environ.get("LIVE_API_URL", "").strip()
+          if not value or not api_value:
+              raise SystemExit("AIBA_LIVE_WEB_URL and AIBA_LIVE_API_URL repository variables are required; refusing preview or fallback routing.")
+          parsed = urlsplit(value)
+          if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
+              raise SystemExit("AIBA_LIVE_WEB_URL must be an HTTPS origin without credentials, query, or fragment.")
+          if parsed.path not in ("", "/"):
+              raise SystemExit("AIBA_LIVE_WEB_URL must be an origin, not a path.")
+          host = parsed.hostname.lower().rstrip(".")
+          if host.endswith(".ai-business-assistant-web.pages.dev"):
+              raise SystemExit("Cloudflare PR preview aliases are forbidden for live acceptance.")
+          api = urlsplit(api_value)
+          if api.scheme != "https" or not api.hostname or api.username or api.password or api.query or api.fragment or api.path not in ("", "/"):
+              raise SystemExit("AIBA_LIVE_API_URL must be an HTTPS API origin without credentials, query, or path.")
+          api_host = api.hostname.lower().rstrip(".")
+          if api_host.endswith((".vercel.app", ".pages.dev")):
+              raise SystemExit("Legacy Vercel and Pages preview API hosts are forbidden for live acceptance.")
+          print(f"Using configured persistent web origin: https://{host}")
+          print(f"Using configured persistent API origin: https://{api_host}")
+          PY
+      - name: Require explicit demo deployment mode
+        env:
+          DEPLOYMENT_MODE: ${{ env.AIBA_DEPLOYMENT_MODE }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
-            frontend_sha="$(git log -1 --format=%H -- frontend)"
-          else
-            frontend_sha="$GITHUB_SHA"
-          fi
+          test "$DEPLOYMENT_MODE" = "demo" || {
+            echo "::error::AIBA_DEPLOYMENT_MODE must be explicitly demo for this demo acceptance path; refusing missing or non-demo mode."
+            exit 1
+          }
+          echo "Demo acceptance mode explicitly verified."
+      - name: Wait for the exact production frontend commit
+        run: |
+          frontend_sha="$(git log -1 --format=%H -- frontend)"
           expected="${frontend_sha:0:12}"
           echo "AIBA_EXPECTED_COMMIT=$frontend_sha" >> "$GITHUB_ENV"
           matched=""
-          access_headers=()
-          if [ -n "${CF_ACCESS_CLIENT_ID:-}" ] || [ -n "${CF_ACCESS_CLIENT_SECRET:-}" ]; then
-            if [ -z "${CF_ACCESS_CLIENT_ID:-}" ] || [ -z "${CF_ACCESS_CLIENT_SECRET:-}" ]; then
-              echo "::error::Both CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET must be configured together."
-              exit 1
-            fi
-            access_headers=(-H "CF-Access-Client-Id: $CF_ACCESS_CLIENT_ID" -H "CF-Access-Client-Secret: $CF_ACCESS_CLIENT_SECRET")
-          fi
           for attempt in $(seq 1 40); do
-            body="$(curl "${access_headers[@]}" --connect-timeout 5 --max-time 10 -fsS "$AIBA_LIVE_WEB_URL/sw.js?release-check=$RANDOM" 2>/dev/null || true)"
+            body="$(curl --connect-timeout 5 --max-time 10 -fsS "$AIBA_LIVE_WEB_URL/sw.js?release-check=$RANDOM" 2>/dev/null || true)"
             matched="$(printf '%s' "$body" | grep -oE "aba-shell-v[^']+-[a-f0-9]{12}" | tail -n 1 | sed 's/.*-//' || true)"
             if [ "$matched" = "$expected" ]; then break; fi
             sleep 15
           done
           test "$matched" = "$expected"
-          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
-            echo "PR preview browser acceptance: API release smoke is deferred until the backend release reaches main."
-          else
-            python scripts/production_smoke.py --skip-write --web "$AIBA_LIVE_WEB_URL"
-          fi
+          python scripts/production_smoke.py --skip-write --api "$AIBA_LIVE_API_URL" --web "$AIBA_LIVE_WEB_URL"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6.1.0
         with:
           node-version: "22"
@@ -96,5 +101,83 @@ jobs:
         with:
           name: aiba-live-browser-acceptance
           path: frontend/artifacts/
+          if-no-files-found: warn
+          retention-days: 14
+
+  preview-isolated-demo:
+    name: pr-preview-isolated-demo-acceptance
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'aiba/platform-tenant-identity-theme' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && vars.AIBA_ISOLATED_DEMO_AUTHORIZED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      AIBA_PREVIEW_WEB_URL: https://ai-business-assistant-web-git-aiba-pl-c6b9d8-abdullahomarrefaat.vercel.app
+      AIBA_EXPECTED_COMMIT: ${{ github.event.pull_request.head.sha }}
+      AIBA_ISOLATED_DEMO_AUTHORIZED: ${{ vars.AIBA_ISOLATED_DEMO_AUTHORIZED }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT_ID: ${{ vars.CF_ACCOUNT_ID }}
+      CF_PAGES_PROJECT_NAME: ${{ vars.CF_PAGES_PROJECT_NAME }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Verify exact PR head checkout
+        run: test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6.1.0
+        with:
+          node-version: "22"
+      - name: Install browser runner without changing project dependencies
+        working-directory: frontend
+        run: |
+          npm ci
+          npm install --no-save --package-lock=false playwright@1.57.0
+          npx playwright install --with-deps chromium
+      - name: Run explicitly authorized isolated-demo browser acceptance
+        working-directory: frontend
+        run: node tools/preview-isolated-demo-smoke.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: aiba-pr-preview-isolated-demo-acceptance
+          path: frontend/artifacts/preview-isolated-demo/
+          if-no-files-found: warn
+          retention-days: 14
+
+  preview-readonly:
+    name: pr-preview-readonly-acceptance
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'aiba/platform-tenant-identity-theme' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      AIBA_PREVIEW_WEB_URL: https://ai-business-assistant-web-git-aiba-pl-c6b9d8-abdullahomarrefaat.vercel.app
+      AIBA_EXPECTED_COMMIT: ${{ github.event.pull_request.head.sha }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_ACCOUNT_ID: ${{ vars.CF_ACCOUNT_ID }}
+      CF_PAGES_PROJECT_NAME: ${{ vars.CF_PAGES_PROJECT_NAME }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Verify exact PR head checkout
+        run: test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6.1.0
+        with:
+          node-version: "22"
+      - name: Install browser runner without changing project dependencies
+        working-directory: frontend
+        run: |
+          npm ci
+          npm install --no-save --package-lock=false playwright@1.57.0
+          npx playwright install --with-deps chromium
+      - name: Resolve exact Preview API origin (BLOCKED on Vercel SSO protection)
+        working-directory: frontend
+        run: node tools/preview-readonly-preflight.mjs
+      - name: Run exact-origin read-only Preview acceptance
+        working-directory: frontend
+        run: node tools/preview-readonly-smoke.mjs --skip-write
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: aiba-pr-preview-readonly-acceptance
+          path: frontend/artifacts/preview-readonly/
           if-no-files-found: warn
           retention-days: 14

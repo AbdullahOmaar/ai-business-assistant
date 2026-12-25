@@ -12,6 +12,7 @@ const source = expandTranslationCalls(
 );
 const auditWorkspaceSource = expandTranslationCalls(readFileSync(new URL('./audit-events-workspace.component.ts', import.meta.url), 'utf8'));
 const inventoryApiSource = readFileSync(new URL('./api.service.ts', import.meta.url), 'utf8');
+const moduleAccessSource = readFileSync(new URL('./module-access.ts', import.meta.url), 'utf8');
 const invoiceEditorSource = expandTranslationCalls(readFileSync(new URL('./invoice-draft-editor.component.ts', import.meta.url), 'utf8'));
 // 3A-921 F1b: the detail drawer was extracted verbatim into its own component.
 const drawerSource = expandTranslationCalls(readFileSync(new URL('./invoice-detail-drawer.component.ts', import.meta.url), 'utf8'));
@@ -30,6 +31,9 @@ const recordTableSource = expandTranslationCalls(readFileSync(new URL('./shared/
 const quickAccessSource = expandTranslationCalls(readFileSync(new URL('./shared/ui/aba-quick-access-card.component.ts', import.meta.url), 'utf8'));
 const workspaceLoadGuardSource = expandTranslationCalls(readFileSync(new URL('./workspace-load-guard.ts', import.meta.url), 'utf8'));
 const customerWorkspaceSource = expandTranslationCalls(readFileSync(new URL('./customer-workspace.component.ts', import.meta.url), 'utf8'));
+const productWorkspaceSource = expandTranslationCalls(readFileSync(new URL('./product-workspace.component.ts', import.meta.url), 'utf8'));
+const productProfileSource = expandTranslationCalls(readFileSync(new URL('./product-profile.component.ts', import.meta.url), 'utf8'));
+const productCatalogSource = expandTranslationCalls(readFileSync(new URL('./product-catalog.component.ts', import.meta.url), 'utf8'));
 const purchasingWorkspaceSource = expandTranslationCalls(readFileSync(new URL('./purchasing-workspace.component.ts', import.meta.url), 'utf8'));
 const customerEditorSource = expandTranslationCalls(readFileSync(new URL('./customer-editor.component.ts', import.meta.url), 'utf8'));
 const auditLabelsSource = expandTranslationCalls(readFileSync(new URL('./audit-labels.ts', import.meta.url), 'utf8'));
@@ -75,7 +79,7 @@ const authSource = expandTranslationCalls(readFileSync(new URL('./auth.service.t
 
 test('startup config fetch has a bounded wait and allows retry after failure', () => {
   assert.match(authSource, /new AbortController\(\)/);
-  assert.match(authSource, /10_000/);
+  assert.match(authSource, /30_000/);
   assert.match(authSource, /this\.configPromise = undefined/);
   assert.match(authScreenSource, /Retry startup/);
 });
@@ -484,7 +488,7 @@ test('payment feedback uses the shared state component and distinguishes each ou
 
 
 test('workspace load failure clears stale workspace data and releases the loading state', () => {
-  const start = source.indexOf('async loadWorkspaceData(): Promise<void>');
+  const start = source.indexOf('async loadWorkspaceData(showGlobalLoading = true): Promise<void>');
   const end = source.indexOf('async refreshAfterPayrollPayment(): Promise<void>', start);
   assert.ok(start >= 0 && end > start);
   const method = source.slice(start, end);
@@ -675,6 +679,9 @@ test('API authorization failures use localized, user-safe permission guidance', 
   assert.match(formatter, /Platform administrator access is not granted\./);
   assert.match(formatter, /You do not have permission to access this workspace or perform this action\./);
   assert.match(formatter, /Your account is not authorized to access platform administration\./);
+  assert.match(formatter, /Invoices\|Inventory\|Ledger\|Accounting/);
+  assert.match(formatter, /This module is not enabled for this workspace yet — coming soon\./);
+  assert.match(formatter, /الميزة دي لسه مش مفعّلة لمساحة العمل دي — قريبًا\./);
 });
 
 
@@ -757,7 +764,7 @@ test('invoice mutations keep confirmed success separate from post-save refresh f
 });
 
 test('invoice success messages support warning state and reset with workspace context', () => {
-  assert.match(source, /invoiceMessageKind: 'success' \| 'warning' = 'success'/);
+  assert.match(source, /invoiceMessageKind: 'success' \| 'warning' \| 'info' = 'success'/);
   assert.match(source, /<aba-state-message \[kind\]="invoiceMessageKind" \[description\]="invoiceMessage" \/>/);
   assert.match(source, /this\.invoiceMessageKind = 'warning'/);
   const resetStart = source.indexOf('private clearWorkspaceData(): void');
@@ -1985,4 +1992,52 @@ test('inline customer, product and invoice workspaces load only after their tab 
   assert.match(source, /@if \(tab === 'customers' && business\?\.id\) \{\s*@defer \(when tab === 'customers' && business\?\.id\) \{/);
   assert.match(source, /@if \(tab === 'products' && business\?\.id\) \{\s*@defer \(when tab === 'products' && business\?\.id\) \{/);
   assert.match(source, /@if \(tab === 'invoices'\) \{\s*@defer \(when tab === 'invoices' && business\) \{/);
+});
+
+test('catalog-only product profile hides stock state when inventory is disabled', () => {
+  assert.match(source, /\[inventoryEnabled\]="businessFeatures\?\.features\?\.inventory\?\.enabled === true"/);
+  assert.match(productWorkspaceSource, /readonly inventoryEnabled = input\(false\)/);
+  assert.match(productWorkspaceSource, /\[inventoryEnabled\]="inventoryEnabled\(\)"/);
+  assert.match(productProfileSource, /@if \(inventoryEnabled\(\)\)/);
+  assert.match(productProfileSource, /readonly inventoryEnabled = input\(false\)/);
+  assert.match(productCatalogSource, /readonly inventoryEnabled = input\(false\)/);
+  assert.match(productCatalogSource, /@if \(inventoryEnabled\(\)\)/);
+  assert.match(productCatalogSource, /field === 'stock' && !this\.inventoryEnabled\(\)/);
+});
+
+test('new tenants retain the basic workspace when plan-controlled modules are off', () => {
+  assert.match(inventoryApiSource, /invoices: BusinessFeatureState/);
+  assert.match(inventoryApiSource, /inventory: BusinessFeatureState/);
+  assert.match(inventoryApiSource, /catalog: BusinessFeatureState/);
+  assert.match(inventoryApiSource, /accounting: BusinessFeatureState/);
+  assert.match(source, /this\.api\.features\(id\)/);
+  assert.match(source, /accountingEnabled && invoicesEnabled \? this\.api\.dashboard\(id\) : Promise\.resolve\(null\)/);
+  assert.match(source, /catalogEnabled \? this\.api\.products\(id\) : Promise\.resolve\(\[\]\)/);
+  assert.match(source, /invoicesEnabled \? this\.api\.invoices\(id\) : Promise\.resolve\(\[\]\)/);
+  assert.match(source, /isModuleTabAvailable\(tab: Tab\)/);
+  assert.match(moduleAccessSource, /invoices: \['invoices'\]/);
+  assert.match(moduleAccessSource, /products: \['catalog'\]/);
+  assert.match(moduleAccessSource, /expenses: \['accounting'\]/);
+  assert.match(moduleAccessSource, /payments: \['accounting', 'invoices'\]/);
+  assert.match(moduleAccessSource, /reports: \['accounting', 'invoices'\]/);
+  assert.match(moduleAccessSource, /if \(!snapshot\?\.features\) return false/);
+  assert.match(source, /get disabledModuleTabs/);
+  assert.match(source, /statementUnavailable/);
+  assert.match(source, /paymentsAvailable/);
+  assert.match(source, /hasOutstandingBalance\(invoice\) && isModuleTabAvailable\('payments'\)/);
+  assert.match(overviewWorkspaceSource, /module-availability-label/);
+  assert.match(overviewWorkspaceSource, /isModuleAvailable/);
+
+  // Navigation labels are intentionally not duplicated: the Home launcher
+  // carries availability labels, and a disabled direct route renders the
+  // shared localized state-message component.
+  assert.doesNotMatch(source, /module-coming-soon-banner|module-coming-soon-label/);
+  assert.match(source, /@if \(isModuleTabAvailable\(tab\)\)/);
+  assert.match(source, /aba-state-message kind="info"/);
+  assert.match(source, /invoicesEnabled = featureSnapshot\?\.features\.invoices\?\.enabled \?\? false/);
+  assert.match(source, /catalogEnabled = featureSnapshot\?\.features\.catalog\?\.enabled \?\? false/);
+  assert.match(source, /@if \(businessFeatures\?\.features\?\.inventory\?\.enabled === true\)/);
+  assert.match(source, /accountingEnabled = featureSnapshot\?\.features\.accounting\?\.enabled \?\? false/);
+  assert.match(source, /featureResolutionUnavailable = featureSnapshot === null/);
+  assert.match(source, /featureResolutionUnavailable \?/);
 });

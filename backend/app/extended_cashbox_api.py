@@ -15,6 +15,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Session
 
 from app.dependencies import get_principal, get_session
+from app.feature_switches import require_feature
 from app.extended_common import (
     ZERO,
     CashboxCloseInput,
@@ -41,6 +42,11 @@ from app.services import create_expense
 def post_expense(business_id: UUID, body: ExpenseInput,
                  session: Session = Depends(get_session),
                  principal: AuthenticatedPrincipal = Depends(get_principal)):
+    try:
+        _authorized(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="accounting")
+    except AuthorizationError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     item = _commit(session, lambda: create_expense(
         session, principal=principal, business_id=business_id, **body.model_dump()))
     return _dict(item, ("id", "business_id", "category", "description", "amount",
@@ -80,6 +86,7 @@ def post_cashbox_entry(business_id: UUID, body: CashboxEntryInput,
     """
     try:
         _authorized(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="accounting")
         if body.kind == "withdrawal":
             balance = _cashbox_balance(
                 _cashbox_entries_for(session, business_id, body.currency_code)
@@ -123,6 +130,7 @@ def cashbox_balance(business_id: UUID,
     """Current computed balance per currency, with the entry count."""
     try:
         _authorized(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="accounting")
         entries = session.scalars(select(CashboxEntry).where(
             CashboxEntry.business_id == business_id,
         )).all()
@@ -156,6 +164,7 @@ def list_cashbox_entries(business_id: UUID, kind: str | None = Query(default=Non
                          principal: AuthenticatedPrincipal = Depends(get_principal)):
     try:
         _authorized(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="accounting")
         statement = select(CashboxEntry).where(
             CashboxEntry.business_id == business_id,
         )
@@ -185,6 +194,7 @@ def close_cashbox(business_id: UUID, body: CashboxCloseInput,
     """
     try:
         _authorized(session, principal, business_id, owner_only=True)
+        require_feature(session, business_id=business_id, feature_key="accounting")
         closed_date = body.closed_date or datetime.now(UTC).date()
         existing = session.scalar(select(CashboxClosing).where(
             CashboxClosing.business_id == business_id,
@@ -236,6 +246,7 @@ def list_cashbox_closings(business_id: UUID,
                           principal: AuthenticatedPrincipal = Depends(get_principal)):
     try:
         _authorized(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="accounting")
         items = session.scalars(select(CashboxClosing).where(
             CashboxClosing.business_id == business_id,
         ).order_by(CashboxClosing.closed_date.desc(), CashboxClosing.id.desc())

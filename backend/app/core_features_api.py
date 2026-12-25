@@ -19,12 +19,18 @@ from sqlalchemy.orm import Session
 
 from app.confirmation_guard import require_match, require_text
 from app.dependencies import get_principal, get_session
+from app.feature_switches import require_feature
 from app.feature_switches import company_size_tier, feature_states
 from app.models import (
     AuditEvent,
     Business,
     BusinessInvitation,
     BusinessMembership,
+    PlatformPlan,
+    PlatformPlanAssignment,
+    PlatformPlanAuditEvent,
+    PlatformPlanLimit,
+    TenantIdentityProfile,
     Expense,
     Invoice,
     MembershipRole,
@@ -33,6 +39,8 @@ from app.models import (
     SalesReturn,
 )
 from app.rate_limit import rate_limit
+from app.platform_plan_resolution import resolve_trial_days
+from app.whatsapp_billing import trial_end_at
 from app.security import (
     AuthenticatedPrincipal,
     AuthorizationError,
@@ -96,6 +104,19 @@ class BusinessInvitationCreate(BaseModel):
 class BusinessInvitationAccept(BaseModel):
     model_config = ConfigDict(extra="forbid")
     token: str = Field(min_length=32, max_length=128)
+
+
+def _serialize_tenant_identity_profile(profile: TenantIdentityProfile | None, business: Business) -> dict:
+    return {
+        "business_id": str(business.id),
+        "display_name_ar": profile.display_name_ar if profile else None,
+        "display_name_en": profile.display_name_en if profile else None,
+        "brand_mark": profile.brand_mark if profile else "monogram",
+        "theme_preset": profile.theme_preset if profile else "modern-hybrid",
+        "show_platform_name": bool(profile.show_platform_name) if profile else True,
+        "version": int(profile.version) if profile else 0,
+        "updated_at": profile.updated_at.isoformat() if profile and profile.updated_at else None,
+    }
 
 
 def _serialize_business(item: Business) -> dict:
@@ -648,6 +669,43 @@ def accept_business_invitation(
         raise
 
 
+def _assign_default_trial_plan(session: Session, *, business_id: UUID, actor_subject: str) -> PlatformPlanAssignment:
+    """Attach the explicitly configured published trial plan within onboarding."""
+    plan = session.scalar(
+        select(PlatformPlan).where(
+            PlatformPlan.is_default_trial.is_(True),
+            PlatformPlan.status == "published",
+        ).with_for_update()
+    )
+    if plan is None:
+        raise HTTPException(status_code=503, detail="تعذر إنشاء مساحة العمل لأن خطة التجربة الافتراضية المنشورة غير مُعدّة. يُرجى المحاولة لاحقًا أو التواصل مع الدعم.")
+    try:
+        trial_days = resolve_trial_days(
+            session, business_id=business_id, plan_id=plan.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail="تعذر بدء التجربة لأن مدة الخطة الافتراضية غير صالحة. يُرجى التواصل مع الدعم.") from exc
+    starts_at = datetime.now(UTC)
+    assignment = PlatformPlanAssignment(
+        business_id=business_id, plan_id=plan.id, status="trialing",
+        is_current=True, starts_at=starts_at,
+        trial_ends_at=trial_end_at(starts_at, trial_days=trial_days),
+        assigned_by_subject=actor_subject,
+        reason="Default published trial plan assigned during workspace creation.",
+    )
+    session.add(assignment)
+    session.flush()
+    session.add(PlatformPlanAuditEvent(
+        actor_subject=actor_subject, action="platform.tenant_plan.assigned",
+        target_type="business", target_id=str(business_id),
+        reason="Default published trial plan assigned during workspace creation.",
+        details={"assignment_id": str(assignment.id), "plan_id": str(plan.id),
+                 "plan_key": plan.plan_key, "version": plan.version,
+                 "status": "trialing", "trial_days": trial_days},
+    ))
+    return assignment
+
+
 @router.post("/businesses", status_code=201, dependencies=[Depends(rate_limit("BUSINESS_CREATE", default_limit=30))])
 def create_business(body: BusinessCreate,
                     session: Session = Depends(get_session),
@@ -668,6 +726,13 @@ def create_business(body: BusinessCreate,
     try:
         session.add(item)
         session.flush()
+        # A workspace starts with its own default identity/theme row. Keep it
+        # in the same transaction as the trusted creator membership and the
+        # creation event so onboarding cannot leave a partial workspace.
+        session.add(TenantIdentityProfile(
+            business_id=item.id,
+            updated_by_subject=principal.subject,
+        ))
         session.add(BusinessMembership(
             business_id=item.id, user_subject=principal.subject,
             role=MembershipRole.OWNER,
@@ -681,6 +746,9 @@ def create_business(body: BusinessCreate,
             target_id=str(item.id),
             change_summary=f"Business {name} created",
         ))
+        _assign_default_trial_plan(
+            session, business_id=item.id, actor_subject=principal.subject,
+        )
         session.commit()
         session.refresh(item)
         return _serialize_business(item)
@@ -705,6 +773,23 @@ def get_business(business_id: UUID, session: Session = Depends(get_session),
     if item is None:
         raise HTTPException(status_code=404, detail="Business not found")
     return _serialize_business(item)
+
+
+@router.get("/businesses/{business_id}/identity")
+def get_business_identity(business_id: UUID, session: Session = Depends(get_session),
+                          principal: AuthenticatedPrincipal = Depends(get_principal)):
+    """Return only the identity profile for a workspace the caller belongs to."""
+    try:
+        _authorize(session, principal, business_id)
+    except AuthorizationError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    business = session.scalars(select(Business).where(
+        Business.id == business_id, Business.is_active.is_(True),
+    )).one_or_none()
+    if business is None:
+        raise HTTPException(status_code=404, detail="Business not found")
+    profile = session.get(TenantIdentityProfile, business_id)
+    return _serialize_tenant_identity_profile(profile, business)
 
 
 @router.post("/businesses/{business_id}/session/active")
@@ -990,6 +1075,8 @@ def dashboard(business_id: UUID, start_date: date | None = None, end_date: date 
     """Return source-record metrics by currency; never label invoice totals as cash."""
     try:
         membership = _authorize(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="accounting")
+        require_feature(session, business_id=business_id, feature_key="invoices")
     except AuthorizationError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     timezone_name = _business_timezone(session, business_id)
@@ -1069,6 +1156,8 @@ def profit_loss(
     """Summarize invoiced revenue and recorded expenses without overstating net profit."""
     try:
         membership = _authorize(session, principal, business_id)
+        require_feature(session, business_id=business_id, feature_key="accounting")
+        require_feature(session, business_id=business_id, feature_key="invoices")
     except AuthorizationError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 

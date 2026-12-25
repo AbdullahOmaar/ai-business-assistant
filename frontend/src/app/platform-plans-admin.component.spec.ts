@@ -26,6 +26,19 @@ test('plan management is restricted to the bootstrap super-admin and drafts are 
   assert.ok(api.includes('platformPublishPlan('));
 });
 
+test('Platform Admin can explicitly select only a published default trial plan', () => {
+  assert.ok(api.includes('is_default_trial: boolean'));
+  assert.ok(api.includes('platformSetDefaultTrialPlan('));
+  assert.ok(api.includes('/default-trial'));
+  assert.ok(component.includes('setDefaultTrialPlan(plan)'));
+  assert.ok(component.includes("t('app.platformPlans.copy.setDefaultTrial')"));
+  assert.ok(component.includes("t('app.platformPlans.copy.defaultTrialSelected')"));
+  const ar = JSON.parse(readFileSync(new URL('../../public/i18n/ar.json', import.meta.url), 'utf8'));
+  const en = JSON.parse(readFileSync(new URL('../../public/i18n/en.json', import.meta.url), 'utf8'));
+  assert.ok(ar.app.platformPlans.copy.setDefaultTrial);
+  assert.ok(en.app.platformPlans.copy.setDefaultTrial);
+});
+
 test('tenant plan assignment and explicit feature and limit overrides use API service methods', () => {
   assert.ok(component.includes('platformAssignPlan('));
   assert.ok(component.includes('platformSetFeatureOverride('));
@@ -49,4 +62,17 @@ test('commercial pricing remains unset and no payment or checkout action is expo
   assert.match(en.app.platformPlans.copy.priceUnset, /Price unset/);
   assert.match(en.app.platformPlans.copy.noPayments, /No payment, billing or public price publication/);
   assert.doesNotMatch(component, /checkout|paymentIntent|chargeCard/i);
+});
+
+test('invoice, inventory and accounting entitlements are editable in plan and tenant override controls', () => {
+  for (const key of ['invoices', 'inventory', 'accounting', 'catalog']) {
+    assert.ok(component.includes(key), `missing ${key} plan feature control`);
+    assert.ok(component.includes(`app.platformPlans.feature.${key}`), `missing ${key} localized label`);
+  }
+  const ar = JSON.parse(readFileSync(new URL('../../public/i18n/ar.json', import.meta.url), 'utf8'));
+  const en = JSON.parse(readFileSync(new URL('../../public/i18n/en.json', import.meta.url), 'utf8'));
+  for (const key of ['invoices', 'inventory', 'accounting', 'catalog']) {
+    assert.ok(ar.app.platformPlans.feature[key]);
+    assert.ok(en.app.platformPlans.feature[key]);
+  }
 });

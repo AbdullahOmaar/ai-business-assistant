@@ -29,6 +29,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.dependencies import get_principal, get_session
+from app.feature_switches import require_feature
 from app.models import (
     AuditEvent,
     Business,
@@ -109,6 +110,7 @@ def _run(session: Session, operation):
 
 def _member(session: Session, principal: AuthenticatedPrincipal, business_id: UUID) -> None:
     authorize_membership(session, principal=principal, business_id=business_id)
+    require_feature(session, business_id=business_id, feature_key="inventory")
 
 
 def _owner(session: Session, principal: AuthenticatedPrincipal, business_id: UUID) -> None:
@@ -116,6 +118,7 @@ def _owner(session: Session, principal: AuthenticatedPrincipal, business_id: UUI
         session, principal=principal, business_id=business_id,
         allowed_roles={MembershipRole.OWNER},
     )
+    require_feature(session, business_id=business_id, feature_key="inventory")
 
 
 def _audit(session: Session, business_id: UUID, actor: str, action: str,

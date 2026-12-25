@@ -45,25 +45,67 @@ def run(*args: str) -> None:
         raise SystemExit(result.returncode)
 
 
+def validate_demo_preview_database(env: dict[str, str]) -> None:
+    """Require an exact, explicitly allowlisted Neon demo database target."""
+    from sqlalchemy.engine import make_url
+
+    raw_url = env.get("DATABASE_URL", "").strip()
+    expected_host = env.get("AIBA_DEMO_DATABASE_HOST", "").strip().lower().rstrip(".")
+    expected_name = env.get("AIBA_DEMO_DATABASE_NAME", "").strip()
+    if not raw_url or not expected_host or not expected_name:
+        raise ValueError("Demo Preview migration requires DATABASE_URL and exact database host/name allowlists.")
+    try:
+        url = make_url(raw_url)
+    except Exception as exc:
+        raise ValueError("Demo Preview DATABASE_URL is invalid.") from exc
+    host = (url.host or "").lower().rstrip(".")
+    if url.get_backend_name() != "postgresql" or url.get_driver_name() not in {"psycopg", "psycopg2"}:
+        raise ValueError("Demo Preview migrations require PostgreSQL with psycopg.")
+    if not host.endswith(".neon.tech") or host != expected_host:
+        raise ValueError("Demo Preview database host does not match the exact Neon allowlist.")
+    if (url.database or "").lstrip("/") != expected_name:
+        raise ValueError("Demo Preview database name does not match the exact allowlist.")
+    if expected_name.lower() in {"postgres", "template0", "template1"}:
+        raise ValueError("A system database cannot be used for Demo Preview migrations.")
+
+
 def main() -> int:
     backend_dir = Path(__file__).resolve().parent.parent
     try:
         import os
 
-        # Production-only guard (2026-12-07): a preview deployment of the API
-        # project shares the same DATABASE_URL as Production, so a PR's preview
-        # build used to apply unreviewed migrations to the production database.
-        # Only a Production build may migrate; anything else skips cleanly.
         vercel_env = os.environ.get("VERCEL_ENV")
-        if vercel_env is not None and vercel_env != "production":
+        deployment_mode = os.environ.get("AIBA_DEPLOYMENT_MODE", "").strip().lower()
+        demo_opt_in = os.environ.get("AIBA_DEMO_MIGRATIONS_ENABLED", "").strip().lower() == "true"
+
+        if vercel_env == "preview":
+            if deployment_mode == "demo" and not demo_opt_in:
+                raise SystemExit("Demo Preview migration mode requires explicit AIBA_DEMO_MIGRATIONS_ENABLED=true.")
+            if not demo_opt_in:
+                print("apply_migrations: skipped (Preview migration opt-in is disabled).", flush=True)
+                return 0
+            if deployment_mode != "demo":
+                raise SystemExit("Preview migrations are allowed only when AIBA_DEPLOYMENT_MODE=demo.")
+            try:
+                validate_demo_preview_database(dict(os.environ))
+            except ValueError as exc:
+                print(f"apply_migrations: refused Demo Preview target: {exc}", file=sys.stderr, flush=True)
+                return 1
+            print("apply_migrations: exact isolated Neon Demo Preview target validated.", flush=True)
+        elif deployment_mode == "demo":
+            raise SystemExit("Demo-mode migrations require VERCEL_ENV=preview; refusing non-Preview target.")
+        elif vercel_env is not None and vercel_env != "production":
             print(
-                f"apply_migrations: skipped (VERCEL_ENV={vercel_env}); migrations "
-                "run only on Production deployments.",
+                f"apply_migrations: skipped (VERCEL_ENV={vercel_env}); "
+                "only Production or explicitly allowlisted Demo Preview builds may migrate.",
                 flush=True,
             )
             return 0
+
         os.chdir(backend_dir)
         print(f"apply_migrations: backend directory is {backend_dir}", flush=True)
+        # Alembic tracks the applied revision in alembic_version. Re-running
+        # upgrade head is a no-op once the database is current.
         run(sys.executable, "-m", "alembic", "current")
         run(sys.executable, "-m", "alembic", "upgrade", "head")
         run(sys.executable, "-m", "alembic", "current")

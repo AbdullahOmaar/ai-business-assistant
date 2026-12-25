@@ -14,6 +14,7 @@ from app.models import (
     AuditEvent,
     Base,
     BusinessMembership,
+    BusinessSetting,
     Customer,
     Invoice,
     InvoiceLine,
@@ -173,6 +174,7 @@ def test_non_member_cannot_access_or_mutate_customers_products_invoices_or_payme
             f"/api/v1/businesses/{business_id}/expenses",
             f"/api/v1/businesses/{business_id}/reports/summary",
             f"/api/v1/businesses/{business_id}/assistant/insights",
+            f"/api/v1/businesses/{business_id}/features",
         ]
         for path in protected_reads:
             response = client.get(path)
@@ -889,6 +891,9 @@ def test_tax_summary_keeps_currencies_separate_and_is_workspace_scoped():
             ))
             session.flush()
             session.add(BusinessMembership(business_id=business_id, user_subject="tax-owner", role=MembershipRole.OWNER))
+            session.add(BusinessSetting(
+                business_id=business_id, setting_key="accounting.enabled", setting_value="true"
+            ))
             session.add_all([
                 Invoice(business_id=business_id, customer_id=None, invoice_number="TAX-EGP-1", status="issued", currency_code="EGP", issue_date=datetime(2026, 10, 5, tzinfo=UTC), subtotal=Decimal("100.00"), tax_total=Decimal("14.00"), discount_total=Decimal("0.00"), total=Decimal("114.00")),
                 Invoice(business_id=business_id, customer_id=None, invoice_number="TAX-EGP-2", status="issued", currency_code="EGP", issue_date=datetime(2026, 10, 15, tzinfo=UTC), subtotal=Decimal("50.00"), tax_total=Decimal("7.00"), discount_total=Decimal("0.00"), total=Decimal("57.00")),
@@ -934,7 +939,7 @@ def test_supplier_purchase_order_and_recurring_schedule_lists_are_workspace_scop
     from decimal import Decimal
     from uuid import uuid4
 
-    from app.models import Business, BusinessMembership, MembershipRole, Product
+    from app.models import Business, BusinessMembership, BusinessSetting, MembershipRole, Product
 
     engine = create_engine(
         "sqlite+pysqlite://",
@@ -957,6 +962,10 @@ def test_supplier_purchase_order_and_recurring_schedule_lists_are_workspace_scop
                 BusinessMembership(business_id=business_id, user_subject=staff_subject, role=MembershipRole.STAFF),
             ])
             session.add(Product(id=product_id, business_id=business_id, name="Stock item", unit_price=Decimal("10.00"), is_stock_tracked=True))
+            session.add_all([
+                BusinessSetting(business_id=business_id, setting_key="inventory.enabled", setting_value="true"),
+                BusinessSetting(business_id=business_id, setting_key="invoices.enabled", setting_value="true"),
+            ])
             session.commit()
         client = TestClient(app)
         supplier_response = client.post(f"/api/v1/businesses/{business_id}/suppliers", json={"name": "  Supplier One  ", "email": "supplier@example.com"})
@@ -1237,6 +1246,9 @@ def test_receivables_aging_uses_allocations_and_separates_missing_due_dates():
             session.add(BusinessMembership(
                 business_id=business_id, user_subject="aging-owner", role=MembershipRole.OWNER
             ))
+            session.add(BusinessSetting(
+                business_id=business_id, setting_key="accounting.enabled", setting_value="true"
+            ))
             session.add_all([
                 Invoice(
                     id=paid_invoice_id, business_id=business_id, customer_id=None,
@@ -1301,7 +1313,7 @@ def test_purchase_order_approval_is_owner_only_and_idempotent():
     from decimal import Decimal
     from uuid import uuid4
 
-    from app.models import Business, Supplier
+    from app.models import Business, BusinessSetting, Supplier
 
     engine = create_engine(
         "sqlite+pysqlite://",
@@ -1531,6 +1543,9 @@ def test_staff_owner_only_route_matrix_and_allowed_read_reports():
                     business_id=business_id, user_subject=staff_subject,
                     role=MembershipRole.STAFF,
                 ),
+                BusinessSetting(
+                    business_id=business_id, setting_key="accounting.enabled", setting_value="true"
+                ),
                 Customer(
                     id=customer_id, business_id=business_id,
                     name="Staff Statement Customer",
@@ -1632,7 +1647,18 @@ def test_owner_cannot_cross_read_foreign_customer_statement_reports_or_purchase_
             json={"name": name, "currency_code": currency},
         )
         assert response.status_code == 201, response.text
-        return response.json()["id"]
+        business_id = response.json()["id"]
+        inventory = client.put(
+            f"/api/v1/businesses/{business_id}/settings/inventory.enabled",
+            json={"setting_value": "true"},
+        )
+        assert inventory.status_code == 200, inventory.text
+        invoices = client.put(
+            f"/api/v1/businesses/{business_id}/settings/invoices.enabled",
+            json={"setting_value": "true"},
+        )
+        assert invoices.status_code == 200, invoices.text
+        return business_id
 
     def create_resources(business_id: str, suffix: str, currency: str, approve_po: bool):
         customer = client.post(
@@ -1907,6 +1933,9 @@ def test_supplier_create_denies_non_members_without_side_effects_and_allows_memb
                     role=MembershipRole.OWNER,
                 ),
             ])
+            session.add(BusinessSetting(
+                business_id=business_id, setting_key="inventory.enabled", setting_value="true",
+            ))
             session.commit()
 
         def business_row_snapshot():
@@ -1983,6 +2012,65 @@ def test_supplier_create_denies_non_members_without_side_effects_and_allows_memb
                 business_id=business_id, action="supplier.created"
             ).all()
             assert len(events) == 2
+    finally:
+        if previous_factory is None:
+            if hasattr(app.state, "session_factory"):
+                del app.state.session_factory
+        else:
+            app.state.session_factory = previous_factory
+        if previous_resolver is None:
+            if hasattr(app.state, "principal_resolver"):
+                del app.state.principal_resolver
+        else:
+            app.state.principal_resolver = previous_resolver
+        engine.dispose()
+
+
+def test_synthetic_tenant_a_and_b_cannot_cross_read_or_mutate():
+    """Two isolated synthetic tenants must not read or mutate one another."""
+    engine = create_engine(
+        "sqlite+pysqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    previous_factory = getattr(app.state, "session_factory", None)
+    previous_resolver = getattr(app.state, "principal_resolver", None)
+    app.state.session_factory = sessionmaker(bind=engine, expire_on_commit=False)
+    try:
+        client = TestClient(app)
+        app.state.principal_resolver = lambda request: AuthenticatedPrincipal("synthetic-tenant-a")
+        tenant_a = client.post("/api/v1/businesses", json={"name": "AIBA-SYNTHETIC-TENANT-A", "currency_code": "EGP"})
+        assert tenant_a.status_code == 201
+        tenant_a_id = tenant_a.json()["id"]
+        customer_a = client.post(f"/api/v1/businesses/{tenant_a_id}/customers", json={"name": "AIBA-SYNTHETIC-CUSTOMER-A"})
+        assert customer_a.status_code == 201
+        customer_a_id = customer_a.json()["id"]
+
+        app.state.principal_resolver = lambda request: AuthenticatedPrincipal("synthetic-tenant-b")
+        tenant_b = client.post("/api/v1/businesses", json={"name": "AIBA-SYNTHETIC-TENANT-B", "currency_code": "EGP"})
+        assert tenant_b.status_code == 201
+        tenant_b_id = tenant_b.json()["id"]
+        customer_b = client.post(f"/api/v1/businesses/{tenant_b_id}/customers", json={"name": "AIBA-SYNTHETIC-CUSTOMER-B"})
+        assert customer_b.status_code == 201
+        customer_b_id = customer_b.json()["id"]
+
+        assert client.get(f"/api/v1/businesses/{tenant_b_id}").status_code == 200
+        assert client.get(f"/api/v1/businesses/{tenant_a_id}").status_code == 403
+        assert client.get(f"/api/v1/businesses/{tenant_a_id}/customers/{customer_a_id}").status_code == 403
+        denied_a = client.patch(f"/api/v1/businesses/{tenant_a_id}/customers/{customer_a_id}", json={"name": "AIBA-CROSS-TENANT-MUTATION"})
+        assert denied_a.status_code == 403
+
+        app.state.principal_resolver = lambda request: AuthenticatedPrincipal("synthetic-tenant-a")
+        assert client.get(f"/api/v1/businesses/{tenant_a_id}").status_code == 200
+        assert client.get(f"/api/v1/businesses/{tenant_b_id}").status_code == 403
+        assert client.get(f"/api/v1/businesses/{tenant_b_id}/customers/{customer_b_id}").status_code == 403
+        denied_b = client.patch(f"/api/v1/businesses/{tenant_b_id}/customers/{customer_b_id}", json={"name": "AIBA-CROSS-TENANT-MUTATION"})
+        assert denied_b.status_code == 403
+
+        assert client.get(f"/api/v1/businesses/{tenant_a_id}/customers/{customer_a_id}").json()["name"] == "AIBA-SYNTHETIC-CUSTOMER-A"
+        app.state.principal_resolver = lambda request: AuthenticatedPrincipal("synthetic-tenant-b")
+        assert client.get(f"/api/v1/businesses/{tenant_b_id}/customers/{customer_b_id}").json()["name"] == "AIBA-SYNTHETIC-CUSTOMER-B"
     finally:
         if previous_factory is None:
             if hasattr(app.state, "session_factory"):

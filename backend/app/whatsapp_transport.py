@@ -32,6 +32,10 @@ SECRET_ENV = "WHATSAPP_WEBHOOK_SECRET"
 SIGNATURE_HEADER = "x-hub-signature-256"
 
 
+class WhatsAppDeliveryRejected(RuntimeError):
+    """Provider confirms the outbound request was rejected and not delivered."""
+
+
 class WhatsAppProviderUnavailable(RuntimeError):
     """The configured provider cannot serve traffic in this build.
 

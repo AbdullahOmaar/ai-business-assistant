@@ -44,7 +44,7 @@ def _probe_app(vercel_env: str) -> dict:
         " 'openapi': client.get('/openapi.json').status_code,"
         " 'health': client.get('/health').status_code}))"
     )
-    env = dict(os.environ, VERCEL_ENV=vercel_env)
+    env = dict(os.environ, VERCEL_ENV=vercel_env, AIBA_DEPLOYMENT_MODE='development')
     result = subprocess.run(
         [sys.executable, "-c", code],
         capture_output=True, text=True, env=env, timeout=120, check=False,

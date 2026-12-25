@@ -85,9 +85,11 @@ jobs:
 
           event = os.environ["EVENT_NAME"]
           head = os.environ["HEAD_SHA"]
+          # Run the disposable authenticated API contract smoke for every
+          # same-repository PR. It uses only ephemeral PostgreSQL and test
+          # principals; fork PRs remain excluded from this write-capable job.
           api_required = (
               event == "pull_request"
-              and os.environ.get("PR_HEAD_REF") == "master/nov-2026-phase-1-runtime-qa"
               and os.environ.get("PR_HEAD_REPO") == os.environ.get("REPOSITORY")
           ) or (
               event == "workflow_dispatch"
@@ -118,8 +120,11 @@ jobs:
                   if any(not Path(p).exists() for p in paths):
                       raise RuntimeError("changed path is missing from the candidate checkout")
               except Exception as exc:
-                  print(f"::warning::Unable to calculate a trustworthy changed-path set ({exc}); running full regression.")
+                  print(f"::warning::Unable to calculate a trustworthy changed-path set ({exc}); running full regression and project-knowledge validation.")
                   force_full()
+                  # A failed diff may hide documentation or CI/governance changes.
+                  # Run project-knowledge rather than silently treating it as unselected.
+                  keys["docs_validation"] = "true"
                   paths = []
 
               if paths:

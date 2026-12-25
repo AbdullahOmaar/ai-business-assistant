@@ -21,6 +21,7 @@ from app.models import (
     Base,
     Business,
     BusinessMembership,
+    BusinessSetting,
     Customer,
     Invoice,
     InvoiceLine,
@@ -100,6 +101,14 @@ def pg_workspace(postgres_engine):
             business_id=business.id,
             user_subject=principal.subject,
             role=MembershipRole.OWNER,
+        ))
+        session.add(BusinessSetting(
+            business_id=business.id, setting_key="invoices.enabled",
+            setting_value="true",
+        ))
+        session.add(BusinessSetting(
+            business_id=business.id, setting_key="inventory.enabled",
+            setting_value="true",
         ))
         session.commit()
         values = {

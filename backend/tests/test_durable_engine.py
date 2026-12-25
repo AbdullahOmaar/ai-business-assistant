@@ -44,6 +44,7 @@ from app.main import app
 from app.models import (
     AuditEvent,
     Base,
+    Business,
     BusinessMembership,
     Invoice,
     MembershipRole,
@@ -138,6 +139,11 @@ def env():
     previous_factory = getattr(app.state, "session_factory", None)
     previous_resolver = getattr(app.state, "principal_resolver", None)
     previous_database_url = os.environ.get("DATABASE_URL")
+    previous_firebase_project = os.environ.get("FIREBASE_PROJECT_ID")
+    # This integration fixture uses a deliberately injected synthetic
+    # principal; inherited Firebase configuration must not replace it
+    # during application startup.
+    os.environ.pop("FIREBASE_PROJECT_ID", None)
     app.state.session_factory = factory
     subject = {"value": OWNER_A}
     app.state.principal_resolver = lambda request: AuthenticatedPrincipal(
@@ -165,6 +171,26 @@ def env():
         # --- Business A: the month's books --------------------------------
         as_user(OWNER_A)
         a_id = post("/api/v1/businesses", {"name": "Durable A", "currency_code": "EGP"})["id"]
+        # This long-running integration fixture represents an existing/grandfathered tenant.
+        with factory() as session:
+            business = session.get(Business, UUID(a_id))
+            business.legacy_core_access = True
+            session.commit()
+        invoices_on_a = client.put(
+            f"/api/v1/businesses/{a_id}/settings/invoices.enabled",
+            json={"setting_value": "true"},
+        )
+        assert invoices_on_a.status_code == 200, invoices_on_a.text
+        inventory_on_a = client.put(
+            f"/api/v1/businesses/{a_id}/settings/inventory.enabled",
+            json={"setting_value": "true"},
+        )
+        assert inventory_on_a.status_code == 200, inventory_on_a.text
+        accounting_on_a = client.put(
+            f"/api/v1/businesses/{a_id}/settings/accounting.enabled",
+            json={"setting_value": "true"},
+        )
+        assert accounting_on_a.status_code == 200, accounting_on_a.text
         customer_id = post(f"/api/v1/businesses/{a_id}/customers", {"name": "Customer A"})["id"]
         # Product lines are always priced from the catalogue (the
         # server ignores a client-supplied line unit_price), so each
@@ -260,6 +286,28 @@ def env():
         # --- Business B: different books, same shape ----------------------
         as_user(OWNER_B)
         b_id = post("/api/v1/businesses", {"name": "Durable B", "currency_code": "EGP"})["id"]
+        # Business B is also a historical/grandfathered tenant in this
+        # integration fixture; module-scoped setup runs before the
+        # function-scoped compatibility fixture can seed legacy grants.
+        with factory() as session:
+            business = session.get(Business, UUID(b_id))
+            business.legacy_core_access = True
+            session.commit()
+        invoices_on_b = client.put(
+            f"/api/v1/businesses/{b_id}/settings/invoices.enabled",
+            json={"setting_value": "true"},
+        )
+        assert invoices_on_b.status_code == 200, invoices_on_b.text
+        inventory_on_b = client.put(
+            f"/api/v1/businesses/{b_id}/settings/inventory.enabled",
+            json={"setting_value": "true"},
+        )
+        assert inventory_on_b.status_code == 200, inventory_on_b.text
+        accounting_on_b = client.put(
+            f"/api/v1/businesses/{b_id}/settings/accounting.enabled",
+            json={"setting_value": "true"},
+        )
+        assert accounting_on_b.status_code == 200, accounting_on_b.text
         b_customer = post(f"/api/v1/businesses/{b_id}/customers", {"name": "Customer B"})["id"]
         b_product = post(
             f"/api/v1/businesses/{b_id}/products",
@@ -300,6 +348,10 @@ def env():
         os.environ.pop("DATABASE_URL", None)
     else:
         os.environ["DATABASE_URL"] = previous_database_url
+    if previous_firebase_project is None:
+        os.environ.pop("FIREBASE_PROJECT_ID", None)
+    else:
+        os.environ["FIREBASE_PROJECT_ID"] = previous_firebase_project
     # Shutdown (close_runtime) already deletes the session factory when
     # a database engine exists (CI) — a bare `del` here would raise
     # KeyError on the second delete. Guard both deletes.
@@ -449,6 +501,21 @@ def test_tenant_isolation_across_replay(env):
     run = _start(env, env["b_id"])
     parked = _wait_for_run(client, env["b_id"], run["id"], "waiting_for_approval")
     draft = parked["result"]
+    # While B's workflow is parked for approval, A must not read or
+    # approve it even when given B's run id and B's explicit route.
+    env["as_user"](OWNER_A)
+    cross_read = client.get(
+        f"/api/v1/businesses/{env['b_id']}/durable-runs/{run['id']}"
+    )
+    assert cross_read.status_code == 403, cross_read.text
+    cross_approve = client.post(
+        f"/api/v1/businesses/{env['b_id']}/durable-runs/{run['id']}/approve",
+        json={"decision": "approved"},
+    )
+    assert cross_approve.status_code == 403, cross_approve.text
+    # Return to B's owner; the replay remains bound to B and can be
+    # approved only in B's authenticated tenant context.
+    env["as_user"](OWNER_B)
     # Only B's books: no trace of A's 1600/200/1000.
     assert draft["sales"]["EGP"]["total"] == "7000.00"
     assert draft["expenses"]["EGP"]["total"] == "3000.00"
@@ -550,3 +617,82 @@ def test_lifecycle_policy_is_versioned(env):
         # No audit event is ever deleted by the engine: the trail only
         # grows (started/approved/published/cost + the seeded writes).
         assert len(rows) > 0
+
+
+
+def test_postgres_workflow_mode_never_falls_back_to_local_sqlite(monkeypatch):
+    """A selected PostgreSQL workflow store must fail closed if unavailable."""
+    from app import durable_engine
+
+    monkeypatch.setattr(
+        durable_engine.durable_env,
+        "durable_database_url",
+        lambda: "postgresql+psycopg://workflow-test.invalid/aiba",
+    )
+    calls = []
+
+    def unavailable_postgres_engine():
+        calls.append("postgres")
+        raise RuntimeError("PostgreSQL workflow database unavailable")
+
+    monkeypatch.setattr(
+        durable_engine, "create_database_engine", unavailable_postgres_engine
+    )
+
+    with pytest.raises(RuntimeError, match="PostgreSQL workflow database unavailable"):
+        with durable_engine._step_session():
+            pass
+
+    assert calls == ["postgres"]
+
+
+
+def test_postgres_step_session_uses_shared_engine_and_closes_resources(monkeypatch):
+    """PostgreSQL steps use the shared DB factory and release per-step resources."""
+    from app import durable_engine
+
+    class FakeSession:
+        closed = False
+
+        def close(self):
+            self.closed = True
+
+    class FakeEngine:
+        disposed = False
+
+        def dispose(self):
+            self.disposed = True
+
+    engine = FakeEngine()
+    session = FakeSession()
+    observed = {}
+
+    monkeypatch.setattr(
+        durable_engine.durable_env,
+        "durable_database_url",
+        lambda: "postgresql+psycopg://workflow-test.invalid/aiba",
+    )
+    monkeypatch.setattr(
+        durable_engine,
+        "create_database_engine",
+        lambda: engine,
+    )
+
+    def forbid_sqlite_engine(*args, **kwargs):
+        raise AssertionError("PostgreSQL mode must not construct a SQLite engine")
+
+    monkeypatch.setattr(durable_engine, "create_engine", forbid_sqlite_engine)
+
+    def fake_sessionmaker(*, bind, expire_on_commit):
+        observed["bind"] = bind
+        observed["expire_on_commit"] = expire_on_commit
+        return lambda: session
+
+    monkeypatch.setattr(durable_engine, "sessionmaker", fake_sessionmaker)
+
+    with durable_engine._step_session() as yielded:
+        assert yielded is session
+
+    assert observed == {"bind": engine, "expire_on_commit": False}
+    assert session.closed is True
+    assert engine.disposed is True

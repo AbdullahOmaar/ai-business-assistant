@@ -64,6 +64,8 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .topbar-identity{display:flex;align-items:center;gap:10px;flex:0 0 auto;min-width:0}
 .topbar-mark{display:grid;place-items:center;width:40px;height:40px;border-radius:12px;background:linear-gradient(180deg,var(--aiba-brand-teal-light,#1F8C96),var(--aiba-brand-teal-deep,#093A44));flex:0 0 auto}
 .topbar-mark svg{display:block;width:28px;height:28px}
+.topbar-mark{color:#fff;font-size:19px;font-weight:900;line-height:1}
+.topbar-platform-name{font-size:10px;font-weight:700;color:var(--aiba-muted,#5f6e83);white-space:nowrap}
 .topbar-app-name{font-size:15px;font-weight:800;color:var(--aiba-brand-ink,#0E2026);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:180px}
 .topbar h1{font-size:25px;letter-spacing:-.8px;margin:0;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
 @media(max-width:1000px){.topbar-app-name{display:none}}

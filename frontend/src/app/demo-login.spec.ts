@@ -16,18 +16,29 @@ test('login offers a localized public demo action only outside sign-up mode', ()
   assert.match(authScreen, /demo\.login\.note/);
 });
 
-test('demo login uses a server-minted Firebase custom token', () => {
-  assert.match(app, /this\.api\.createDemoSession\(\)/);
-  assert.match(app, /this\.auth\.signInWithCustomToken\(session\.custom_token\)/);
-  assert.match(auth, /signInWithCustomToken\(customToken: string\)/);
-  assert.match(auth, /auth\.signInWithCustomToken/);
-  assert.match(api, /\/api\/v1\/demo\/session/);
-  assert.doesNotMatch(app + auth + api, /admin@demo-aiba\.test|N8v!q4L/);
+test('demo login requires explicit A/B slot and never falls back to shared credentials', () => {
+  assert.match(app, /selectedDemoTenantSlot\(\): 'A' \| 'B'/);
+  assert.match(app, /getAll\('demoTenant'\)/);
+  assert.match(app, /values\.length !== 1/);
+  assert.match(app, /this\.api\.createDemoSession\(slot\)/);
+  assert.doesNotMatch(app, /config\.demo\?\.email|config\.demo\.password/);
+  assert.match(auth, /signInWithIdToken\(/);
+  assert.match(auth, /getDemoIdToken\(/);
+  assert.match(auth, /securetoken\.googleapis\.com/);
+  assert.match(api, /createDemoSession\(tenantSlot: 'A' \| 'B'\)/);
+  assert.match(api, /id_token/);
+  assert.match(api, /refresh_token/);
+  assert.match(app, /this\.auth\.signInWithIdToken\(/);
+  assert.match(api, /JSON\.stringify\(\{ tenant_slot: tenantSlot \}\)/);
+  assert.match(api, /cache: 'no-store'/);
+  assert.doesNotMatch(app + auth + api, /admin@demo-aiba\.test|N8v!q4L|custom_token/);
 });
 
-test('demo session request is public, POST-only, and not cached', () => {
-  const method = api.slice(api.indexOf('async createDemoSession'), api.indexOf('private async request'));
+test('legacy demo session request remains public, POST-only, and not cached', () => {
+  const start = api.indexOf('async createDemoSession');
+  const end = api.indexOf('private async request', start);
+  const method = api.slice(start, end < 0 ? undefined : end);
   assert.match(method, /method: 'POST'/);
   assert.match(method, /cache: 'no-store'/);
-  assert.doesNotMatch(method, /Authorization|idToken\(\)/);
+  assert.doesNotMatch(method, /Authorization|idToken\(\)|custom_token/);
 });

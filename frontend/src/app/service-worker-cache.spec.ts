@@ -30,6 +30,8 @@ function createWorkerHarness(options: {
     assetUrls: [] as string[],
     deletedCacheNames: [] as string[],
     skipWaitingCount: 0,
+    claimCount: 0,
+    backgroundTasks: [] as Promise<unknown>[],
   };
   let runtimeConfig = '{"apiBaseUrl":"https://api.aiba.test","firebase":{"apiKey":"public-test-config"}}';
   let offline = false;
@@ -110,7 +112,7 @@ function createWorkerHarness(options: {
 
   const workerSelf = {
     location: { origin },
-    clients: { claim: async () => undefined },
+    clients: { claim: async () => { calls.claimCount += 1; } },
     addEventListener(type: string, handler: (event: WorkerEvent) => void) { listeners.set(type, handler); },
     async skipWaiting() { calls.skipWaitingCount += 1; },
   };
@@ -119,6 +121,7 @@ function createWorkerHarness(options: {
   return {
     listeners,
     calls,
+    async flushBackgroundTasks(): Promise<void> { await Promise.all(calls.backgroundTasks); },
     hasCached(cacheName: string, url: string): boolean {
       return cacheStores.get(cacheName)?.has(keyFor(url)) ?? false;
     },
@@ -137,9 +140,9 @@ async function runInstall(harness: ReturnType<typeof createWorkerHarness>): Prom
   await installPromise;
 }
 
-async function responseFromWorker(handler: (event: WorkerEvent) => void, request: FakeRequest): Promise<Response> {
+async function responseFromWorker(handler: (event: WorkerEvent) => void, request: FakeRequest, backgroundTasks: Promise<unknown>[] = []): Promise<Response> {
   let responsePromise: Promise<Response> | undefined;
-  handler({ request, respondWith: (response) => { responsePromise = Promise.resolve(response); } });
+  handler({ request, respondWith: (response) => { responsePromise = Promise.resolve(response); }, waitUntil: (promise) => { backgroundTasks.push(Promise.resolve(promise)); } });
   assert.ok(responsePromise, 'the expected request route must be intercepted');
   return responsePromise;
 }
@@ -242,7 +245,7 @@ test('serves cached translation JSON when the network is offline', async () => {
   assert.equal(await response.text(), 'cached shell: /i18n/ar.json');
 });
 
-test('refreshes runtime config online, falls back offline, and bypasses API requests', async () => {
+test('serves cached runtime config immediately while refreshing it in the background, and bypasses API requests', async () => {
   const harness = createWorkerHarness();
   await runInstall(harness);
   const fetchHandler = harness.listeners.get('fetch');
@@ -250,12 +253,15 @@ test('refreshes runtime config online, falls back offline, and bypasses API requ
   const request: FakeRequest = { method: 'GET', url: origin + '/runtime-config.json', mode: 'cors' };
   const updatedConfig = '{"apiBaseUrl":"https://api.aiba.test/v2"}';
   harness.setRuntimeConfig(updatedConfig);
-  const onlineResponse = await responseFromWorker(fetchHandler, request);
-  const onlineBody = await onlineResponse.text();
-  assert.equal(onlineBody, updatedConfig);
+  const cachedResponse = await responseFromWorker(fetchHandler, request, harness.calls.backgroundTasks);
+  const cachedBody = await cachedResponse.text();
+  assert.equal(cachedBody, '{"apiBaseUrl":"https://api.aiba.test","firebase":{"apiKey":"public-test-config"}}',
+    'cached public config must unblock Firebase startup without waiting for the network');
+  await harness.flushBackgroundTasks();
   harness.setOffline(true);
-  const offlineResponse = await responseFromWorker(fetchHandler, request);
-  assert.equal(await offlineResponse.text(), onlineBody);
+  const offlineResponse = await responseFromWorker(fetchHandler, request, harness.calls.backgroundTasks);
+  assert.equal(await offlineResponse.text(), updatedConfig,
+    'the background refresh must replace the cached config for the next startup');
   let apiWasIntercepted = false;
   fetchHandler({ request: { method: 'GET', url: origin + '/api/dashboard', mode: 'cors' }, respondWith: () => { apiWasIntercepted = true; } });
   assert.equal(apiWasIntercepted, false, 'business API requests must bypass the app-shell cache');
@@ -278,4 +284,51 @@ test('offline fallbacks never read another app cache on the same origin', async 
     method: 'GET', url: origin + '/', mode: 'navigate',
   });
   assert.equal(navigationResponse.status, 0, 'an unrelated cached app shell must not be served');
+});
+
+
+test('activates the new worker immediately and claims already-open clients', async () => {
+  const previousCacheName = 'aba-shell-v1.17.0-3e4397f8b167';
+  const harness = createWorkerHarness({ existingCacheNames: [previousCacheName] });
+  await runInstall(harness);
+  await runActivate(harness);
+  assert.equal(harness.calls.skipWaitingCount, 1);
+  assert.equal(harness.calls.claimCount, 1);
+  assert.ok(harness.calls.deletedCacheNames.includes(previousCacheName));
+});
+
+test('never intercepts the worker script with an app-shell cache entry', async () => {
+  const harness = createWorkerHarness();
+  await runInstall(harness);
+  const fetchHandler = harness.listeners.get('fetch');
+  assert.ok(fetchHandler);
+  let intercepted = false;
+  fetchHandler({
+    request: { method: 'GET', url: origin + '/sw.js', mode: 'same-origin' },
+    respondWith: () => { intercepted = true; },
+  });
+  assert.equal(intercepted, false);
+});
+
+test('prefers the newly deployed JavaScript bundle online instead of a cached old bundle', async () => {
+  const harness = createWorkerHarness();
+  await runInstall(harness);
+  const fetchHandler = harness.listeners.get('fetch');
+  assert.ok(fetchHandler);
+  const response = await responseFromWorker(fetchHandler, {
+    method: 'GET', url: origin + '/main.js', mode: 'same-origin',
+  });
+  assert.equal(await response.text(), 'asset');
+});
+
+test('falls back to the current release bundle cache only when the network is unavailable', async () => {
+  const harness = createWorkerHarness();
+  await runInstall(harness);
+  const fetchHandler = harness.listeners.get('fetch');
+  assert.ok(fetchHandler);
+  harness.setOffline(true);
+  const response = await responseFromWorker(fetchHandler, {
+    method: 'GET', url: origin + '/main.js', mode: 'same-origin',
+  });
+  assert.equal(await response.text(), 'cached asset: ' + origin + '/main.js');
 });

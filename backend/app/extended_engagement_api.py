@@ -37,6 +37,11 @@ from app.security import (
     AuthenticatedPrincipal,
     AuthorizationError,
 )
+from app.feature_switches import (
+    LEGACY_CORE_SETTING_KEYS,
+    legacy_core_settings_writable,
+    require_feature,
+)
 from app.services import WorkflowError
 
 
@@ -47,6 +52,7 @@ def post_recurring_schedule(business_id: UUID, body: ScheduleInput,
     def op():
         # Recurring schedules can trigger future financial documents; OWNER approval is required.
         _authorized(session, principal, business_id, owner_only=True)
+        require_feature(session, business_id=business_id, feature_key="invoices")
         schedule_timezone = _validated_schedule_timezone(body.timezone)
         if body.customer_id is not None:
             # Customer existence is verified separately; it need not already have an invoice.
@@ -80,6 +86,7 @@ def post_pricing_rule(business_id: UUID, body: PricingRuleInput,
                       principal: AuthenticatedPrincipal = Depends(get_principal)):
     def op():
         _authorized(session, principal, business_id, owner_only=True)
+        require_feature(session, business_id=business_id, feature_key="invoices")
         rule = PricingRule(business_id=business_id, name=body.name.strip(),
                            rule_type=body.rule_type, rate=body.rate, is_active=True)
         session.add(rule)
@@ -156,6 +163,13 @@ def put_setting(business_id: UUID, setting_key: str, body: SettingInput,
     def op():
         _authorized(session, principal, business_id, owner_only=True)
         safe_key = _validated_setting_key(setting_key)
+        if safe_key in LEGACY_CORE_SETTING_KEYS and not legacy_core_settings_writable(
+            session, business_id=business_id
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Core module entitlements are managed by Platform Admin.",
+            )
         item = session.scalars(select(BusinessSetting).where(
             BusinessSetting.business_id == business_id,
             BusinessSetting.setting_key == safe_key,
@@ -191,6 +205,13 @@ def delete_setting(business_id: UUID, setting_key: str,
     def op():
         _authorized(session, principal, business_id, owner_only=True)
         safe_key = _validated_setting_key(setting_key)
+        if safe_key in LEGACY_CORE_SETTING_KEYS and not legacy_core_settings_writable(
+            session, business_id=business_id
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Core module entitlements are managed by Platform Admin.",
+            )
         item = session.scalars(select(BusinessSetting).where(
             BusinessSetting.business_id == business_id,
             BusinessSetting.setting_key == safe_key,

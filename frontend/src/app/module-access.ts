@@ -29,3 +29,43 @@ const MOBILE_MORE_TABS = new Set<WorkspaceModuleTab>([
 export function isMobileMoreTab(tab: WorkspaceModuleTab): boolean {
   return MOBILE_MORE_TABS.has(tab);
 }
+
+
+/** Canonical client-side mapping from workspace destinations to server-resolved modules.
+ * This controls presentation only; API/service entitlement checks remain authoritative.
+ */
+export type WorkspaceEntitlementKey = 'invoices' | 'inventory' | 'accounting' | 'catalog';
+export type WorkspaceEntitlementSnapshot = {
+  features?: Partial<Record<WorkspaceEntitlementKey, { enabled?: boolean } | undefined>>;
+} | null | undefined;
+
+const WORKSPACE_ENTITLEMENT_REQUIREMENTS: Partial<Record<WorkspaceModuleTab, readonly WorkspaceEntitlementKey[]>> = {
+  invoices: ['invoices'],
+  recurring: ['invoices'],
+  products: ['catalog'],
+  suppliers: ['catalog', 'inventory'],
+  purchases: ['catalog', 'inventory'],
+  payments: ['accounting', 'invoices'],
+  expenses: ['accounting'],
+  reports: ['accounting', 'invoices'],
+  taxes: ['accounting', 'invoices'],
+  integrity: ['accounting', 'invoices'],
+};
+
+/** Core workspace tabs stay available; governed modules fail closed until resolved ON. */
+export function hasWorkspaceModuleEntitlement(
+  tab: WorkspaceModuleTab,
+  snapshot: WorkspaceEntitlementSnapshot,
+): boolean {
+  const required = WORKSPACE_ENTITLEMENT_REQUIREMENTS[tab] ?? [];
+  if (required.length === 0) return true;
+  if (!snapshot?.features) return false;
+  return required.every(key => snapshot.features?.[key]?.enabled === true);
+}
+
+/** Exposed for table-driven coverage and future admin/catalogue consistency checks. */
+export function workspaceEntitlementRequirements(
+  tab: WorkspaceModuleTab,
+): readonly WorkspaceEntitlementKey[] {
+  return WORKSPACE_ENTITLEMENT_REQUIREMENTS[tab] ?? [];
+}

@@ -28,11 +28,33 @@ from app.models import (
 )
 from app.plan_limits import PLAN_RATE_LIMITS, resolve_rate_limit
 from app.platform_admin_api import _require_platform_permission, _require_platform_super_admin
-from app.platform_plan_resolution import active_plan_assignment, current_plan_assignment
+from app.platform_plan_resolution import active_plan_assignment, current_plan_assignment, resolve_trial_days
+from app.whatsapp_billing import OFFER_CAPS, SERVICE_CAPS, TOP_UP_MESSAGES, TOP_UP_PRICES_MINOR, TRIAL_DAYS, trial_end_at
 from app.security import AuthenticatedPrincipal
 
 router = APIRouter(prefix="/api/v1/platform-admin", tags=["platform plan administration"])
-LIMIT_KEYS = frozenset(PLAN_RATE_LIMITS["standard"])
+WHATSAPP_LIMIT_KEYS = frozenset(
+    [f"whatsapp.{category}.{tier}.monthly" for category in ("service", "offer") for tier in ("basic", "growth", "pro")]
+    + ["whatsapp.topup.messages", "whatsapp.topup.egp_minor", "whatsapp.topup.sar_minor", "whatsapp.trial_days"]
+)
+
+
+def _default_whatsapp_limits(plan_key: str) -> dict[str, int]:
+    # Keep every commercial tier visible/editable in each plan version.
+    # The assigned plan key selects the active tier at reservation time.
+    return {
+        "whatsapp.service.basic.monthly": SERVICE_CAPS["basic"],
+        "whatsapp.service.growth.monthly": SERVICE_CAPS["growth"],
+        "whatsapp.service.pro.monthly": SERVICE_CAPS["pro"],
+        "whatsapp.offer.basic.monthly": OFFER_CAPS["basic"],
+        "whatsapp.offer.growth.monthly": OFFER_CAPS["growth"],
+        "whatsapp.offer.pro.monthly": OFFER_CAPS["pro"],
+        "whatsapp.topup.messages": TOP_UP_MESSAGES,
+        "whatsapp.topup.egp_minor": TOP_UP_PRICES_MINOR["EGP"],
+        "whatsapp.topup.sar_minor": TOP_UP_PRICES_MINOR["SAR"],
+        "whatsapp.trial_days": TRIAL_DAYS,
+    }
+LIMIT_KEYS = frozenset(PLAN_RATE_LIMITS["standard"]) | WHATSAPP_LIMIT_KEYS
 
 
 class PlanCreateInput(BaseModel):
@@ -55,6 +77,10 @@ class PlanUpdateInput(BaseModel):
 
 
 class PlanPublishInput(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+
+
+class DefaultTrialPlanInput(BaseModel):
     reason: str = Field(min_length=3, max_length=500)
 
 
@@ -143,6 +169,7 @@ def _plan_payload(session: Session, plan: PlatformPlan) -> dict:
         "name_ar": plan.name_ar,
         "name_en": plan.name_en,
         "status": plan.status,
+        "is_default_trial": bool(plan.is_default_trial),
         "price_amount": str(plan.price_amount) if plan.price_amount is not None else None,
         "currency_code": plan.currency_code,
         "features": {key: bool(enabled) for key, enabled in features},
@@ -199,7 +226,9 @@ def create_platform_plan(
     principal: AuthenticatedPrincipal = Depends(get_principal),
 ) -> dict:
     _require_write(request, principal)
-    _validate_maps(body.features, body.limits)
+    defaults = _default_whatsapp_limits(body.plan_key)
+    configured_limits = {**defaults, **body.limits}
+    _validate_maps(body.features, configured_limits)
     version = int(session.scalar(
         select(func.max(PlatformPlan.version)).where(PlatformPlan.plan_key == body.plan_key)
     ) or 0) + 1
@@ -217,7 +246,7 @@ def create_platform_plan(
     try:
         session.add(plan)
         session.flush()
-        _replace_plan_maps(session, plan.id, body.features, body.limits)
+        _replace_plan_maps(session, plan.id, body.features, configured_limits)
         _audit(session, actor=principal.subject, action="platform.plan.created",
                target_type="plan", target_id=str(plan.id), reason=body.reason,
                details={"plan_key": plan.plan_key, "version": version})
@@ -269,7 +298,14 @@ def update_platform_plan(
                 .where(PlatformPlanFeature.plan_id == plan.id)
             ).all()
         }
-        _replace_plan_maps(session, plan.id, current_features, body.limits or {})
+        current_limits = {
+            key: int(value) for key, value in session.execute(
+                select(PlatformPlanLimit.limit_key, PlatformPlanLimit.limit_value)
+                .where(PlatformPlanLimit.plan_id == plan.id)
+            ).all()
+        }
+        merged_limits = {**_default_whatsapp_limits(plan.plan_key), **current_limits, **(body.limits or {})}
+        _replace_plan_maps(session, plan.id, current_features, merged_limits)
     if "price_amount" in fields:
         plan.price_amount = body.price_amount
         if body.price_amount is None:
@@ -314,6 +350,41 @@ def publish_platform_plan(
     return _plan_payload(session, plan)
 
 
+@router.post("/plans/{plan_id}/default-trial")
+def set_default_trial_plan(
+    plan_id: UUID,
+    body: DefaultTrialPlanInput,
+    request: Request,
+    session: Session = Depends(get_session),
+    principal: AuthenticatedPrincipal = Depends(get_principal),
+) -> dict:
+    """Select the published plan used for new workspace trials."""
+    _require_write(request, principal)
+    plan = session.scalar(
+        select(PlatformPlan).where(PlatformPlan.id == plan_id).with_for_update()
+    )
+    if plan is None:
+        raise HTTPException(status_code=404, detail="Plan not found.")
+    if plan.status != "published":
+        raise HTTPException(status_code=409, detail="Only a published plan can be the default trial plan.")
+    current_defaults = session.scalars(
+        select(PlatformPlan).where(PlatformPlan.is_default_trial.is_(True)).with_for_update()
+    ).all()
+    for current in current_defaults:
+        current.is_default_trial = False
+    # Flush the clear before selecting the new row; the partial unique index
+    # is immediate on PostgreSQL and must never see two defaults in one flush.
+    session.flush()
+    plan.is_default_trial = True
+    plan.updated_by_subject = principal.subject
+    _audit(
+        session, actor=principal.subject, action="platform.default_trial_plan.selected",
+        target_type="plan", target_id=str(plan.id), reason=body.reason,
+        details={"plan_key": plan.plan_key, "version": plan.version},
+    )
+    _commit(session)
+    return _plan_payload(session, plan)
+
 @router.post("/businesses/{business_id}/plan")
 def assign_platform_plan(
     business_id: UUID,
@@ -333,14 +404,24 @@ def assign_platform_plan(
         starts_at = starts_at.replace(tzinfo=UTC)
     ends_at = body.ends_at
     trial_ends_at = body.trial_ends_at
+    effective_trial_days: int | None = None
     if ends_at is not None and ends_at.tzinfo is None:
         ends_at = ends_at.replace(tzinfo=UTC)
     if trial_ends_at is not None and trial_ends_at.tzinfo is None:
         trial_ends_at = trial_ends_at.replace(tzinfo=UTC)
     if ends_at is not None and ends_at <= starts_at:
         raise HTTPException(status_code=422, detail="The assignment end must be later than its start.")
-    if body.status == "trialing" and (trial_ends_at is None or trial_ends_at <= starts_at):
-        raise HTTPException(status_code=422, detail="A trial assignment requires a future trial end.")
+    if body.status == "trialing":
+        try:
+            effective_trial_days = resolve_trial_days(
+                session, business_id=business_id, plan_id=plan.id,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="The effective trial duration must be a positive number of days.") from exc
+        fixed_trial_end = trial_end_at(starts_at, trial_days=effective_trial_days)
+        if trial_ends_at is not None and abs((trial_ends_at - fixed_trial_end).total_seconds()) > 2:
+            raise HTTPException(status_code=422, detail="Trial assignments use the platform-configured trial window.")
+        trial_ends_at = fixed_trial_end
     if trial_ends_at is not None and trial_ends_at <= starts_at:
         raise HTTPException(status_code=422, detail="The trial end must be later than the assignment start.")
     if trial_ends_at is not None and ends_at is not None and trial_ends_at > ends_at:
@@ -368,7 +449,8 @@ def assign_platform_plan(
     _audit(session, actor=principal.subject, action="platform.tenant_plan.assigned",
            target_type="business", target_id=str(business_id), reason=body.reason,
            details={"assignment_id": str(assignment.id), "plan_id": str(plan.id),
-                    "plan_key": plan.plan_key, "version": plan.version, "status": body.status})
+                    "plan_key": plan.plan_key, "version": plan.version, "status": body.status,
+                    "trial_days": effective_trial_days})
     _commit(session)
     return {
         "assignment_id": str(assignment.id),
@@ -396,13 +478,15 @@ def get_platform_business_entitlements(
     assignment = current_plan_assignment(session, business_id=business_id)
     active = active_plan_assignment(session, business_id=business_id)
     plan = session.get(PlatformPlan, assignment.plan_id) if assignment else None
-    limits = {
-        key: resolve_rate_limit(
-            session, business_id=business_id, scope=key,
-            default_limit=PLAN_RATE_LIMITS["standard"][key],
+    limits = {}
+    for key in sorted(LIMIT_KEYS):
+        if key.startswith("whatsapp."):
+            default = _default_whatsapp_limits(plan.plan_key if plan else "basic").get(key, 1)
+        else:
+            default = PLAN_RATE_LIMITS["standard"][key]
+        limits[key] = resolve_rate_limit(
+            session, business_id=business_id, scope=key, default_limit=default,
         )
-        for key in sorted(LIMIT_KEYS)
-    }
     return {
         "business_id": str(business.id),
         "business_name": business.name,

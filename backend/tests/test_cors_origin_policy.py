@@ -1,90 +1,88 @@
-"""CORS origin policy: exact list plus the optional origin regex.
-
-Regression guard for the failure that made every Vercel preview and the
-re-created web project unreachable: an origin missing from the exact list is
-answered with 400 on preflight, the browser drops every API call, and the
-signed-in user sees the app's "cannot reach the data server" state.
-"""
+"""Tests for the shared exact-origin CORS policy."""
+import pytest
 from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
 from starlette.testclient import TestClient
 
-from app.cors import parse_allowed_origins, parse_origin_regex
-
-PROJECT_ALIAS_REGEX = r"https://ai-business-assistant-web[a-z0-9-]*\.vercel\.app"
+from app.cors import cors_settings, load_origin_policy
 
 
-def _client(origins: list[str], origin_regex: str | None) -> TestClient:
+NEW_WEB_PREVIEW_ORIGIN = (
+    "https://ai-business-assistant-web-git-aiba-pl-c6b9d8-abdullahomarrefaat.vercel.app"
+)
+
+
+def _client(origins: list[str]) -> TestClient:
     app = FastAPI()
-
-    @app.get("/health")
-    def health() -> dict[str, str]:
-        return {"status": "ok"}
-
     app.add_middleware(
         CORSMiddleware,
         allow_origins=origins,
-        allow_origin_regex=origin_regex,
         allow_credentials=True,
-        allow_methods=["GET", "POST"],
-        allow_headers=["Authorization", "Content-Type", "Accept"],
-        expose_headers=["X-Request-ID"],
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "Accept", load_origin_policy()["probeHeader"]],
     )
     return TestClient(app)
 
 
-def test_exact_origins_are_trimmed_and_blanks_dropped() -> None:
-    raw = " https://a.example , ,https://b.example/ "
-
-    assert parse_allowed_origins(raw) == ["https://a.example", "https://b.example"]
-    assert parse_allowed_origins("") == []
-    assert parse_allowed_origins(None) == []
-
-
-def test_blank_regex_means_not_configured() -> None:
-    assert parse_origin_regex(None) is None
-    assert parse_origin_regex("") is None
-    assert parse_origin_regex("   ") is None
-    assert parse_origin_regex(" " + PROJECT_ALIAS_REGEX + " ") == PROJECT_ALIAS_REGEX
-
-
-def test_regex_admits_project_aliases_and_still_refuses_other_origins() -> None:
-    client = _client([], PROJECT_ALIAS_REGEX)
-
-    for origin in (
-        "https://ai-business-assistant-web-three.vercel.app",
-        "https://ai-business-assistant-web-git-aiba-wave-c5-team.vercel.app",
-    ):
-        response = client.get("/health", headers={"Origin": origin})
+def test_demo_uses_only_exact_shared_web_aliases(monkeypatch) -> None:
+    monkeypatch.setenv("AIBA_DEPLOYMENT_MODE", "demo")
+    monkeypatch.delenv("CORS_ALLOWED_ORIGINS", raising=False)
+    origins = cors_settings()
+    assert origins == load_origin_policy()["demoPreview"]["webOrigins"]
+    assert NEW_WEB_PREVIEW_ORIGIN in origins
+    client = _client(origins)
+    for origin in origins:
+        response = client.options("/health", headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type,x-aiba-live-probe",
+        })
         assert response.status_code == 200
         assert response.headers["access-control-allow-origin"] == origin
 
-    blocked = client.get("/health", headers={"Origin": "https://not-our-app.example"})
-    assert blocked.status_code == 200
-    assert "access-control-allow-origin" not in blocked.headers
+
+def test_demo_rejects_unlisted_provider_aliases_and_lookalikes(monkeypatch) -> None:
+    monkeypatch.setenv("AIBA_DEPLOYMENT_MODE", "demo")
+    client = _client(cors_settings())
+    for origin in (
+        "https://other.pages.dev",
+        "https://another-branch.ai-business-assistant-web.pages.dev",
+        "https://ai-business-assistant-web.pages.dev.attacker.example",
+        "http://ai-business-assistant-web.pages.dev",
+        "https://ai-business-assistant-web.pages.dev/path",
+        "https://ai-business-assistant-web.pages.dev?x=1",
+        "https://ai-business-assistant-web-git-aiba-pl-c6b9d8-abdullahomarrefaat.vercel.app.attacker.example",
+        "https://sub.ai-business-assistant-web-git-aiba-pl-c6b9d8-abdullahomarrefaat.vercel.app",
+        "https://ai-business-assistant-web-git-aiba-pl-other-abdullahomarrefaat.vercel.app",
+        "http://ai-business-assistant-web-git-aiba-pl-c6b9d8-abdullahomarrefaat.vercel.app",
+        "https://ai-business-assistant-web-git-aiba-pl-c6b9d8-abdullahomarrefaat.vercel.app/path",
+        "https://ai-business-assistant-web-git-aiba-pl-c6b9d8-abdullahomarrefaat.vercel.app?x=1",
+    ):
+        response = client.options("/health", headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type",
+        })
+        assert response.status_code == 400
+        assert "access-control-allow-origin" not in response.headers
 
 
-def test_unlisted_origin_preflight_is_refused() -> None:
-    client = _client(["https://frontend.example"], None)
+def test_production_requires_exact_custom_web_origin(monkeypatch) -> None:
+    monkeypatch.setenv("AIBA_DEPLOYMENT_MODE", "production")
+    monkeypatch.setenv("AIBA_PRODUCTION_WEB_ORIGIN", "https://app.example.com")
+    assert cors_settings() == ["https://app.example.com"]
+    for invalid in (
+        "https://x.pages.dev", "https://x.vercel.app",
+        "https://app.example.com/path", "https://app.example.com?x=1",
+        "http://app.example.com",
+    ):
+        monkeypatch.setenv("AIBA_PRODUCTION_WEB_ORIGIN", invalid)
+        with pytest.raises(ValueError):
+            cors_settings()
 
-    allowed = client.options(
-        "/health",
-        headers={
-            "Origin": "https://frontend.example",
-            "Access-Control-Request-Method": "GET",
-            "Access-Control-Request-Headers": "authorization",
-        },
-    )
-    assert allowed.status_code == 200
-    assert allowed.headers["access-control-allow-origin"] == "https://frontend.example"
 
-    refused = client.options(
-        "/health",
-        headers={
-            "Origin": "https://ai-business-assistant-web-three.vercel.app",
-            "Access-Control-Request-Method": "GET",
-            "Access-Control-Request-Headers": "authorization",
-        },
-    )
-    assert refused.status_code == 400
-    assert "access-control-allow-origin" not in refused.headers
+def test_missing_production_mode_fails_closed(monkeypatch) -> None:
+    monkeypatch.delenv("AIBA_DEPLOYMENT_MODE", raising=False)
+    monkeypatch.setenv("VERCEL_ENV", "production")
+    with pytest.raises(RuntimeError, match="AIBA_DEPLOYMENT_MODE"):
+        cors_settings()

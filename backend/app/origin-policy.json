@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "demoPreview": {
+    "apiOrigins": [
+      "https://ai-business-assistant-api.vercel.app",
+      "https://ai-business-assistant-api-git-aiba-pl-ca9777-abdullahomarrefaat.vercel.app"
+    ],
+    "webOrigins": [
+      "https://ai-business-assistant-web.pages.dev",
+      "https://aiba-platform-tenant-identit.ai-business-assistant-web.pages.dev",
+      "https://ai-business-assistant-web-git-aiba-pl-c6b9d8-abdullahomarrefaat.vercel.app"
+    ]
+  },
+  "connectSrcStatic": [
+    "https://identitytoolkit.googleapis.com",
+    "https://securetoken.googleapis.com",
+    "https://ai-business-assistant-97f37.firebaseapp.com",
+    "https://o4512476853764096.ingest.de.sentry.io"
+  ],
+  "probeHeader": "X-AIBA-Live-Probe"
+}

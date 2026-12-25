@@ -1,5 +1,6 @@
 {
   "ui": {
+    "moduleComingSoon": "This module is not enabled for this workspace yet — coming soon.",
     "m_1561v1f": "Skip to main content",
     "m_1rza5t5": "Loading…",
     "m_4cplhg": "A new app version is ready. Refresh to continue with the latest version.",
@@ -1584,7 +1585,12 @@
       "exportedTruncated": "Downloaded the first {count} rows only — narrow the filters to see the rest.",
       "open": "Open record",
       "dateRangeError": "The start date must be before the end date."
-    }
+    },
+    "moduleComingSoonHeading": "Additional modules",
+    "moduleInvoices": "Invoices",
+    "moduleInventory": "Inventory",
+    "moduleAccounting": "Accounting",
+    "moduleStatusUnavailable": "Module availability could not be verified. Please try again later."
   },
   "common": {
     "app_title": "AI Business Assistant",
@@ -2313,6 +2319,32 @@
       "workspace": {
         "activated": "Workspace activated successfully.",
         "deactivated": "Workspace deactivated successfully."
+      },
+      "tenantIdentity": {
+        "title": "Workspace identity",
+        "description": "Tenant display name, brand mark and approved theme for this workspace.",
+        "displayNameAr": "Arabic display name",
+        "displayNameEn": "English display name",
+        "brandMark": "Brand mark",
+        "theme": "Theme",
+        "showPlatformName": "Show the AIBA platform name",
+        "reason": "Reason for this change",
+        "save": "Save identity",
+        "reset": "Reset defaults",
+        "readOnly": "You can preview this identity. Editing is restricted to the platform super admin.",
+        "updated": "Workspace identity updated.",
+        "marks": {
+          "monogram": "Name initial",
+          "spark": "Spark",
+          "store": "Store",
+          "briefcase": "Briefcase"
+        },
+        "themes": {
+          "modernHybrid": "Modern Hybrid",
+          "ocean": "Ocean",
+          "forest": "Forest",
+          "warm": "Warm"
+        }
       }
     },
     "invoicePrint": {
@@ -2395,6 +2427,10 @@
         "description": "Manage plan versions, usage limits and each workspace entitlement centrally.",
         "refresh": "Refresh",
         "loading": "Loading plans…",
+        "defaultTrialSelected": "Default trial plan for new workspaces",
+        "setDefaultTrial": "Use as default trial plan",
+        "defaultTrialSaved": "Default trial plan updated.",
+        "defaultTrialFailed": "Default trial plan could not be updated.",
         "priceUnset": "Price unset — commercial pricing remains an Owner decision.",
         "on": "On",
         "off": "Off",
@@ -2475,7 +2511,11 @@
         "byok": "Customer BYOK",
         "durableEngine": "Durable engine",
         "transport": "Transport",
-        "mcp": "MCP"
+        "mcp": "MCP",
+        "invoices": "Invoices",
+        "inventory": "Inventory",
+        "accounting": "Accounting",
+        "catalog": "Product catalog"
       },
       "nav": "Plans",
       "announcement": "Plan and entitlement management"
