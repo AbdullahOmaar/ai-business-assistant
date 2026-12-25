@@ -136,6 +136,11 @@ def resolve_plan_tier(session: Session, *, business_id: UUID) -> str:
     plan = session.get(PlatformPlan, assignment.plan_id)
     if plan is None:
         raise ValueError("WhatsApp sending is disabled because the assigned plan is missing.")
+    # A published default-trial plan is an explicit product designation,
+    # not a commercial tier name. Resolve it to the Basic allowance while
+    # preserving fail-closed handling for arbitrary unknown plan keys.
+    if bool(getattr(plan, "is_default_trial", False)):
+        return "basic"
     key = (plan.plan_key or "").strip().lower()
     tier = {
         "starter": "basic", "standard": "basic", "basic": "basic",

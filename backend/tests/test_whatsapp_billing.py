@@ -139,7 +139,7 @@ def test_resolve_plan_tier_rejects_unknown_plan_key(db, monkeypatch):
     with pytest.raises(ValueError, match="unsupported platform plan tier"):
         resolve_plan_tier(session, business_id=business_id)
 
-def test_resolve_plan_tier_maps_seeded_demo_trial_to_basic(db, monkeypatch):
+def test_resolve_plan_tier_maps_any_explicit_default_trial_to_basic(db, monkeypatch):
     from types import SimpleNamespace
     from app.whatsapp_billing import resolve_plan_tier
     import app.platform_plan_resolution as plan_resolution
@@ -147,7 +147,12 @@ def test_resolve_plan_tier_maps_seeded_demo_trial_to_basic(db, monkeypatch):
     assignment = SimpleNamespace(plan_id=uuid4())
     monkeypatch.setattr(plan_resolution, "current_plan_assignment", lambda *_args, **_kwargs: assignment)
     monkeypatch.setattr(plan_resolution, "active_plan_assignment", lambda *_args, **_kwargs: assignment)
-    monkeypatch.setattr(session, "get", lambda *_args, **_kwargs: SimpleNamespace(plan_key="aiba-demo-trial"))
+    monkeypatch.setattr(
+        session, "get",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            plan_key="pytest-default-trial", is_default_trial=True,
+        ),
+    )
     assert resolve_plan_tier(session, business_id=business_id) == "basic"
 
 
