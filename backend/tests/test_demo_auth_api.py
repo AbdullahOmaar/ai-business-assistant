@@ -51,7 +51,7 @@ def demo_db(monkeypatch):
         session.commit()
     monkeypatch.setattr(app.state, "session_factory", factory, raising=False)
     # Successful seed is the normal fixture state; failure cases override it.
-    monkeypatch.setattr(app.state, "demo_seed_ready", True, raising=False)
+    monkeypatch.setitem(app.state._state, "demo_seed_ready", True)
     monkeypatch.setenv("AIBA_DEPLOYMENT_MODE", "demo")
     monkeypatch.setenv("DEMO_LOGIN_ENABLED", "true")
     monkeypatch.setenv("FIREBASE_PROJECT_ID", "test-project")
@@ -99,7 +99,7 @@ def post(slot="A", *, headers=None, body=None):
 
 
 def test_demo_session_fails_closed_when_startup_seed_is_not_ready(demo_db, demo_firebase, monkeypatch):
-    monkeypatch.setattr(app.state, "demo_seed_ready", False, raising=False)
+    monkeypatch.setitem(app.state._state, "demo_seed_ready", False)
     response = post("A")
     assert response.status_code == 503
     assert demo_firebase["lookups"] == []

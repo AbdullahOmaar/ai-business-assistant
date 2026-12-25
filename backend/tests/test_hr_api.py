@@ -92,6 +92,12 @@ def env():
     # dedicated rate-limit test narrows the ceiling itself.
     os.environ["RATE_LIMIT_ATTENDANCE_PER_MINUTE"] = "100000"
     with TestClient(app, raise_server_exceptions=False) as client:
+        # Startup installs the configured Firebase resolver; this module's
+        # explicit synthetic principal is a test-only override after startup.
+        app.state.principal_resolver = lambda request: AuthenticatedPrincipal(
+            subject["value"]
+        )
+
         def as_user(value: str) -> None:
             subject["value"] = value
 

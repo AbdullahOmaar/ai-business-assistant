@@ -477,6 +477,9 @@ def test_full_route_role_tenant_denial_matrix():
     app.state.principal_resolver = resolver
     try:
         with TestClient(app, raise_server_exceptions=False) as client:
+            # Startup configures the real Firebase verifier; restore this test's
+            # explicit synthetic principal only after lifespan startup completes.
+            app.state.principal_resolver = resolver
             # DATABASE_URL is set only AFTER entry: startup runs the
             # app's production handlers, and a sqlite DATABASE_URL
             # would fail their PostgreSQL-only check. (The workflow
@@ -1246,6 +1249,8 @@ def test_owner_positive_matrix():
     )
     try:
         with TestClient(app, raise_server_exceptions=False) as client:
+            # Keep the synthetic test principal isolated from startup's Firebase resolver.
+            app.state.principal_resolver = lambda request: AuthenticatedPrincipal(subject["value"])
             # Both vars are set only AFTER entry: startup runs the
             # app's production handlers, and a sqlite DATABASE_URL
             # would fail their PostgreSQL-only check, while a set
