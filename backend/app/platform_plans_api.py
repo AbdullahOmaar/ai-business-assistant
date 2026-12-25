@@ -427,8 +427,23 @@ def assign_platform_plan(
     if trial_ends_at is not None and ends_at is not None and trial_ends_at > ends_at:
         raise HTTPException(status_code=422, detail="The trial end cannot be later than the assignment end.")
 
-    # Serialize replacement on the tenant row; the partial unique index is the final concurrency guard.
+    # Serialize replacement and one-time trial checks on the tenant row.
+    # The partial unique index remains the final guard for one current assignment.
     session.scalar(select(Business.id).where(Business.id == business_id).with_for_update())
+    if body.status == "trialing":
+        prior_trial_id = session.scalar(
+            select(PlatformPlanAssignment.id)
+            .where(
+                PlatformPlanAssignment.business_id == business_id,
+                PlatformPlanAssignment.status == "trialing",
+            )
+            .limit(1)
+        )
+        if prior_trial_id is not None:
+            raise HTTPException(
+                status_code=409,
+                detail="This workspace has already used its trial; a second trial assignment is not allowed.",
+            )
     previous = current_plan_assignment(session, business_id=business_id)
     if previous is not None:
         previous.is_current = False
