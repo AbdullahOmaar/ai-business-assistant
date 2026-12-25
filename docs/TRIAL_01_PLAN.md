@@ -56,3 +56,21 @@ These values are defaults, not hardcoded per-tenant entitlements. No price or pa
 ## Owner-reserved
 
 Grace duration and exception policy; any trial extension mechanism; published paid prices; paid conversion, checkout, payment provider, and money movement.
+
+## Approved lifecycle transition contract (2026-12-25)
+
+The Platform Admin assignment endpoint also supports guarded lifecycle transitions
+on the existing assignment row. The accepted default matrix is:
+
+- trialing -> active / paused / expired
+- active -> paused / expired
+- paused -> active / expired, only while the existing UTC validity window is live
+- expired -> terminal; a renewal is a new paid assignment and never a second trial
+
+Pause does not freeze the trial clock. Entitlements remain derived from the
+existing `trial_ends_at` and `ends_at` values; no expiry worker or background
+mutation is introduced. A transition requires the expected current assignment
+ID and an idempotency key. Replays return the recorded response without a
+second audit event; stale IDs and illegal transitions return HTTP 409.
+No schema migration is introduced. Trial grace/extension and payment/launch
+remain Owner-reserved.

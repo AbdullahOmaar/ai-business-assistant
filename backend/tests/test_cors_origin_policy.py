@@ -29,6 +29,8 @@ def test_demo_uses_only_exact_shared_web_aliases(monkeypatch) -> None:
     monkeypatch.delenv("CORS_ALLOWED_ORIGINS", raising=False)
     origins = cors_settings()
     assert origins == load_origin_policy()["demoPreview"]["webOrigins"]
+    assert all("*" not in origin for origin in origins)
+    assert all(origin.startswith("https://") and origin.count("://") == 1 for origin in origins)
     assert NEW_WEB_PREVIEW_ORIGIN in origins
     client = _client(origins)
     for origin in origins:

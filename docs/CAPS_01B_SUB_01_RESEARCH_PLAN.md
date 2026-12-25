@@ -136,3 +136,22 @@ acceptance criteria, dependencies, and rollout policy as TBD.
 
 **This plan is not an acceptance claim.** Unexecuted tests and all live
 acceptance remain NOT RUN / BLOCKED until directly evidenced.
+
+
+## 2026-12-25 manager decision implementation checkpoint
+
+- Approved dynamic defaults are as stated above: 14-day trial (never 10);
+  service caps 300/1,000/2,000; offers 10/30/60; top-up 100 for EGP 490 /
+  SAR 30; marketing is prepaid, never unlimited; unknown tier fails closed.
+- No assignment now fails closed for WhatsApp sending as well as an unknown
+  assigned tier. Legacy no-assignment fallback to Basic is removed.
+- Lifecycle transitions use the existing assignment + audit tables, a tenant
+  row lock, expected current assignment ID, and audit-backed idempotency.
+  No migration or new table is required.
+- Exact-origin CORS continues to use `app.cors` + `origin-policy.json` as
+  the single source. Positive and negative preflight tests use the shared
+  policy; wildcard values are rejected.
+- Offer dispatch remains intentionally BLOCKED: no trusted server-side
+  campaign/offer event exists in current code. No sender or commercial event
+  was invented. Ordinary assistant replies remain service traffic.
+- Owner-reserved values and operations remain documentation-only.
