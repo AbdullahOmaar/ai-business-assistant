@@ -434,6 +434,7 @@ def test_full_route_role_tenant_denial_matrix():
     # key (and the add row encrypts through the API). Generated per
     # run, synthetic keys only; saved + restored like the other vars.
     previous_master_key = os.environ.get("BYOK_MASTER_KEY")
+    previous_firebase_project = os.environ.get("FIREBASE_PROJECT_ID")
     os.environ["BYOK_MASTER_KEY"] = Fernet.generate_key().decode()
 
     # 3A-960 D2: the durable steps open their own session from
@@ -483,6 +484,9 @@ def test_full_route_role_tenant_denial_matrix():
             # database the URL already points at it — leave it alone.)
             if not use_env_db:
                 os.environ["DATABASE_URL"] = f"sqlite:///{db_path}"
+            # Match the positive matrix: pin the synthetic Firebase project
+            # only after startup, then restore the caller environment below.
+            os.environ["FIREBASE_PROJECT_ID"] = "test-project"
 
             def as_user(value: str) -> None:
                 subject["value"] = value
