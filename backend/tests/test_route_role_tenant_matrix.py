@@ -79,6 +79,8 @@ MATRIX = [
     # D7: the resolved feature states are a membership-level read —
     # the UI reads them instead of re-implementing the resolver.
     ("GET", "/api/v1/businesses/{business_id}/features", "allow"),
+    # SUB-01 read-only plan/trial snapshot; membership-scoped, no writes.
+    ("GET", "/api/v1/businesses/{business_id}/plan-state", "allow"),
     ("PATCH", "/api/v1/businesses/{business_id}", "deny"),
     ("GET", "/api/v1/businesses/{business_id}/memberships", "deny"),
     ("PATCH", "/api/v1/businesses/{business_id}/memberships/{membership_id}", "deny"),
