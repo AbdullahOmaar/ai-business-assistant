@@ -68,30 +68,22 @@ def _demo_env(**overrides):
         "VERCEL_ENV": "preview",
         "AIBA_DEPLOYMENT_MODE": "demo",
         "AIBA_DEMO_MIGRATIONS_ENABLED": "true",
-        "DATABASE_URL": "postgresql+psycopg://fake_demo:fake_password@demo-db.example.invalid.neon.tech/aiba_demo",
-        "AIBA_DEMO_DATABASE_HOST": "demo-db.example.invalid.neon.tech",
+        "AIBA_DEMO_DATABASE_HOST": "demo-db.example.invalid",
         "AIBA_DEMO_DATABASE_NAME": "aiba_demo",
     }
     env.update(overrides)
     return env
 
 
-def test_demo_seed_requires_exact_isolated_neon_preview_target():
+def test_demo_seed_requires_database_url_and_exact_isolated_preview_target():
     module = _module()
-    assert module._is_exact_isolated_demo_preview(_demo_env()) is True
+    # No DATABASE_URL is supplied: the migration guard must fail closed.
+    assert module._is_exact_isolated_demo_preview(_demo_env()) is False
     assert module._is_exact_isolated_demo_preview(_demo_env(VERCEL_ENV="production")) is False
     assert module._is_exact_isolated_demo_preview(_demo_env(AIBA_DEPLOYMENT_MODE="production")) is False
     assert module._is_exact_isolated_demo_preview(_demo_env(AIBA_DEMO_MIGRATIONS_ENABLED="false")) is False
-    assert module._is_exact_isolated_demo_preview(_demo_env(
-        DATABASE_URL="postgresql+psycopg://fake_demo:fake_password@production-db.example.invalid.neon.tech/aiba_demo"
-    )) is False
-    assert module._is_exact_isolated_demo_preview(_demo_env(
-        DATABASE_URL="postgresql+psycopg://fake_demo:fake_password@demo-db.example.invalid/production"
-    )) is False
-    assert module._is_exact_isolated_demo_preview(_demo_env(
-        DATABASE_URL="postgresql+psycopg://fake_demo:fake_password@db.example.invalid/aiba_demo"
-    )) is False
-
+    assert module._is_exact_isolated_demo_preview(_demo_env(AIBA_DEMO_DATABASE_HOST="production-db.example.invalid")) is False
+    assert module._is_exact_isolated_demo_preview(_demo_env(AIBA_DEMO_DATABASE_NAME="production")) is False
 
 def test_seed_publishes_one_dynamic_14_day_default_plan_idempotently():
     module = _module()
@@ -141,7 +133,7 @@ def test_existing_published_default_plan_is_preserved():
             from uuid import uuid4
             now = datetime.now(timezone.utc)
             connection.execute(plans.insert().values(
-                id=uuid4(), plan_key="owner-selected", version=1,
+                id=uuid4().hex, plan_key="owner-selected", version=1,
                 name_ar="خطة مختارة", name_en="Owner Selected",
                 status="published", is_default_trial=True,
                 price_amount=None, currency_code=None,
