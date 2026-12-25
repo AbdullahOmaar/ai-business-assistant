@@ -132,6 +132,13 @@ def env():
         subject["value"]
     )
     with TestClient(app, raise_server_exceptions=False) as client:
+        # Application startup installs the real Firebase resolver when CI
+        # provides Firebase configuration. Re-apply this module's explicit
+        # synthetic identity only after startup, before the first request.
+        app.state.principal_resolver = lambda request: AuthenticatedPrincipal(
+            subject["value"]
+        )
+
         def as_user(value: str) -> None:
             subject["value"] = value
 
