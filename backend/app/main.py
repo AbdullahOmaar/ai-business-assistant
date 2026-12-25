@@ -146,7 +146,7 @@ async def configure_runtime() -> None:
                 raise RuntimeError("Isolated demo PostgreSQL session factory is unavailable.")
             seed_isolated_demo_tenants_on_startup(session_factory)
         except Exception as exc:
-            logger.exception(
+            logger.error(
                 "isolated_demo_seed_failed; demo sessions remain disabled (error_type=%s)",
                 type(exc).__name__,
             )
