@@ -276,3 +276,29 @@ Execute only after an owner-approved, supported read-only Vercel Preview path pa
 - Rollback: **NOT AUTHORIZED / NOT EXECUTED**.
 
 **Commercial invariants:** trial remains dynamically admin-configured at **14 days** (never 10); WhatsApp service caps **300 / 1,000 / 2,000**; offer allowances **10 / 30 / 60**; prepaid top-up **100 = 490 EGP / 30 SAR**.
+
+
+---
+
+## J2. Sprint 1 Phase 1 — Task 3 deployment/SHA inventory (partial; GitHub evidence only)
+
+**Checkpoint scope:** read-only inventory from public GitHub PR/check metadata. This section does not assert provider-side runtime verification. Exact PR heads were re-read before this checkpoint:
+- #563, branch `aiba/platform-tenant-identity-theme`: `365e04dd1816a285bc2064d145c51d02e687231a` (OPEN / DRAFT / UNMERGED; frozen).
+- #568, branch `aiba/plat-02-trial-01`: `3e6e7eaf2f21d5d77f4671f9ed56be0ff5dfb3b4` (OPEN / DRAFT / UNMERGED; CI-evidence only).
+
+| Surface / PR | Provider evidence | Environment / branch mapping | Source SHA mapping | URL / terminal state | Inventory verdict |
+|---|---|---|---|---|---|
+| Cloudflare Pages Web / #563 | Deployment `579421ae-92be-4e69-8616-74b9f4f23132`; GitHub bot comment [7857430636](https://github.com/AbdullahOmaar/ai-business-assistant/pull/563#issuecomment-7857430636) | PR #563 context; branch `aiba/platform-tenant-identity-theme` | Bot reports `365e04d`, matching the prefix of frozen full SHA above; provider-side full SHA not exposed | [Cloudflare log page](https://dash.cloudflare.com/?to=/32f70300440eb1d46232e314ce407fa8/pages/view/ai-business-assistant-web/579421ae-92be-4e69-8616-74b9f4f23132); **Build failed** | PARTIAL — deployment ID/status and short-SHA prefix observed; full provider SHA and canonical served URL/runtime identity UNKNOWN |
+| Cloudflare Pages Web / #568 | Deployment `076c7cc5-ecc8-4300-942c-2e6e6f36c9cf`; GitHub bot comment [8072001925](https://github.com/AbdullahOmaar/ai-business-assistant/pull/568#issuecomment-8072001925) | PR #568 context; branch `aiba/plat-02-trial-01` | Bot reports `3e6e7ea`, matching the prefix of current full head above; provider-side full SHA not exposed | [Cloudflare log page](https://dash.cloudflare.com/?to=/32f70300440eb1d46232e314ce407fa8/pages/view/ai-business-assistant-web/076c7cc5-ecc8-4300-942c-2e6e6f36c9cf); **Build failed** | PARTIAL — deployment ID/status and short-SHA prefix observed; full provider SHA and canonical served URL/runtime identity UNKNOWN |
+| Vercel API / #568 | Bot comment [8072008405](https://github.com/AbdullahOmaar/ai-business-assistant/pull/568#issuecomment-8072008405) | Project `ai-business-assistant-api`; candidate branch/environment not independently mapped | UNKNOWN | [Vercel rate-limit details](https://vercel.com/abdullahomarrefaat?upgradeToPro=build-rate-limit); deployment failure says `api-deployments-free-per-day` | BLOCKED — no candidate deployment ID/full SHA/immutable URL |
+| Vercel Web / #568 | Bot comment [8072002287](https://github.com/AbdullahOmaar/ai-business-assistant/pull/568#issuecomment-8072002287) | Project `ai-business-assistant-web`; candidate branch/environment not independently mapped | UNKNOWN | [Vercel rate-limit details](https://vercel.com/abdullahomarrefaat?upgradeToPro=build-rate-limit); deployment failure says `api-deployments-free-per-day` | BLOCKED — no candidate deployment ID/full SHA/immutable URL |
+
+**Uncorrelated provider observation — excluded from candidate mapping:** Vercel bot comment [8072002696](https://github.com/AbdullahOmaar/ai-business-assistant/pull/568#issuecomment-8072002696) lists API deployment `CJHEP35meF3q7QwPjDKsvqEMta7w` as Ready and Preview URL `https://ai-business-assistant-api-git-aiba-pl-f1d6f3-abdullahomarrefaat.vercel.app`. That comment does not establish its branch or source SHA as the current #568 head; therefore it is not assigned to either candidate and is not live acceptance evidence.
+
+**Task 3 disposition: PARTIAL / BLOCKED — 0 points credited.** Remaining required evidence: owner/provider corroboration of full 40-character SHA, immutable canonical deployment URL, environment, branch, timestamp and terminal state for each API/Web/Pages deployment; Vercel API/Web candidate deployment IDs; and live runtime fingerprints. Do not infer these from GitHub check status, a short SHA, or an unrelated Ready deployment.
+
+**Next unblock:** authorized read-only provider metadata/log access for the existing deployments only. No provider writes, redeploys, project creation, settings changes or credentials are requested.
+
+**Migration-safe CI selection:** this checkpoint changes documentation only. The current workflow selector maps a `docs/`-only change to `project-knowledge` and `release-chain`; it does not select `backend-accounting` or `authenticated-api-smoke`, which contain Alembic execution. No migration is requested or authorized by this change. If the workflow selector unexpectedly selects any migration-bearing job, stop and do not execute it.
+
+**Unchanged release guard:** #563 stays frozen at `365e04dd1816a285bc2064d145c51d02e687231a`; #568 remains Draft/Open/Unmerged and CI-evidence only. No Ready, merge, deploy, provider write, persistent database write, or rollback is authorized.
