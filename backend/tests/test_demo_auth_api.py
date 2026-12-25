@@ -169,6 +169,16 @@ def test_demo_session_rejects_extra_membership_and_wrong_workspace_mapping(demo_
     assert demo_firebase["mints"] == []
 
 
+def test_demo_session_rejects_duplicate_slot_identity_or_workspace(demo_db, demo_firebase, monkeypatch):
+    monkeypatch.setenv("DEMO_TENANT_B_EMAIL", "tenant-a@example.invalid")
+    assert post("A").status_code == 503
+    monkeypatch.setenv("DEMO_TENANT_B_EMAIL", "tenant-b@example.invalid")
+    monkeypatch.setenv("DEMO_TENANT_B_BUSINESS_ID", str(demo_db["business_a"]))
+    assert post("B").status_code == 503
+    assert demo_firebase["lookups"] == []
+    assert demo_firebase["mints"] == []
+
+
 def test_demo_session_rejects_inactive_workspace(demo_db, demo_firebase):
     with demo_db["factory"]() as session:
         business = session.get(Business, demo_db["business_a"])

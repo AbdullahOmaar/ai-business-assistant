@@ -90,14 +90,21 @@ def _enforce_demo_rate_limit(request: Request) -> None:
 
 
 def _slot_configuration(slot: str) -> tuple[str, UUID]:
-    email = os.getenv(f"DEMO_TENANT_{slot}_EMAIL", "").strip()
-    raw_business_id = os.getenv(f"DEMO_TENANT_{slot}_BUSINESS_ID", "").strip()
-    if not email or not raw_business_id:
-        raise HTTPException(status_code=503, detail="The selected demo workspace is not configured.")
+    configured: dict[str, tuple[str, UUID]] = {}
     try:
-        return email, UUID(raw_business_id)
+        for candidate in ("A", "B"):
+            email = os.getenv(f"DEMO_TENANT_{candidate}_EMAIL", "").strip()
+            raw_business_id = os.getenv(f"DEMO_TENANT_{candidate}_BUSINESS_ID", "").strip()
+            if not email or not raw_business_id:
+                raise ValueError("missing slot configuration")
+            configured[candidate] = (email, UUID(raw_business_id))
     except ValueError as exc:
-        raise HTTPException(status_code=503, detail="The selected demo workspace is not configured.") from exc
+        raise HTTPException(status_code=503, detail="Both isolated demo workspaces must be configured.") from exc
+    email_a, business_a = configured["A"]
+    email_b, business_b = configured["B"]
+    if email_a.casefold() == email_b.casefold() or business_a == business_b:
+        raise HTTPException(status_code=503, detail="Tenant A and Tenant B must use different identities and workspaces.")
+    return configured[slot]
 
 
 @router.post("/session")
