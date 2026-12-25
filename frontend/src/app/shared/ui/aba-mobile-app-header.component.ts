@@ -95,6 +95,8 @@ export class AbaMobileAppHeaderComponent {
   @Input() language: 'ar' | 'en' = 'ar';
   @Input() appVersion = '';
   @Input() workspaceName = '';
+  @Input() brandMark = 'A';
+  @Input() showPlatformName = true;
   @Input() businesses: Business[] = [];
   @Input() selectedBusinessId = '';
   @Input() pageTitle = '';
