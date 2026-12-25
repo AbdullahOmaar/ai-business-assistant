@@ -147,6 +147,8 @@ def resolve_trial_days(
         days = int(configured_days) if configured_days is not None else TRIAL_DAYS
     if days < 1:
         raise ValueError("The effective trial duration must be a positive number of days.")
+    if days == 10:
+        raise ValueError("A 10-day trial is prohibited.")
     return days
 
 

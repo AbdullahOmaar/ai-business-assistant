@@ -7,6 +7,7 @@ for this PR are:
 - [CAPS-01B + SUB-01 decision and implementation plan](../CAPS_01B_SUB_01_RESEARCH_PLAN.md)
 - [TRIAL-01 implementation details](../TRIAL_01_PLAN.md)
 - [Hosting, exact-origin CORS and release gates](../PRODUCTION_DEPLOYMENT.md)
+- [SUB-02 evidence-only draft](../SUB_02_DRAFT_SPEC.md)
 
 This index exists to preserve the previously referenced path and eliminate
 the 404 discrepancy. Keep the substantive plan in the linked canonical files;

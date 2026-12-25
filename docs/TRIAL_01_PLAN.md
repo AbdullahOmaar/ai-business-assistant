@@ -57,20 +57,14 @@ These values are defaults, not hardcoded per-tenant entitlements. No price or pa
 
 Grace duration and exception policy; any trial extension mechanism; published paid prices; paid conversion, checkout, payment provider, and money movement.
 
-## Approved lifecycle transition contract (2026-12-25)
+## Lifecycle scope boundary
 
-The Platform Admin assignment endpoint also supports guarded lifecycle transitions
-on the existing assignment row. The accepted default matrix is:
+The manager's explicit decision for this batch approves the dynamic 14-day
+default (never 10), admin-configurable per tenant and plan version, with no
+grace or trial extension. Existing assignment/audit tables and the read-only
+plan-state endpoint remain canonical.
 
-- trialing -> active / paused / expired
-- active -> paused / expired
-- paused -> active / expired, only while the existing UTC validity window is live
-- expired -> terminal; a renewal is a new paid assignment and never a second trial
-
-Pause does not freeze the trial clock. Entitlements remain derived from the
-existing `trial_ends_at` and `ends_at` values; no expiry worker or background
-mutation is introduced. A transition requires the expected current assignment
-ID and an idempotency key. Replays return the recorded response without a
-second audit event; stale IDs and illegal transitions return HTTP 409.
-No schema migration is introduced. Trial grace/extension and payment/launch
-remain Owner-reserved.
+A formal old-state -> new-state transition matrix, pause/resume semantics,
+expiry materialization, and lifecycle request idempotency were not included
+in the explicit decision. They remain unspecified and are not implemented
+by this checkpoint. No background worker, new table, or migration is added.

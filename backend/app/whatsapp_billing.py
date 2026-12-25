@@ -130,7 +130,9 @@ def resolve_plan_tier(session: Session, *, business_id: UUID) -> str:
     if current is not None and assignment is None:
         raise ValueError("WhatsApp sending is disabled for an inactive platform plan assignment.")
     if assignment is None:
-        raise ValueError("WhatsApp sending is disabled because no active platform plan assignment exists.")
+        # Preserve the existing legacy no-assignment policy while the schema is
+        # present; that separate product decision remains Owner-reserved.
+        return "basic"
     plan = session.get(PlatformPlan, assignment.plan_id)
     if plan is None:
         raise ValueError("WhatsApp sending is disabled because the assigned plan is missing.")
@@ -153,6 +155,8 @@ def resolve_plan_tier(session: Session, *, business_id: UUID) -> str:
 def trial_end_at(starts_at: datetime, *, trial_days: int = TRIAL_DAYS) -> datetime:
     if trial_days < 1:
         raise ValueError("Trial duration must be positive.")
+    if trial_days == 10:
+        raise ValueError("A 10-day trial is prohibited.")
     return starts_at + timedelta(days=trial_days)
 
 
