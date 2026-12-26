@@ -320,6 +320,8 @@ jobs:
         run: |
           python scripts/validate_project_knowledge.py
           python -m unittest discover -s tests -p 'test_project_knowledge_validator.py' -v
+          python scripts/lkg_inventory_validator.py
+          python -m unittest discover -s tests -p 'test_lkg_inventory_validator.py' -v
           python -m unittest discover -s tests -p 'test_github_actions_slack_failure.py' -v
           python -m unittest discover -s tests -p 'test_ci_validation_scope.py' -v
 
