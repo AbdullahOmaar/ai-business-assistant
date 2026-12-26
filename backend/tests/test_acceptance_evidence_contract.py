@@ -198,8 +198,10 @@ def test_rollback_runbook_has_no_persistent_downgrade_escape_hatch():
     runbook = RUNBOOK.read_text(encoding="utf-8")
     assert "Persistent database recovery is **forward-only**" in runbook
     assert "Never run `alembic downgrade`" in runbook
-    assert "CI migration jobs must use only their job-owned ephemeral PostgreSQL service" in runbook
-    assert "requires its own explicit owner authorization" in runbook
+    assert "CI migration jobs must use only their" in runbook
+    assert "job-owned ephemeral PostgreSQL service" in runbook
+    assert "migration or recovery action requires" in runbook
+    assert "its own explicit owner authorization" in runbook
     assert "Downgrade a migration (`alembic downgrade <previous>`) only when" not in runbook
     assert "the downgrade runs from the Vercel build environment" not in runbook
 
