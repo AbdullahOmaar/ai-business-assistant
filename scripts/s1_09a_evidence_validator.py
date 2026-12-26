@@ -61,7 +61,7 @@ def validate(data):
             continue
         if item.get("surface") != label:
             errors.append(f"{label} surface identity is mismatched")
-        populated = [field for field in IDENTITY_FIELDS if field != "surface" and item.get(field) not in (None, "")]
+        populated = [field for field in IDENTITY_FIELDS if field != "surface" and item.get(field) not in (None, "", "UNKNOWN")]
         if state == "UNKNOWN":
             if populated:
                 errors.append(f"{label} UNKNOWN identity cannot contain asserted identity fields")
