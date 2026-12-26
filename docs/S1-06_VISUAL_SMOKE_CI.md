@@ -47,3 +47,11 @@ PR #563 remains OPEN / DRAFT / UNMERGED at `365e04dd1816a285bc2064d145c51d02e687
 - The Playwright install step failed before capture: `ubuntu-latest` resolved to `ubuntu26.04-x64`, unsupported by Playwright 1.57.0 for Chromium. The screenshot capture was skipped; no artifact was created. This does not indicate a visual assertion failure.
 - The only corrective source change is to pin the existing `frontend-production-build` job to `ubuntu-24.04`, where Playwright 1.57.0 supports Chromium. No app code, dependency manifest/lockfile, screenshot assertions, or other CI job changes.
 - A fresh exact-head Verify and artifact inspection are required; run 51888810552 remains a failed historical attempt and is not retried.
+
+
+## Second exact-head CI attempt and targeted correction
+
+- Verify run `51889574719` on `972db7f9b4802ef4898711ed927cbe00b892c77a`: COMPLETED / FAILURE. The `ubuntu-24.04` runner successfully installed Playwright 1.57.0 + Chromium, and the Angular production build succeeded.
+- The visual capture timed out waiting for `app-root`. Exact-source inspection confirms the Angular root component selector is `aba-root` (`frontend/src/app/app.component.ts` and `frontend/src/index.html`); the harness had used the wrong selector.
+- Only the capture harness selector is corrected from `app-root` to `aba-root`. All other render, overflow, same-origin, screenshot and artifact checks are retained.
+- Backend regression: 1,785 passed, 2 skipped, 56 warnings. No screenshot was produced in this attempt; a fresh Verify is required to establish visual capture success.

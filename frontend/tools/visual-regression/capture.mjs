@@ -95,7 +95,7 @@ try {
       await route.continue();
     });
     await page.goto(base + '/', { waitUntil: 'networkidle' });
-    await page.locator('app-root').waitFor({ state: 'visible', timeout: 15000 });
+    await page.locator('aba-root').waitFor({ state: 'visible', timeout: 15000 });
     await page.waitForTimeout(750);
     const rendered = await page.evaluate(() => {
       const root = document.querySelector('app-root');
