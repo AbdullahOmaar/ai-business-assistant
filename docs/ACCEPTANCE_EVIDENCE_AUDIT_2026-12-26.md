@@ -421,3 +421,8 @@ The first Verify attempt on `91f528b8823c7689a4389a359110fe098ccea100` exposed t
 ### Exact-head correction — Verify #51897025343
 
 The second Verify attempt on `d066c3304d9275f081b05cc312a6222e3f333e9b` confirmed the two complete LKG candidate fixtures now pass. One remaining LKG negative-test assertion still expected the old diagnostic key after the validator deliberately made the unresolved-incidents requirement stricter; the test is aligned to the new diagnostic. The same correction also distinguishes missing provider/project/surface identity (NOT VERIFIED) from an observed wrong identity (FAIL), rejects a negative CORS control that reuses the approved origin, and treats duplicate CSP `connect-src` directives as a failure. All are offline validator/test changes only.
+
+
+### Exact-head correction — Verify #51897187930
+
+The backend job reached the changed acceptance test module and failed during collection because its test bootstrap added `backend/scripts` rather than the repository-level `scripts` directory to `sys.path`. This was a test import-path defect; the disposable PostgreSQL migration/schema checks had passed, and no database outside the job-owned ephemeral service was used. Corrected the test root to the repository root. A fresh Verify on the resulting exact SHA is required; prior results do not transfer.
