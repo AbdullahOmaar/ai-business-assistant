@@ -52,21 +52,26 @@ change (PASS + green CI). Grouped deploys roll back as a group: revert
 the whole group, never one part of it. After either path, main and
 production must agree again — that is what the smoke script verifies.
 
-## Migration rollback — the rule that makes code rollback safe
+## Database migration recovery — forward-only
 
-A code rollback **never** needs a schema rollback: migrations are
-additive-only by policy (`docs/MIGRATION_POLICY.md` — expand first,
-deploy, contract in a later release). The old code runs correctly
-against the new schema.
+Persistent database recovery is **forward-only** and follows
+`docs/ROLLBACK_FORWARD_ONLY.md`. An application rollback never authorizes
+a schema downgrade. Never run `alembic downgrade`, a down/reverse migration,
+destructive inverse SQL, restore-overwrite, or manual migration-history edits
+against a persistent, shared, production, or unidentified database.
 
-Downgrade a migration (`alembic downgrade <previous>`) only when the
-migration itself is the fault — for example a bad index blocking
-writes — and only after confirming no data is lost by the downgrade.
-Never downgrade a migration that changed data semantics, and never
-downgrade from CI: the downgrade runs from the Vercel build
-environment, where `DATABASE_URL` lives. Every migration ships with
-its downgrade script and a rollback note saying what breaks if it is
-downgraded; a migration without one is not merged.
+- Reproduce migration and compatibility issues only against disposable CI
+  PostgreSQL with synthetic fixtures. CI migration jobs must use only their
+  job-owned ephemeral PostgreSQL service; they must not inherit or target a
+  persistent `DATABASE_URL`.
+- Correct incompatibilities through a reviewed additive, backward-compatible
+  forward migration or application fix, preserving existing records and audit
+  history. Verify old/new application compatibility where required.
+- A migration applied to a persistent environment is not reversed as part of
+  application rollback. Any persistent migration or recovery action requires
+  its own explicit owner authorization and a separately reviewed procedure.
+- Do not run migrations from a hosting build environment or use a provider's
+  build-time database connection as a recovery mechanism.
 
 ## Verification after a rollback
 

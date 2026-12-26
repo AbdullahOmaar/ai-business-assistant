@@ -293,3 +293,43 @@ No live action was performed. Once the owner supplies an authorized read-only pa
 - Published CSP/deployed CORS: **NOT VERIFIED**. API LKG and Web LKG: **NOT VERIFIED AS LKG**. Live Tenant A→B and B→A: **NOT RUN**. Authenticated 390×844 and 1440×900: **NOT RUN**. Rollback: **NOT AUTHORIZED / NOT RUN**.
 - PR #563 remains untouched and frozen at `365e04dd1816a285bc2064d145c51d02e687231a`. PR #568 remains Draft/Open/Unmerged. No merge, Ready, publish, deploy, manual redeploy, provider write, force push, main write, deletion, payment, secret exposure, or persistent migration.
 - Commercial invariants unchanged: dynamic admin-configured **14-day** trial (never 10); WhatsApp service caps **300 / 1,000 / 2,000**; offers **10 / 30 / 60**; prepaid top-up **100 units = 490 EGP / 30 SAR**; marketing/offer messages prepaid, never unlimited.
+
+
+---
+
+## 11. EXEC-PULSE-20261226-0228B — TEN-01 CI strengthening, LKG/rollback audit, source header inventory
+
+### Starting-head evidence (independently rechecked before this checkpoint)
+
+- Starting PR #568 head: `f997cfbe7626222709fb790c29f9d3f2f03d95d1`; Verify run [51871532991](https://github.com/AbdullahOmaar/ai-business-assistant/actions/runs/51871532991) is **COMPLETED / SUCCESS, 13/13 jobs** on that exact SHA. All 13 jobs, including `backend-accounting` and `all-checks-passed`, completed SUCCESS.
+- GitGuardian check [160369643328](https://github.com/AbdullahOmaar/ai-business-assistant/runs/160369643328): **SUCCESS**, 53 commits scanned without secrets.
+- Cloudflare Pages check [160369717190](https://github.com/AbdullahOmaar/ai-business-assistant/runs/160369717190): **FAILURE / Build failed**, deployment `cd325686-03f7-455c-a932-d16c4374f0c7`; provider logs/first failing command unavailable, root cause **UNKNOWN**.
+- Semaphore combined status: **FAILURE**; pipeline https://abdullahomar.semaphoreci.com/workflows/0ee50827-251b-4b4e-8b26-619b2f8de76a?pipeline_id=c9630a23-d775-4035-82a1-02f217835110. Failed task/root cause **UNKNOWN**.
+
+### TEN-01 — expanded CI-only synthetic coverage
+
+- The focused in-memory SQLite fixture now tests both directions: each tenant's positive customer list, cross-tenant workspace/list/detail denial, workspace/customer PATCH denial (403), foreign customer ID through the caller's own tenant route (404), and unchanged full business-row snapshots for both tenants after the denials.
+- The broader existing `test_business_tenant_boundaries.py` continues to cover foreign resource IDs, invoices, customer/product references, statements, reports, purchase orders and audit/data-integrity boundaries. The route-role matrix verifies the registered route inventory and unauthenticated/non-member/cross-tenant/STAFF denial behavior with full-row snapshots. This is synthetic local/CI evidence only.
+- The focused fixture writes only to in-memory SQLite. Workflow migration/schema checks, if selected by the stacked PR diff, remain confined to job-owned disposable CI PostgreSQL; no persistent/shared/production/unidentified database is permitted.
+- Required exact-head CI: focused fixture, full route-role matrix, extended route snapshot matrix, Demo seed tests, backend suite, and `frontend/scripts/runtime-config-env.spec.mjs`. Do not credit coverage until Verify completes on the resulting full SHA.
+
+### LKG and rollback readiness audit
+
+- The five LKG gates remain independent for API and Web: immutable provider identity; prior Owner acceptance of the same full SHA/surface/environment; matching runtime identity/readiness; compatibility/incident review; and read-only recoverability of the exact target.
+- Neither API nor Web has the complete provider-correlated deployment ID, canonical URL, full SHA, successful terminal deployment state, prior Owner acceptance reference/time, matching live runtime fingerprint, compatibility decision, and recoverability evidence. API LKG and Web LKG therefore remain **NOT VERIFIED AS LKG**.
+- **Readiness-audit finding:** the previous `docs/ROLLBACK_RUNBOOK.md` contained legacy text permitting a persistent Alembic downgrade and referring to migration execution from the Vercel build environment. That contradicted `docs/ROLLBACK_FORWARD_ONLY.md`. The runbook is corrected in this checkpoint: persistent recovery is forward-only; no persistent down/reverse migration or build-time DB recovery; CI-only migrations use disposable job-owned PostgreSQL; any persistent migration/recovery requires separate explicit owner authorization.
+- Rollback remains **NOT AUTHORIZED / NOT RUN**. No rollback, redeploy, migration, provider action or database access was executed.
+
+### Deployment identity and exact-origin headers — source evidence only
+
+- `backend/app/origin-policy.json` is the shared exact-origin source. The current `frontend/vercel.json` and `frontend/public/_headers` CSP `connect-src` lists `'self'`, both exact Demo/Preview API aliases and the four exact static origins from that policy. Tracked additional headers are X-Frame-Options DENY, X-Content-Type-Options nosniff, strict-origin Referrer-Policy and a restrictive Permissions-Policy.
+- `frontend/scripts/runtime-config-env.spec.mjs` compares both provider-side static CSP configurations to the shared policy and rejects wildcard/non-exact sources. Backend CORS tests independently check exact allowlisted origins and reject unlisted/lookalike origins on preflight and GET.
+- These are repository/CI checks only. Actual published enforced CSP, CDN overrides, deployed API CORS responses, provider project/deployment IDs, canonical URLs, full source SHAs and live runtime fingerprints remain **NOT VERIFIED**.
+
+### Live acceptance and aggregate state (unchanged)
+
+- Live Tenant A→B and B→A: **NOT RUN**. Authenticated 390×844 and 1440×900: **NOT RUN**. API/Web LKG: **NOT VERIFIED AS LKG**. Published CSP/deployed CORS: **NOT VERIFIED**. Rollback: **NOT AUTHORIZED / NOT RUN**.
+- Owner-reserved inputs remain sanitized read-only Cloudflare build logs for the existing failed deployment, read-only Vercel API/Web deployment identity past SSO/quota, and separately authorized synthetic identities for later live A/B and visual acceptance. Do not bypass access controls or create sessions.
+- ACC remains **0 PASS / 1 FAIL / 5 BLOCKED / 3 NOT RUN**. Sprint 0 remains **0/10**.
+- PR #563 remains untouched, OPEN/DRAFT/UNMERGED at `365e04dd1816a285bc2064d145c51d02e687231a`. PR #568 remains Draft/Open/Unmerged. No merge, Ready, manual deploy, force-push, main write, secret change, payment, persistent migration, or provider setting change.
+- Commercial invariants unchanged: dynamic admin-configured **14-day** trial (never 10); WhatsApp service caps **300 / 1,000 / 2,000**; offers **10 / 30 / 60**; prepaid top-up **100 units = 490 EGP / 30 SAR**; marketing/offer messages prepaid, never unlimited.

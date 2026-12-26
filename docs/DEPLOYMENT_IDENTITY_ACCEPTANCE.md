@@ -24,6 +24,37 @@ This is a **read-only acceptance procedure** for an isolated Demo/Preview deploy
 
 The backend test covers exact allowlisted origins on preflight and actual GET responses, rejects unlisted/lookalike origins on both paths, and rejects wildcard entries in the shared policy. The frontend test compares both hosting providers' static CSP directives to the same exact policy.
 
+## 1A. Source-level exact-origin and security-header inventory (repository evidence only)
+
+The current shared source policy in `backend/app/origin-policy.json` defines these exact Demo/Preview API origins:
+
+- `https://ai-business-assistant-api.vercel.app`
+- `https://ai-business-assistant-api-git-aiba-pl-ca9777-abdullahomarrefaat.vercel.app`
+
+Its static `connect-src` origins are:
+
+- `https://identitytoolkit.googleapis.com`
+- `https://securetoken.googleapis.com`
+- `https://ai-business-assistant-97f37.firebaseapp.com`
+- `https://o4512476853764096.ingest.de.sentry.io`
+
+The repository's `frontend/vercel.json` CSP and `frontend/public/_headers`
+CSP currently use `'self'` plus exactly those two API origins and four static
+origins in `connect-src`. Their other tracked response headers are
+`X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`,
+`Referrer-Policy: strict-origin-when-cross-origin`, and
+`Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()`.
+The frontend regression `frontend/scripts/runtime-config-env.spec.mjs`
+compares both static provider configurations with the shared policy and rejects
+wildcard or non-exact sources.
+
+This is **source/configuration evidence only**. It does not prove which headers
+a provider actually published, whether a CDN/proxy overrides them, or whether
+the current deployed runtime uses this commit. The actual enforced Web
+`Content-Security-Policy` response header and deployed API CORS behavior remain
+**NOT VERIFIED** until the GET-only/provider-correlated live checks below pass
+on an identified deployment.
+
 ## 2. Read-only deployed API identity checks
 
 Set shell variables locally to the already-approved API origin and expected full commit SHA. Do not put credentials in either variable. Example commands:

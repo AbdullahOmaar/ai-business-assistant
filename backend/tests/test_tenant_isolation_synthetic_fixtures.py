@@ -100,6 +100,18 @@ def test_two_synthetic_tenants_cannot_read_each_others_customers():
         assert denied_b_list.status_code == 403, denied_b_list.text
         denied_b_detail = client.get(f"{base_b}/customers/{customer_b_id}")
         assert denied_b_detail.status_code == 403, denied_b_detail.text
+        denied_b_workspace_patch = client.patch(base_b, json={"name": "TEN01 Cross-Tenant A-to-B"})
+        assert denied_b_workspace_patch.status_code == 403, denied_b_workspace_patch.text
+        denied_b_customer_patch = client.patch(
+            f"{base_b}/customers/{customer_b_id}",
+            json={"name": "TEN01 Cross-Tenant A-to-B"},
+        )
+        assert denied_b_customer_patch.status_code == 403, denied_b_customer_patch.text
+        foreign_b_customer_patch_through_a = client.patch(
+            f"{base_a}/customers/{customer_b_id}",
+            json={"name": "TEN01 Foreign-ID A-to-B"},
+        )
+        assert foreign_b_customer_patch_through_a.status_code == 404, foreign_b_customer_patch_through_a.text
         assert tenant_snapshot((business_a, business_b)) == before_denials
 
         as_actor("ten-01-owner-b")
@@ -111,6 +123,18 @@ def test_two_synthetic_tenants_cannot_read_each_others_customers():
         assert denied_a_list.status_code == 403, denied_a_list.text
         denied_a_detail = client.get(f"{base_a}/customers/{customer_a_id}")
         assert denied_a_detail.status_code == 403, denied_a_detail.text
+        denied_a_workspace_patch = client.patch(base_a, json={"name": "TEN01 Cross-Tenant B-to-A"})
+        assert denied_a_workspace_patch.status_code == 403, denied_a_workspace_patch.text
+        denied_a_customer_patch = client.patch(
+            f"{base_a}/customers/{customer_a_id}",
+            json={"name": "TEN01 Cross-Tenant B-to-A"},
+        )
+        assert denied_a_customer_patch.status_code == 403, denied_a_customer_patch.text
+        foreign_a_customer_patch_through_b = client.patch(
+            f"{base_b}/customers/{customer_a_id}",
+            json={"name": "TEN01 Foreign-ID B-to-A"},
+        )
+        assert foreign_a_customer_patch_through_b.status_code == 404, foreign_a_customer_patch_through_b.text
         assert tenant_snapshot((business_a, business_b)) == before_denials
 
         as_actor(None)

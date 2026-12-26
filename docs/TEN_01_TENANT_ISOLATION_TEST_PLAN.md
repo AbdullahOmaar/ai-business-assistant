@@ -53,3 +53,21 @@ For CI PostgreSQL coverage, use only the workflow's disposable PostgreSQL servic
 ## Explicitly out of scope
 
 No deployed tenant login, synthetic Firebase session, demo session creation, live application write, data cleanup, provider configuration, manual deployment, schema migration execution outside ephemeral CI, or rollback. Passing repository tests is not live-demo acceptance and does not authorize public sessions.
+
+
+
+## Additional bidirectional mutation-denial checks
+
+The focused in-memory fixture also pins these controls in both directions:
+
+| Actor | Attempt | Expected | Required postcondition |
+|---|---|---|---|
+| Tenant A owner | PATCH Tenant B workspace/customer | 403 | Full A+B snapshot unchanged |
+| Tenant A owner | PATCH Tenant B customer ID through Tenant A route | 404 | Full A+B snapshot unchanged |
+| Tenant B owner | PATCH Tenant A workspace/customer | 403 | Full A+B snapshot unchanged |
+| Tenant B owner | PATCH Tenant A customer ID through Tenant B route | 404 | Full A+B snapshot unchanged |
+
+The fixture asserts the snapshot after the full set of denied operations in each
+direction. Owner-positive reads are repeated after denials to confirm each
+tenant's original marker remains unchanged. These are synthetic CI checks,
+not deployed A/B proof.

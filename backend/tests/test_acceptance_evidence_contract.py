@@ -162,3 +162,59 @@ def test_latest_ten01_lkg_and_deployment_identity_checkpoint_keeps_ci_live_bound
         "BLOCKED/NOT VERIFIED",
     ):
         assert item in deployment, f"Deployment identity live criterion is missing: {item}"
+
+
+def test_ten01_focused_fixture_pins_bidirectional_mutation_and_no_side_effects():
+    focused = TENANT_FIXTURE_TESTS.read_text(encoding="utf-8")
+    for item in (
+        "sqlite+pysqlite://",
+        "ten-01-owner-a",
+        "ten-01-owner-b",
+        "tenant_snapshot((business_a, business_b)) == before_denials",
+        "denied_b_workspace_patch",
+        "denied_b_customer_patch",
+        "foreign_b_customer_patch_through_a",
+        "denied_a_workspace_patch",
+        "denied_a_customer_patch",
+        "foreign_a_customer_patch_through_b",
+        "status_code == 403",
+        "status_code == 404",
+    ):
+        assert item in focused, f"Focused TEN-01 fixture is missing: {item}"
+
+    matrix = TENANT_ROUTE_MATRIX.read_text(encoding="utf-8")
+    for item in (
+        "def test_route_table_matches_matrix_registry(",
+        "def test_full_route_role_tenant_denial_matrix(",
+        "def test_owner_positive_matrix(",
+        "unauthenticated",
+        "cross-tenant",
+        "full-row snapshot",
+    ):
+        assert item in matrix, f"Route/role/tenant matrix coverage is missing: {item}"
+
+
+def test_rollback_runbook_has_no_persistent_downgrade_escape_hatch():
+    runbook = RUNBOOK.read_text(encoding="utf-8")
+    assert "Persistent database recovery is **forward-only**" in runbook
+    assert "Never run `alembic downgrade`" in runbook
+    assert "CI migration jobs must use only their job-owned ephemeral PostgreSQL service" in runbook
+    assert "requires its own explicit owner authorization" in runbook
+    assert "Downgrade a migration (`alembic downgrade <previous>`) only when" not in runbook
+    assert "the downgrade runs from the Vercel build environment" not in runbook
+
+
+def test_static_exact_origin_header_inventory_is_not_misreported_as_live_proof():
+    deployment = DEPLOYMENT_PROCEDURE.read_text(encoding="utf-8")
+    for item in (
+        "Source-level exact-origin and security-header inventory (repository evidence only)",
+        "ai-business-assistant-api.vercel.app",
+        "ai-business-assistant-api-git-aiba-pl-ca9777-abdullahomarrefaat.vercel.app",
+        "identitytoolkit.googleapis.com",
+        "securetoken.googleapis.com",
+        "X-Frame-Options: DENY",
+        "X-Content-Type-Options: nosniff",
+        "actual enforced Web",
+        "**NOT VERIFIED**",
+    ):
+        assert item in deployment, f"Static/live deployment identity boundary is missing: {item}"
