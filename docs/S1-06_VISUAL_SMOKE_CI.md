@@ -38,3 +38,12 @@ Implementation is prepared in the same candidate commit as this record. Exact-he
 # Frozen neighboring work
 
 PR #563 remains OPEN / DRAFT / UNMERGED at `365e04dd1816a285bc2064d145c51d02e687231a` and is not modified by this batch.
+
+
+## First exact-head CI attempt and targeted correction
+
+- Verify run `51888810552` on `e1bc0fb054462b84af4e717d938f5e4801d65327`: COMPLETED / FAILURE. All jobs except `frontend-production-build` succeeded; `all-checks-passed` correctly failed because that required job failed.
+- Backend regression: 1,785 passed, 2 skipped, 56 warnings. Angular production compilation succeeded.
+- The Playwright install step failed before capture: `ubuntu-latest` resolved to `ubuntu26.04-x64`, unsupported by Playwright 1.57.0 for Chromium. The screenshot capture was skipped; no artifact was created. This does not indicate a visual assertion failure.
+- The only corrective source change is to pin the existing `frontend-production-build` job to `ubuntu-24.04`, where Playwright 1.57.0 supports Chromium. No app code, dependency manifest/lockfile, screenshot assertions, or other CI job changes.
+- A fresh exact-head Verify and artifact inspection are required; run 51888810552 remains a failed historical attempt and is not retried.
