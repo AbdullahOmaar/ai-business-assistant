@@ -1,6 +1,13 @@
 import copy
 import json
+import sys
 import unittest
+from pathlib import Path
+
+# CI executes pytest from backend/, so make the repository-level validator importable.
+REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+if str(REPOSITORY_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPOSITORY_ROOT))
 
 from scripts.s1_09a_evidence_validator import TEMPLATE, validate
 
