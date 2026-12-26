@@ -173,7 +173,7 @@ class LkgTests(unittest.TestCase):
                       validator.candidate_is_qualified(c, inventory)[1])
         c, inventory = complete_pair("API")
         c["compatibility_review"]["unresolved_incidents"] = None
-        self.assertIn("compatibility_review.unresolved_incidents",
+        self.assertIn("compatibility_review.unresolved_incidents_must_be_empty",
                       validator.candidate_is_qualified(c, inventory)[1])
 
 

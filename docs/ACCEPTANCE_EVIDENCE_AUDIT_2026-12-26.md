@@ -416,3 +416,8 @@ This is offline validator/test/documentation work only. No live HTTP probe, prov
 ### Exact-head correction — Verify #51896903845
 
 The first Verify attempt on `91f528b8823c7689a4389a359110fe098ccea100` exposed two failures in the new LKG positive fixtures: the fixtures did not include the newly required provider-correlation `surface` field. The production validator behavior was correct; both synthetic complete-candidate tests failed for incomplete test evidence. Corrected the fixtures, and tightened the unresolved-incidents list to require an empty list (not merely a list type). This is a test/contract correction only; it does not add provider evidence or alter the live STOP decision. The correction is committed separately by normal fast-forward and requires fresh exact-head Verify.
+
+
+### Exact-head correction — Verify #51897025343
+
+The second Verify attempt on `d066c3304d9275f081b05cc312a6222e3f333e9b` confirmed the two complete LKG candidate fixtures now pass. One remaining LKG negative-test assertion still expected the old diagnostic key after the validator deliberately made the unresolved-incidents requirement stricter; the test is aligned to the new diagnostic. The same correction also distinguishes missing provider/project/surface identity (NOT VERIFIED) from an observed wrong identity (FAIL), rejects a negative CORS control that reuses the approved origin, and treats duplicate CSP `connect-src` directives as a failure. All are offline validator/test changes only.

@@ -203,6 +203,23 @@ def test_stale_future_naive_and_missing_evidence_timestamps_never_pass():
         assert evaluate(api=api, web=web, ci=ci)["status"] == "NOT VERIFIED"
 
 
+
+def test_missing_provider_project_surface_is_not_verified_not_misclassified_as_fail():
+    api, web, ci = records()
+    api.pop("provider")
+    result = evaluate(api=api, web=web, ci=ci)
+    assert result["status"] == "NOT VERIFIED"
+    assert "API provider is missing" in result["reasons"]
+
+
+def test_negative_cors_control_cannot_reuse_the_approved_web_origin():
+    api, web, ci = records()
+    api["cors_negative_controls"][0]["request_origin"] = WEB_ORIGIN
+    result = evaluate(api=api, web=web, ci=ci)
+    assert result["status"] == "FAIL"
+    assert any("reused the approved Web origin" in reason for reason in result["reasons"])
+
+
 def test_invalid_expected_values_fail_closed():
     assert evaluate(expected_sha="abc")["status"] == "NOT VERIFIED"
     assert evaluate(expected_api_origin=API_ORIGIN + "/path")["status"] == "NOT VERIFIED"

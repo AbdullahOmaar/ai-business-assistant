@@ -168,9 +168,15 @@ def validate_acceptance_evidence(
         for key, label in (("deployment_id", "deployment ID"), ("provider", "provider"),
                            ("project", "project"), ("surface", "surface")):
             need(_text(record, key) is not None, f"{surface} {label} is missing")
-        fail(_text(record, "provider") == provider, f"{surface} provider does not match expected provider")
-        fail(_text(record, "project") == project, f"{surface} project does not match expected project")
-        fail(_text(record, "surface") == surface, f"{surface} surface identity is mismatched")
+        record_provider = _text(record, "provider")
+        record_project = _text(record, "project")
+        record_surface = _text(record, "surface")
+        if record_provider is not None:
+            fail(record_provider == provider, f"{surface} provider does not match expected provider")
+        if record_project is not None:
+            fail(record_project == project, f"{surface} project does not match expected project")
+        if record_surface is not None:
+            fail(record_surface == surface, f"{surface} surface identity is mismatched")
 
         immutable = _text(record, "immutable_url")
         need(_https_url(immutable), f"{surface} immutable HTTPS deployment URL is missing or invalid")
@@ -280,6 +286,9 @@ def validate_acceptance_evidence(
                  f"API CORS negative control {index} unexpectedly returned Access-Control-Allow-Origin")
             need(control.get("browser_read_blocked") is True,
                  f"API CORS negative control {index} browser read denial is missing")
+            if request_origin is not None:
+                fail(request_origin != expected_web_origin,
+                     f"API CORS negative control {index} reused the approved Web origin")
         need(names == {"unlisted", "lookalike"}, "API CORS requires both unlisted and lookalike negative controls")
 
     # Web canonical response, runtime config, exact enforced CSP and security headers.
@@ -299,7 +308,8 @@ def validate_acceptance_evidence(
     need(csp is not None, "published enforced Web Content-Security-Policy is missing")
     if csp is not None:
         directives, count = _connect_src(csp)
-        need(count == 1, "published CSP must contain exactly one connect-src directive")
+        need(count >= 1, "published CSP connect-src directive is missing")
+        fail(count <= 1, "published CSP contains duplicate connect-src directives")
         if count == 1:
             sources = directives[0]
             fail(sources == expected_sources, "published CSP connect-src does not exactly equal approved origin allowlist")
