@@ -25,7 +25,7 @@ def test_acceptance_ledger_keeps_exact_head_ci_separate_from_live_acceptance():
         "Semaphore push Pipeline FAILURE",
         "database_url_target_mismatch",
         "0 PASS / 1 FAIL / 5 BLOCKED / 3 NOT RUN",
-        "Sprint 0 remains 0/10",
+        "Sprint 0 remains **0/10**",
         "390×844",
         "1440×900",
         "Live Tenant A→B and B→A: **NOT RUN**",
@@ -249,7 +249,7 @@ def test_current_head_deployment_identity_fields_and_published_origin_gate_are_e
         "X-Content-Type-Options",
         "Referrer-Policy",
         "Permissions-Policy",
-        "never infer published headers from source configuration",
+        "Never infer published headers from source configuration",
     )
     missing = [item for item in required if item not in deployment]
     assert not missing, f"Current API/Web identity or published-header fields are missing: {missing}"
@@ -270,7 +270,7 @@ def test_current_head_deployment_identity_fields_and_published_origin_gate_are_e
         "Rollback: NOT AUTHORIZED / NOT RUN",
         "Live Tenant A→B and B→A: NOT RUN",
         "Authenticated 390×844 and 1440×900: NOT RUN",
-        "ACC remains 0 PASS / 1 FAIL / 5 BLOCKED / 3 NOT RUN",
+        "ACC remains **0 PASS / 1 FAIL / 5 BLOCKED / 3 NOT RUN**",
         "Sprint 0 remains 0/10",
     ):
         assert item in ledger, f"Current exact-head deployment identity evidence is missing: {item}"
