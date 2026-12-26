@@ -104,7 +104,7 @@ def test_ci_requires_exact_sha_and_required_terminal_jobs():
     api, web, ci = records()
     ci["head_sha"] = "b" * 40
     result = evaluate(api=api, web=web, ci=ci)
-    assert result["status"] == "NOT VERIFIED"
+    assert result["status"] == "BLOCKED"
     assert "CI head SHA does not match expected full SHA" in result["reasons"]
     api, web, ci = records()
     ci["jobs"]["all-checks-passed"] = "failure"
@@ -118,13 +118,13 @@ def test_provider_correlation_binds_repo_pr_branch_project_and_deployment():
                          ("deployment_id", "other-deployment"), ("source_sha", "b" * 40)):
         api, web, ci = records()
         api["provider_correlation"][field] = value
-        assert evaluate(api=api, web=web, ci=ci)["status"] == "NOT VERIFIED"
+        assert evaluate(api=api, web=web, ci=ci)["status"] == "BLOCKED"
 
 
 def test_provider_mismatch_or_terminal_failure_is_fail():
     api, web, ci = records()
     web["provider"] = "Wrong provider"
-    assert evaluate(api=api, web=web, ci=ci)["status"] == "FAIL"
+    assert evaluate(api=api, web=web, ci=ci)["status"] == "BLOCKED"
     api, web, ci = records()
     api["terminal_status"] = "failure"
     assert evaluate(api=api, web=web, ci=ci)["status"] == "FAIL"
@@ -313,3 +313,59 @@ def test_api_and_web_identity_fields_are_independently_required():
                 surface, field, result["reasons"]
             )
 
+
+
+def test_api_identity_mismatches_are_blocked_and_never_pass():
+    for field, value in (
+        ("provider", "Wrong API provider"), ("project", "wrong-api-project"),
+        ("environment", "Production"), ("branch", "main"),
+        ("source_sha", "b" * 40), ("surface", "Web"),
+    ):
+        api, web, ci = records()
+        api[field] = value
+        result = evaluate(api=api, web=web, ci=ci)
+        assert result["status"] == "BLOCKED", (field, result)
+        assert result["status"] != "PASS"
+
+
+def test_web_identity_mismatches_are_blocked_and_never_pass():
+    for field, value in (
+        ("provider", "Wrong Web provider"), ("project", "wrong-web-project"),
+        ("environment", "Production"), ("branch", "main"),
+        ("source_sha", "b" * 40), ("surface", "API"),
+    ):
+        api, web, ci = records()
+        web[field] = value
+        result = evaluate(api=api, web=web, ci=ci)
+        assert result["status"] == "BLOCKED", (field, result)
+        assert result["status"] != "PASS"
+
+
+def test_api_web_records_swapped_are_blocked_not_failed_or_passed():
+    api, web, ci = records()
+    result = evaluate(api=web, web=api, ci=ci)
+    assert result["status"] == "BLOCKED"
+    assert result["status"] != "PASS"
+
+
+def test_missing_identity_evidence_remains_not_verified():
+    api, web, ci = records()
+    api.pop("provider")
+    result = evaluate(api=api, web=web, ci=ci)
+    assert result["status"] == "NOT VERIFIED"
+    assert "API provider is missing" in result["reasons"]
+
+
+def test_provider_correlation_candidate_mismatch_is_blocked():
+    api, web, ci = records()
+    api["provider_correlation"]["project"] = "different-project"
+    result = evaluate(api=api, web=web, ci=ci)
+    assert result["status"] == "BLOCKED"
+    assert any("provider correlation project" in reason for reason in result["reasons"])
+
+
+def test_observed_provider_failure_remains_fail_not_blocked():
+    api, web, ci = records()
+    web["terminal_status"] = "failure"
+    result = evaluate(api=api, web=web, ci=ci)
+    assert result["status"] == "FAIL"

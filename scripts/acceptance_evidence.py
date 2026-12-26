@@ -105,11 +105,16 @@ def validate_acceptance_evidence(
     to the same repository/PR/branch/full source SHA/environment.
     """
     missing: list[str] = []
+    identity_mismatches: list[str] = []
     failures: list[str] = []
 
     def need(ok: bool, reason: str) -> None:
         if not ok:
             missing.append(reason)
+
+    def block(ok: bool, reason: str) -> None:
+        if not ok:
+            identity_mismatches.append(reason)
 
     def fail(ok: bool, reason: str) -> None:
         if not ok:
@@ -145,7 +150,7 @@ def validate_acceptance_evidence(
     ci_head = _text(ci, "head_sha")
     need(ci_head is not None and bool(_SHA40.fullmatch(ci_head or "")), "CI full head SHA is missing or invalid")
     if ci_head is not None:
-        need(ci_head == sha, "CI head SHA does not match expected full SHA")
+        block(ci_head == sha, "CI head SHA does not match expected full SHA")
     ci_conclusion = _text(ci, "conclusion")
     need(ci_conclusion is not None, "exact-head CI conclusion is missing")
     if ci_conclusion is not None:
@@ -172,45 +177,45 @@ def validate_acceptance_evidence(
         record_project = _text(record, "project")
         record_surface = _text(record, "surface")
         if record_provider is not None:
-            fail(record_provider == provider, f"{surface} provider does not match expected provider")
+            block(record_provider == provider, f"{surface} provider does not match expected provider")
         if record_project is not None:
-            fail(record_project == project, f"{surface} project does not match expected project")
+            block(record_project == project, f"{surface} project does not match expected project")
         if record_surface is not None:
-            fail(record_surface == surface, f"{surface} surface identity is mismatched")
+            block(record_surface == surface, f"{surface} surface identity is mismatched")
 
         immutable = _text(record, "immutable_url")
         need(_https_url(immutable), f"{surface} immutable HTTPS deployment URL is missing or invalid")
         origin_url = _text(record, "origin_url")
         need(_https_origin(origin_url), f"{surface} canonical origin_url is missing or invalid")
         if origin_url is not None:
-            fail(origin_url == origin, f"{surface} origin_url does not match expected canonical origin")
+            block(origin_url == origin, f"{surface} origin_url does not match expected canonical origin")
         if immutable is not None and _https_url(immutable) and origin_url is not None and _https_origin(origin_url):
             parsed = _parsed_https(immutable)
             immutable_origin = f"https://{parsed.netloc.lower()}"
-            fail(immutable_origin == origin_url, f"{surface} origin_url does not match immutable deployment URL")
+            block(immutable_origin == origin_url, f"{surface} origin_url does not match immutable deployment URL")
 
         environment = _text(record, "environment")
         need(environment is not None, f"{surface} environment is missing")
         if environment is not None:
-            fail(environment == expected_environment, f"{surface} environment does not match expected environment")
+            block(environment == expected_environment, f"{surface} environment does not match expected environment")
         branch = _text(record, "branch")
         need(branch is not None, f"{surface} branch is missing")
         if branch is not None:
-            fail(branch == expected_branch, f"{surface} branch does not match expected branch")
+            block(branch == expected_branch, f"{surface} branch does not match expected branch")
         repository = _text(record, "repository")
         need(repository is not None, f"{surface} repository is missing")
         if repository is not None:
-            fail(repository == expected_repository, f"{surface} repository does not match expected repository")
+            block(repository == expected_repository, f"{surface} repository does not match expected repository")
         pull_request = record.get("pull_request")
         need(isinstance(pull_request, int) and not isinstance(pull_request, bool), f"{surface} PR number is missing")
         if isinstance(pull_request, int) and not isinstance(pull_request, bool):
-            fail(pull_request == expected_pull_request, f"{surface} PR number does not match expected PR")
+            block(pull_request == expected_pull_request, f"{surface} PR number does not match expected PR")
 
         source_sha = _text(record, "source_sha")
         need(source_sha is not None and bool(_SHA40.fullmatch(source_sha or "")),
              f"{surface} full 40-character source SHA is missing or invalid")
         if source_sha is not None and _SHA40.fullmatch(source_sha):
-            fail(source_sha == sha, f"{surface} source SHA does not match expected full SHA")
+            block(source_sha == sha, f"{surface} source SHA does not match expected full SHA")
         state = _text(record, "terminal_status")
         need(state is not None, f"{surface} terminal provider status is missing")
         if state is not None:
@@ -236,8 +241,10 @@ def validate_acceptance_evidence(
                 "source_sha": sha, "surface": surface,
             }
             for key, value in expected.items():
-                need(value is not None and correlation.get(key) == value,
-                     f"{surface} provider correlation {key} is missing or mismatched")
+                if correlation.get(key) is None:
+                    need(False, f"{surface} provider correlation {key} is missing")
+                elif correlation.get(key) != value:
+                    block(False, f"{surface} provider correlation {key} does not match candidate identity")
 
     check_record("API", api, provider=expected_api_provider, project=expected_api_project, origin=expected_api_origin)
     check_record("Web", web, provider=expected_web_provider, project=expected_web_project, origin=expected_web_origin)
@@ -326,5 +333,8 @@ def validate_acceptance_evidence(
                 fail(normalized[key] == value, f"published Web security header {key} does not match expected value")
         fail(set(normalized) == set(expected_headers), "published Web security-header set has unexpected or missing fields")
 
-    reasons = missing + failures
-    return {"status": "FAIL" if failures else ("NOT VERIFIED" if missing else "PASS"), "reasons": reasons}
+    reasons = missing + identity_mismatches + failures
+    status = "FAIL" if failures else (
+        "BLOCKED" if identity_mismatches else ("NOT VERIFIED" if missing else "PASS")
+    )
+    return {"status": status, "reasons": reasons}

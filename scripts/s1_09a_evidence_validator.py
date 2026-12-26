@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""Validate the S1-09A rehearsal evidence template; never runs live checks."""
+"""Validate S1-09A preparation evidence; never runs live checks."""
 import json
+import re
 from pathlib import Path
+from urllib.parse import urlsplit
 
 TEMPLATE = Path(__file__).resolve().parents[1] / "docs/operations/s1-09a-evidence-template.json"
+_SHA40 = re.compile(r"^[0-9a-f]{40}$")
 ACCEPTANCE = {
     "public_api", "authenticated_api", "tenant_a_b_isolation", "cors_access",
     "mobile_390x844", "desktop_1440x900", "trial_14_dynamic_days",
@@ -14,6 +17,24 @@ GATES = {
     "s1_08b_live_lkg_rollback", "s1_09b_live_rehearsal", "live_tenant_a_b",
     "live_authenticated_390_1440", "live_deployment_acceptance",
 }
+IDENTITY_FIELDS = (
+    "surface", "provider", "project", "branch", "immutable_url",
+    "deployment_id", "environment", "commit_sha", "canonical_origin",
+)
+
+
+def _origin(url):
+    if not isinstance(url, str) or not url.strip():
+        return None
+    try:
+        parsed = urlsplit(url)
+        _ = parsed.port
+    except ValueError:
+        return None
+    if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
+            or parsed.password is not None or parsed.query or parsed.fragment):
+        return None
+    return f"https://{parsed.netloc.lower()}"
 
 
 def validate(data):
@@ -27,21 +48,43 @@ def validate(data):
     candidate = data.get("candidate", {})
     if candidate.get("pr") != 568 or candidate.get("branch") != "aiba/plat-02-trial-01":
         errors.append("candidate must identify PR #568 and the authorized parallel branch")
-    sha = candidate.get("head_sha", "")
-    if sha != "REPLACE_WITH_FULL_SHA_AT_REHEARSAL" and (
-        len(sha) != 40 or any(ch not in "0123456789abcdef" for ch in sha)
-    ):
+    candidate_sha = candidate.get("head_sha", "")
+    placeholder = candidate_sha == "REPLACE_WITH_FULL_SHA_AT_REHEARSAL"
+    if not placeholder and (not isinstance(candidate_sha, str) or not _SHA40.fullmatch(candidate_sha)):
         errors.append("candidate head_sha must be a full lowercase SHA-1 or template placeholder")
-    for surface in ("api", "web"):
-        item = data.get(surface, {})
+
+    for key, label in (("api", "API"), ("web", "Web")):
+        item = data.get(key, {})
         state = item.get("identity_status")
-        fields = ("deployment_id", "commit_sha", "canonical_origin")
         if state not in {"UNKNOWN", "VERIFIED"}:
-            errors.append(f"{surface}.identity_status must be UNKNOWN or VERIFIED")
-        if state == "VERIFIED" and not all(item.get(k) for k in fields):
-            errors.append(f"{surface} cannot be VERIFIED without deployment ID, SHA, and origin")
-        if state == "UNKNOWN" and any(item.get(k) for k in fields):
-            errors.append(f"{surface} UNKNOWN identity cannot contain asserted identity fields")
+            errors.append(f"{label} identity_status must be UNKNOWN or VERIFIED")
+            continue
+        if item.get("surface") != label:
+            errors.append(f"{label} surface identity is mismatched")
+        populated = [field for field in IDENTITY_FIELDS if field != "surface" and item.get(field) not in (None, "")]
+        if state == "UNKNOWN":
+            if populated:
+                errors.append(f"{label} UNKNOWN identity cannot contain asserted identity fields")
+            continue
+        missing = [field for field in IDENTITY_FIELDS if not isinstance(item.get(field), str) or not item[field].strip()]
+        if missing:
+            errors.append(f"{label} VERIFIED identity is missing: {', '.join(missing)}")
+            continue
+        if not _SHA40.fullmatch(item["commit_sha"]):
+            errors.append(f"{label} commit_sha must be a full 40-character lowercase SHA")
+        elif placeholder or item["commit_sha"] != candidate_sha:
+            errors.append(f"{label} commit_sha does not match candidate.head_sha")
+        if item["branch"] != candidate.get("branch"):
+            errors.append(f"{label} branch does not match candidate branch")
+        immutable_origin = _origin(item["immutable_url"])
+        canonical_origin = _origin(item["canonical_origin"])
+        if immutable_origin is None:
+            errors.append(f"{label} immutable_url must be an immutable HTTPS deployment URL")
+        if canonical_origin is None or item["canonical_origin"] != canonical_origin:
+            errors.append(f"{label} canonical_origin must be an exact HTTPS origin")
+        if immutable_origin is not None and canonical_origin is not None and immutable_origin != canonical_origin:
+            errors.append(f"{label} canonical_origin does not match immutable_url origin")
+
     acceptance = data.get("acceptance", {})
     if set(acceptance) != ACCEPTANCE:
         errors.append("acceptance matrix is incomplete or has unexpected keys")
