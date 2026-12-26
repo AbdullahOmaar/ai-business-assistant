@@ -28,10 +28,22 @@ export function readWorkspaceHomeCache(storage: StorageLike, uid: string, now = 
 }
 export function writeWorkspaceHomeCache(storage: StorageLike, snapshot: WorkspaceHomeSnapshot): void {
   if (!snapshot.uid || !snapshot.business?.id || !snapshot.businesses.some(item => item.id === snapshot.business.id)) return;
+  const safeBusiness = (business: Business): Business => ({
+    id: business.id,
+    name: business.name,
+    currency_code: business.currency_code,
+    locale: business.locale,
+    timezone: business.timezone,
+  });
   const safeSnapshot: WorkspaceHomeSnapshot = {
-    ...snapshot, businesses: snapshot.businesses.map(item => ({ ...item, role: undefined })),
-    business: { ...snapshot.business, role: undefined }, dashboard: null, businessFeatures: null,
-    tenantIdentity: null, unreadSummaryCount: 0,
+    uid: snapshot.uid,
+    businesses: snapshot.businesses.map(safeBusiness),
+    business: safeBusiness(snapshot.business),
+    dashboard: null,
+    businessFeatures: null,
+    tenantIdentity: null,
+    unreadSummaryCount: 0,
+    savedAt: snapshot.savedAt,
   };
   try { storage.setItem(cacheKey(snapshot.uid), JSON.stringify(safeSnapshot)); }
   catch { /* Quota/private-mode failures must never block the authenticated app. */ }

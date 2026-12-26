@@ -42,3 +42,47 @@ test('never persists owner role, feature entitlements, tenant branding, or finan
   assert.equal(restored?.business.role, undefined); assert.equal(restored?.dashboard, null);
   assert.equal(restored?.businessFeatures, null); assert.equal(restored?.tenantIdentity, null);
 });
+
+
+test('persists only allowlisted cache fields when snapshots carry unexpected token-shaped properties', () => {
+  const store = storage();
+  const unsafeSnapshot = {
+    ...snapshot,
+    idToken: 'root-id-token-marker',
+    refreshToken: 'root-refresh-token-marker',
+    sessionCookie: 'root-session-cookie-marker',
+    businesses: snapshot.businesses.map(item => ({
+      ...item,
+      accessToken: 'nested-business-access-token-marker',
+    })),
+    business: {
+      ...snapshot.business,
+      invitationToken: 'nested-business-invitation-token-marker',
+    },
+  } as unknown as WorkspaceHomeSnapshot;
+
+  writeWorkspaceHomeCache(store, unsafeSnapshot);
+  const raw = [...store.values.values()][0];
+  assert.ok(raw);
+  for (const marker of [
+    'root-id-token-marker',
+    'root-refresh-token-marker',
+    'root-session-cookie-marker',
+    'nested-business-access-token-marker',
+    'nested-business-invitation-token-marker',
+  ]) {
+    assert.ok(!raw.includes(marker), `unexpected sensitive extension field was persisted: ${marker}`);
+  }
+
+  const persisted = JSON.parse(raw) as Record<string, unknown>;
+  assert.deepEqual(Object.keys(persisted).sort(), [
+    'business', 'businessFeatures', 'businesses', 'dashboard',
+    'savedAt', 'tenantIdentity', 'uid', 'unreadSummaryCount',
+  ].sort());
+  const expectedBusinessKeys = ['currency_code', 'id', 'locale', 'name', 'timezone'];
+  assert.deepEqual(Object.keys(persisted.business as object).sort(), expectedBusinessKeys);
+  assert.deepEqual(
+    Object.keys((persisted.businesses as object[])[0]).sort(),
+    expectedBusinessKeys,
+  );
+});
