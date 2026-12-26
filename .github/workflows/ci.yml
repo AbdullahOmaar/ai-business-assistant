@@ -154,7 +154,7 @@ jobs:
                       "tests/test_ci_validation_scope.py",
                       "tests/test_project_knowledge_validator.py",
                       "tests/test_github_actions_slack_failure.py",
-          "tests/test_vercel_ignore_command.py",
+                      "tests/test_vercel_ignore_command.py",
                   }
                   if any(p in ci_meta_paths for p in paths):
                       # These tests validate CI/governance tooling, not application behavior.
