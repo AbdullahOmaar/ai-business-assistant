@@ -3,7 +3,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -186,6 +186,175 @@ def test_assigned_plan_entitlements_are_server_enforced_and_tenant_scoped(plan_a
     assert detail.json()["assignment"]["plan_key"] == "growth"
     assert detail.json()["features"]["hr"]["enabled"] is True
     assert detail.json()["limits"]["ASSISTANT_CHAT"] == 77
+
+
+def test_plan_lifecycle_transition_is_audited_and_idempotent(plan_admin_environment):
+    env = plan_admin_environment
+    client = env["client"]
+    plan = _create_published_plan(client, key="lifecycle-idempotent")
+    assigned = client.post(
+        f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan",
+        json={"plan_id": plan["id"], "status": "active", "reason": "Initial active assignment"},
+    )
+    assert assigned.status_code == 200, assigned.text
+    assignment_id = assigned.json()["assignment_id"]
+    transition = {
+        "plan_id": plan["id"],
+        "status": "paused",
+        "expected_current_assignment_id": assignment_id,
+        "idempotency_key": "pause-alpha-20261225-001",
+        "reason": "Pause tenant access by admin",
+    }
+    first = client.post(
+        f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan", json=transition,
+    )
+    assert first.status_code == 200, first.text
+    assert first.json()["status"] == "paused"
+    with env["factory"]() as session:
+        audit_count = session.scalar(select(func.count(PlatformPlanAuditEvent.id)).where(
+            PlatformPlanAuditEvent.action == "platform.tenant_plan.transitioned",
+            PlatformPlanAuditEvent.target_id == env["alpha_id"],
+        ))
+        audit = session.scalar(select(PlatformPlanAuditEvent).where(
+            PlatformPlanAuditEvent.action == "platform.tenant_plan.transitioned",
+            PlatformPlanAuditEvent.target_id == env["alpha_id"],
+        ))
+        assert audit.details["before_status"] == "active"
+        assert audit.details["after_status"] == "paused"
+        assert audit.reason == "Pause tenant access by admin"
+    replay = client.post(
+        f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan", json=transition,
+    )
+    assert replay.status_code == 200, replay.text
+    assert replay.json() == first.json()
+    with env["factory"]() as session:
+        assert session.scalar(select(func.count(PlatformPlanAuditEvent.id)).where(
+            PlatformPlanAuditEvent.action == "platform.tenant_plan.transitioned",
+            PlatformPlanAuditEvent.target_id == env["alpha_id"],
+        )) == audit_count
+
+
+def test_plan_lifecycle_idempotency_key_is_bound_to_expected_assignment(plan_admin_environment):
+    env = plan_admin_environment
+    client = env["client"]
+    plan = _create_published_plan(client, key="lifecycle-idempotency-binding")
+    assigned = client.post(
+        f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan",
+        json={"plan_id": plan["id"], "status": "active", "reason": "Initial assignment"},
+    )
+    assert assigned.status_code == 200, assigned.text
+    assignment_id = assigned.json()["assignment_id"]
+    transition = {
+        "plan_id": plan["id"],
+        "status": "paused",
+        "expected_current_assignment_id": assignment_id,
+        "idempotency_key": "bound-idempotency-key-001",
+        "reason": "Pause using a guarded lifecycle request",
+    }
+    first = client.post(
+        f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan", json=transition,
+    )
+    assert first.status_code == 200, first.text
+
+    mismatched_replay = {**transition, "expected_current_assignment_id": str(uuid4())}
+    replay = client.post(
+        f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan", json=mismatched_replay,
+    )
+    assert replay.status_code == 409
+    assert "idempotency key was already used" in replay.json()["detail"]
+
+
+def test_plan_lifecycle_rejects_illegal_and_stale_transitions(plan_admin_environment):
+    env = plan_admin_environment
+    client = env["client"]
+    plan = _create_published_plan(client, key="lifecycle-reject")
+    assigned = client.post(
+        f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan",
+        json={"plan_id": plan["id"], "status": "active", "reason": "Initial active assignment"},
+    )
+    assignment_id = assigned.json()["assignment_id"]
+    illegal = client.post(
+        f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan",
+        json={
+            "plan_id": plan["id"], "status": "trialing",
+            "expected_current_assignment_id": assignment_id,
+            "idempotency_key": "illegal-trialing-transition",
+            "reason": "Attempt forbidden transition",
+        },
+    )
+    assert illegal.status_code == 409
+    assert "not allowed" in illegal.json()["detail"]
+
+    paused = client.post(
+        f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan",
+        json={
+            "plan_id": plan["id"], "status": "paused",
+            "expected_current_assignment_id": assignment_id,
+            "idempotency_key": "pause-before-stale-check",
+            "reason": "Pause before stale check",
+        },
+    )
+    assert paused.status_code == 200
+    stale_assignment_id = str(uuid4())
+    stale = client.post(
+        f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan",
+        json={
+            "plan_id": plan["id"], "status": "active",
+            "expected_current_assignment_id": stale_assignment_id,
+            "idempotency_key": "stale-reactivation",
+            "reason": "Attempt stale reactivation",
+        },
+    )
+    assert stale.status_code == 409
+    assert "changed" in stale.json()["detail"]
+
+
+def test_plan_lifecycle_rejects_reactivation_after_trial_expiry(plan_admin_environment):
+    env = plan_admin_environment
+    client = env["client"]
+    plan = _create_published_plan(client, key="lifecycle-expired-trial")
+    assigned = client.post(
+        f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan",
+        json={
+            "plan_id": plan["id"], "status": "trialing",
+            "starts_at": "2026-01-01T00:00:00Z",
+            "reason": "Create historical trial assignment",
+        },
+    )
+    assert assigned.status_code == 200, assigned.text
+    assignment_id = assigned.json()["assignment_id"]
+    with env["factory"]() as session:
+        assignment = session.get(PlatformPlanAssignment, UUID(assignment_id))
+        assignment.status = "paused"
+        session.commit()
+    response = client.post(
+        f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan",
+        json={
+            "plan_id": plan["id"], "status": "active",
+            "expected_current_assignment_id": assignment_id,
+            "idempotency_key": "expired-trial-reactivation",
+            "reason": "Reject expired trial reactivation",
+        },
+    )
+    assert response.status_code == 409
+    assert "expired trial" in response.json()["detail"]
+
+
+def test_same_plan_lifecycle_change_requires_expected_assignment(plan_admin_environment):
+    env = plan_admin_environment
+    client = env["client"]
+    plan = _create_published_plan(client, key="lifecycle-requires-expected")
+    first = client.post(
+        f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan",
+        json={"plan_id": plan["id"], "status": "active", "reason": "Initial assignment"},
+    )
+    assert first.status_code == 200
+    second = client.post(
+        f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan",
+        json={"plan_id": plan["id"], "status": "paused", "reason": "Missing optimistic guard"},
+    )
+    assert second.status_code == 409
+    assert "expected_current_assignment_id" in second.json()["detail"]
 
 
 def test_manual_trial_assignment_uses_same_tenant_override_resolver(plan_admin_environment):
@@ -395,7 +564,10 @@ def test_legacy_owner_rate_limit_cannot_bypass_assigned_plan_or_pause(plan_admin
         monkeypatch.delenv("RATE_LIMIT_ASSISTANT_CHAT_PER_MINUTE", raising=False)
 
     paused = client.post(f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan", json={
-        "plan_id": plan["id"], "status": "paused", "reason": "Pause Alpha plan for lifecycle test",
+        "plan_id": plan["id"], "status": "paused",
+        "expected_current_assignment_id": assigned.json()["assignment_id"],
+        "idempotency_key": "pause-alpha-rate-limit-test",
+        "reason": "Pause Alpha plan for lifecycle test",
     })
     assert paused.status_code == 200, paused.text
     with env["factory"]() as session:
@@ -435,6 +607,49 @@ def test_reassignment_keeps_one_current_assignment_and_audits_every_change(plan_
         assert session.scalar(select(PlatformPlanAuditEvent).where(
             PlatformPlanAuditEvent.action == "platform.tenant_plan.assigned"
         )) is not None
+
+
+def test_trial_assignment_is_one_time_per_tenant(plan_admin_environment):
+    env = plan_admin_environment
+    client = env["client"]
+    plan = _create_published_plan(client, key="one-time-trial")
+    first = client.post(f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan", json={
+        "plan_id": plan["id"], "status": "trialing",
+        "reason": "Start the tenant's only trial",
+    })
+    assert first.status_code == 200, first.text
+
+    paid_assignment = client.post(f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan", json={
+        "plan_id": plan["id"], "status": "active",
+        "expected_current_assignment_id": first.json()["assignment_id"],
+        "idempotency_key": "activate-after-trial-test",
+        "reason": "Move tenant to an explicitly active plan",
+    })
+    assert paid_assignment.status_code == 200, paid_assignment.text
+
+    second = client.post(f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan", json={
+        "plan_id": plan["id"], "status": "trialing",
+        "reason": "Attempt a second tenant trial after the first ended",
+    })
+    assert second.status_code == 409
+    with env["factory"]() as session:
+        assignments = session.scalars(select(PlatformPlanAssignment).where(
+            PlatformPlanAssignment.business_id == UUID(env["alpha_id"])
+        )).all()
+        assert len(assignments) == 1
+        assert assignments[0].status == "active"
+        assert assignments[0].trial_ends_at is not None
+        assert assignments[0].is_current is True
+        assigned_events = session.scalars(select(PlatformPlanAuditEvent).where(
+            PlatformPlanAuditEvent.target_id == env["alpha_id"],
+            PlatformPlanAuditEvent.action == "platform.tenant_plan.assigned",
+        )).all()
+        transitioned_events = session.scalars(select(PlatformPlanAuditEvent).where(
+            PlatformPlanAuditEvent.target_id == env["alpha_id"],
+            PlatformPlanAuditEvent.action == "platform.tenant_plan.transitioned",
+        )).all()
+        assert len(assigned_events) == 1
+        assert len(transitioned_events) == 1
 
 
 def test_trial_assignment_requires_a_future_end_and_expires_from_entitlements(plan_admin_environment):
@@ -620,3 +835,88 @@ def test_whatsapp_admin_limits_are_dynamic_and_isolated_per_copy(plan_admin_envi
         json={"value": 22, "reason": "Synthetic non-admin mutation attempt"},
     )
     assert denied.status_code == 403
+
+
+def test_ten_day_trial_is_rejected_in_plan_configuration():
+    from fastapi import HTTPException
+    from app.platform_plans_api import _validate_maps
+    with pytest.raises(HTTPException) as exc:
+        _validate_maps({}, {"whatsapp.trial_days": 10})
+    assert exc.value.status_code == 422
+
+
+def test_ten_day_trial_is_rejected_for_tenant_override(plan_admin_environment):
+    env = plan_admin_environment
+    response = env["client"].put(
+        f"/api/v1/platform-admin/businesses/{env['alpha_id']}/limit-overrides/whatsapp.trial_days",
+        json={"value": 10, "reason": "Attempt prohibited ten-day trial"},
+    )
+    assert response.status_code == 422
+    assert "10-day trial is prohibited" in response.json()["detail"]
+
+
+def test_trial_resolver_rejects_ten_day_existing_configuration(plan_admin_environment):
+    env = plan_admin_environment
+    with env["factory"]() as session:
+        plan = PlatformPlan(
+            plan_key="legacy-ten-day-trial", version=1, name_ar="تجربة",
+            name_en="Trial", status="published",
+            created_by_subject="synthetic-admin", updated_by_subject="synthetic-admin",
+        )
+        session.add(plan)
+        session.flush()
+        session.add(PlatformPlanLimit(
+            plan_id=plan.id, limit_key="whatsapp.trial_days", limit_value=10,
+        ))
+        session.flush()
+        with pytest.raises(ValueError, match="10-day trial is prohibited"):
+            resolve_trial_days(session, business_id=UUID(env["alpha_id"]), plan_id=plan.id)
+
+
+
+
+def test_approved_lifecycle_transition_matrix_and_expired_terminal_state(plan_admin_environment):
+    env = plan_admin_environment
+    client = env["client"]
+    plan = _create_published_plan(client, key="lifecycle-matrix")
+    assigned = client.post(
+        f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan",
+        json={"plan_id": plan["id"], "status": "trialing", "reason": "Start the approved trial"},
+    )
+    assert assigned.status_code == 200, assigned.text
+    assignment_id = assigned.json()["assignment_id"]
+
+    def transition(status, key):
+        return client.post(
+            f"/api/v1/platform-admin/businesses/{env['alpha_id']}/plan",
+            json={
+                "plan_id": plan["id"], "status": status,
+                "expected_current_assignment_id": assignment_id,
+                "idempotency_key": key,
+                "reason": f"Approved lifecycle transition to {status}",
+            },
+        )
+
+    activated = transition("active", "matrix-trial-active-001")
+    assert activated.status_code == 200, activated.text
+    paused = transition("paused", "matrix-active-paused-002")
+    assert paused.status_code == 200, paused.text
+    resumed = transition("active", "matrix-paused-active-003")
+    assert resumed.status_code == 200, resumed.text
+    expired = transition("expired", "matrix-active-expired-004")
+    assert expired.status_code == 200, expired.text
+    terminal = transition("active", "matrix-expired-active-005")
+    assert terminal.status_code == 409
+    with env["factory"]() as session:
+        row = session.get(PlatformPlanAssignment, UUID(assignment_id))
+        assert row.status == "expired"
+        assert row.is_current is True
+        events = session.scalars(select(PlatformPlanAuditEvent).where(
+            PlatformPlanAuditEvent.action == "platform.tenant_plan.transitioned",
+            PlatformPlanAuditEvent.target_id == env["alpha_id"],
+        )).all()
+        assert len(events) == 4
+        assert [(e.details["before_status"], e.details["after_status"]) for e in events] == [
+            ("trialing", "active"), ("active", "paused"),
+            ("paused", "active"), ("active", "expired"),
+        ]

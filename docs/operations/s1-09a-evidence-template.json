@@ -1,0 +1,85 @@
+{
+  "schema_version": 1,
+  "story": "S1-09A",
+  "mode": "PREPARATION_ONLY",
+  "rehearsal_status": "NOT_RUN",
+  "candidate": {
+    "pr": 568,
+    "branch": "aiba/plat-02-trial-01",
+    "head_sha": "REPLACE_WITH_FULL_SHA_AT_REHEARSAL",
+    "verify_run_id": null,
+    "verify_url": null
+  },
+  "api": {
+    "surface": "API",
+    "provider": null,
+    "project": null,
+    "branch": null,
+    "immutable_url": null,
+    "environment": "UNKNOWN",
+    "deployment_id": null,
+    "commit_sha": null,
+    "canonical_origin": null,
+    "identity_status": "UNKNOWN"
+  },
+  "web": {
+    "surface": "Web",
+    "provider": null,
+    "project": null,
+    "branch": null,
+    "immutable_url": null,
+    "environment": "UNKNOWN",
+    "deployment_id": null,
+    "commit_sha": null,
+    "canonical_origin": null,
+    "identity_status": "UNKNOWN"
+  },
+  "provider_checks": {
+    "cloudflare_pages": "UNKNOWN",
+    "gitguardian": "NOT_RUN",
+    "semaphore": "UNKNOWN",
+    "vercel_sso_identity": "BLOCKED"
+  },
+  "acceptance": {
+    "public_api": "NOT_RUN",
+    "authenticated_api": "NOT_RUN",
+    "tenant_a_b_isolation": "NOT_RUN",
+    "cors_access": "NOT_RUN",
+    "mobile_390x844": "NOT_RUN",
+    "desktop_1440x900": "NOT_RUN",
+    "trial_14_dynamic_days": "NOT_RUN",
+    "whatsapp_service_caps_300_1000_2000": "NOT_RUN",
+    "whatsapp_offer_allowances_10_30_60": "NOT_RUN",
+    "whatsapp_topup_100_490_egp_30_sar": "NOT_RUN",
+    "lkg_rollback_live": "NOT_RUN"
+  },
+  "commercial_invariants": {
+    "trial_days": 14,
+    "whatsapp_service_caps": [
+      300,
+      1000,
+      2000
+    ],
+    "whatsapp_offer_allowances": [
+      10,
+      30,
+      60
+    ],
+    "whatsapp_topup_units": 100,
+    "whatsapp_topup_egp": 490,
+    "whatsapp_topup_sar": 30
+  },
+  "owner_gates": {
+    "s1_08b_live_lkg_rollback": "BLOCKED",
+    "s1_09b_live_rehearsal": "BLOCKED",
+    "live_tenant_a_b": "BLOCKED",
+    "live_authenticated_390_1440": "BLOCKED",
+    "live_deployment_acceptance": "BLOCKED"
+  },
+  "evidence": [],
+  "notes": [
+    "Template only; replace placeholders only with directly observed evidence.",
+    "CI and synthetic tests are not live acceptance.",
+    "No credentials, tokens, secrets, or customer data belong in this file."
+  ]
+}

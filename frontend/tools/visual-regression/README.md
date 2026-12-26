@@ -15,7 +15,12 @@ missed — the suites assert on source text, not on rendered pixels.
   - login, English, mobile 390px
   - login, Arabic, desktop 1440px
 - Each run writes PNGs plus a `manifest.json` (timestamp, viewports,
-  languages) into `runs/<timestamp>/` (or a directory you pass).
+  languages, screenshot sizes and blocked external origins) into
+  `runs/<timestamp>/` (or a directory you pass).
+- Capture fails if the app root is hidden/empty, the page throws an uncaught
+  browser error, the document overflows horizontally, or a screenshot is
+  missing/empty. Browser requests are restricted to the local capture server;
+  external origins are blocked and recorded.
 - `compare.mjs <baseline-dir> <current-dir>` decodes both runs' PNGs
   with a built-in decoder (no extra dependencies) and reports the
   changed-pixel ratio per surface. Defaults: a pixel counts as changed
@@ -27,8 +32,9 @@ missed — the suites assert on source text, not on rendered pixels.
 ```bash
 cd frontend
 npm run build
-npm install --no-save playwright-core   # tooling only; never a runtime dep
-CHROMIUM_PATH=/path/to/chromium node tools/visual-regression/capture.mjs
+npm install --no-save playwright@1.57.0  # tooling only; never a runtime dep
+npx playwright install chromium
+node tools/visual-regression/capture.mjs
 node tools/visual-regression/compare.mjs tools/visual-regression/runs/<old> tools/visual-regression/runs/<new>
 ```
 
@@ -39,9 +45,12 @@ node tools/visual-regression/compare.mjs tools/visual-regression/runs/<old> tool
   depends on the machine's fonts and Chromium build.
 - A `CHANGED` result is a prompt for a human to look at the two PNGs,
   not an automatic failure of the change.
-- This harness is deliberately **not** a CI gate. Wiring browser E2E
-  into CI is a separate, larger program (Phase 2 planning); this tool
-  covers the per-batch manual check the review asked for.
+- CI runs the capture smoke after the exact-candidate production build and
+  uploads the three PNGs plus manifest as a workflow artifact. CI does not
+  compare against a committed pixel baseline: Chromium/font rendering can
+  vary, and a baseline must be reviewed on the same machine/build.
+- The pixel-diff command remains a reviewer-controlled manual comparison;
+  it is not an automatic CI gate.
 
 ## Limits (stated honestly)
 

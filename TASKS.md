@@ -1,3 +1,31 @@
+## CURRENT EXECUTION CHECKPOINT — 2026-12-26 — S1-08A NEEDS REVISION / LKG CI correction
+
+- **PR #568:** Open / Draft / Unmerged; branch `aiba/plat-02-trial-01`; verified prior head `24c6ac069c011c6fca8bd788c526f6d2fe089766`.
+- **Exact-head Verify on prior head:** run [51902345043](https://github.com/AbdullahOmaar/ai-business-assistant/actions/runs/51902345043) COMPLETED / SUCCESS on that exact SHA; all 13/13 jobs succeeded, including `backend-accounting` and `all-checks-passed`. This run predates the LKG correction and does not prove the new tests.
+- **Correction:** artifact [51901657407](https://github.com/AbdullahOmaar/ai-business-assistant/actions/runs/51901657407) proves collection of `tests.test_acceptance_evidence_validator` only. It does not prove LKG validator coverage. At the prior head the LKG implementation was `scripts/lkg_inventory_validator.py`, while `tests/test_lkg_inventory_validator.py` sat outside backend-accounting's `backend/tests` collection root. The earlier S1-08A closure claim is withdrawn.
+- **S1-08A disposition: NEEDS REVISION.** Required correction: canonical direct validator at `scripts/validate_lkg_evidence.py`; negative tests under `backend/tests/` for incomplete evidence, provider identity mismatch, and invalid rollback authorization; verify their exact test names in the resulting exact-head backend pytest artifact.
+- **LKG / rollback:** API and Web LKG remain NOT VERIFIED; rollback NOT AUTHORIZED / NOT RUN. No live rehearsal or provider action is authorized by CI.
+- **ACC / Sprint 0:** remains 0 PASS / 1 FAIL / 5 BLOCKED / 3 NOT RUN; Sprint 0 remains 0/10.
+- **Boundaries:** #563 remains frozen at `365e04dd1816a285bc2064d145c51d02e687231a`; no main write, Ready, merge, deploy, publish, provider setting change, secret access, persistent/production/unknown DB migration, or rollback. Ephemeral CI PostgreSQL only.
+- **Commercial invariants:** dynamic 14-day trial (never 10); WhatsApp service caps 300 / 1,000 / 2,000; offers 10 / 30 / 60; top-up 100 = 490 EGP / 30 SAR.
+
+---
+
+## CURRENT EXECUTION CHECKPOINT — 2026-12-26 — TEN-01 / ACC / LKG evidence
+
+- **PR #568:** Open / Draft / Unmerged; branch `aiba/plat-02-trial-01`; evidence batch is documentation-only.
+- **Pre-batch exact-head Verify:** SHA `382a584a1ccac593ae9eeb949b6ae0a90f87275e`; run [51864122483](https://github.com/AbdullahOmaar/ai-business-assistant/actions/runs/51864122483) COMPLETED/SUCCESS, 13/13 jobs including `backend-accounting`, `authenticated-api-smoke`, `secrets-scan`, and `all-checks-passed`. Backend: 1,742 passed / 2 skipped / 56 warnings. This result applies only to that pre-batch SHA; the documentation checkpoint needs fresh exact-head Verify.
+- **TEN-01:** automated synthetic tenant-isolation coverage slice CLOSED/PASS on the pre-batch CI head. Evidence: `test_synthetic_tenant_a_and_b_cannot_cross_read_or_mutate`, `test_owner_cannot_read_or_mutate_foreign_resource_ids_without_side_effects`, `test_invoice_rejects_customer_and_product_ids_from_another_business`, `test_owner_cannot_cross_read_foreign_customer_statement_reports_or_purchase_orders`, non-member/role matrix, and authenticated PostgreSQL smoke job `160345780757` (two synthetic identities/workspaces, bidirectional workspace denial, cross-tenant invoice/workspace/audit denial). No source test change was needed; existing tests were inspected and exact-head CI evidence verified.
+- **ACC:** aggregate remains 0 PASS / 1 FAIL / 5 BLOCKED / 3 NOT RUN. TEN-01 is a CI-only PASS; it does not promote deployed/live A/B, visual, CSP/CORS, or LKG gates.
+- **LKG / rollback:** API LKG NOT VERIFIED; Web LKG NOT VERIFIED; rollback NOT AUTHORIZED / NOT RUN. Read-only criteria and fill-in audit template recorded in [TEN-01 / ACC / LKG evidence](docs/TEN-01_ACC_LKG_EVIDENCE_2026-12-26.md), alongside the canonical `docs/ROLLBACK_RUNBOOK.md` and `docs/PR563_LIVE_ACCEPTANCE_EXECUTION_CHECKLIST.md`.
+- **New documentation commit:** `d3c0afed3197c27ea05f5bf6a5f83c179e0fc3a5` — added `docs/TEN-01_ACC_LKG_EVIDENCE_2026-12-26.md`. This is not the final batch head because the task ledger update itself follows.
+- **Not verified live:** authenticated 390×844 and 1440×900 screenshots; deployed Tenant A→B / B→A; published CSP/CORS; API/Web LKG; rollback. Cloudflare Pages Build failed (cause UNKNOWN); Semaphore push pipeline FAILURE; GitGuardian PASS as independently reported by Rifaat.
+- **Boundaries:** no #563 change (frozen SHA `365e04dd1816a285bc2064d145c51d02e687231a`); no main write, Ready, merge, manual deploy/publish, provider setting change, secret access, persistent database migration, or rollback. Any migrations in the cited Verify run were confined to disposable GitHub Actions PostgreSQL services.
+- **Commercial invariants unchanged:** dynamic 14-day trial (never 10); service caps 300/1,000/2,000; offers 10/30/60; top-up 100 = 490 EGP / 30 SAR; no unlimited marketing/offer messages or invented payment/pricing.
+- **Next action:** verify the fresh GitHub Actions Verify run on the final documentation checkpoint SHA; do not transfer the pre-batch 13/13 result to a later head.
+
+---
+
 ## CURRENT RELEASE CHECKPOINT — 2026-12-19
 
 - **Current main:** 8ca100e394bdfcecd7991cbe249ce349340cc40a. All writes remain PR-branch-only; no direct push to main.

@@ -58,9 +58,16 @@ def _require_isolated_demo_environment(env: dict[str, str]) -> None:
     if env.get("AIBA_DEPLOYMENT_MODE", "").strip().lower() != "demo":
         raise RuntimeError("Isolated demo bootstrap requires AIBA_DEPLOYMENT_MODE=demo.")
 
+    # DATABASE_URL is the authoritative database target and is always checked
+    # against the exact code-owned allowlist below. Optional duplicated pins are
+    # defense-in-depth only: absent values are not a second source of truth, but
+    # any explicitly configured value must agree exactly.
     configured_host = env.get("AIBA_DEMO_DATABASE_HOST", "").strip().lower().rstrip(".")
     configured_name = env.get("AIBA_DEMO_DATABASE_NAME", "").strip()
-    if configured_host != _DEMO_DATABASE_HOST or configured_name != _DEMO_DATABASE_NAME:
+    if (
+        (configured_host and configured_host != _DEMO_DATABASE_HOST)
+        or (configured_name and configured_name != _DEMO_DATABASE_NAME)
+    ):
         raise RuntimeError("Isolated demo database allowlist does not match the approved Neon database.")
 
     raw_url = env.get("DATABASE_URL", "").strip()

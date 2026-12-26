@@ -28,8 +28,6 @@ def seed_context():
     env = {
         "VERCEL_ENV": "preview",
         "AIBA_DEPLOYMENT_MODE": "demo",
-        "AIBA_DEMO_DATABASE_HOST": HOST,
-        "AIBA_DEMO_DATABASE_NAME": "neondb",
         "DATABASE_URL": f"postgresql+psycopg://synthetic:synthetic@{HOST}/neondb",
         "FIREBASE_PROJECT_ID": "ai-business-assistant-48eb9",
         "DEMO_TENANT_A_EMAIL": EMAIL_A,

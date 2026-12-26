@@ -71,6 +71,10 @@ def wa(monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     fake = FakeWhatsAppProvider(secret=SECRET)
     monkeypatch.setattr(whatsapp_api, "create_provider", lambda: fake)
+    # These tests exercise transport/linking behavior independently of plan
+    # assignment. The fail-closed resolver contract is covered in
+    # test_whatsapp_billing.py.
+    monkeypatch.setattr(whatsapp_api, "resolve_plan_tier", lambda session, business_id: "basic")
     client = TestClient(app)
     try:
         yield client, subject, fake

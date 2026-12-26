@@ -82,3 +82,80 @@ def test_demo_seed_failure_does_not_abort_api_startup(monkeypatch):
     assert app.state.demo_seed_ready is False
     assert app.state.durable_queue_task.done()
     assert app.state.durable_queue_task.exception() is None
+
+
+def test_version_endpoint_uses_only_a_valid_full_provider_sha(monkeypatch):
+    monkeypatch.setenv("VERCEL_GIT_COMMIT_SHA", "ABCDEF0123456789abcdef0123456789abcdef01")
+    monkeypatch.setenv("GITHUB_SHA", "fedcba9876543210fedcba9876543210fedcba98")
+    monkeypatch.setenv("VERCEL_ENV", "production")
+    monkeypatch.setenv("AIBA_DEPLOYMENT_MODE", "demo")
+    response = client.get("/version")
+    assert response.status_code == 200
+    assert response.json()["commit"] == "abcdef012345"
+    assert response.json()["environment"] == "production"
+    assert response.json()["deploymentMode"] == "demo"
+
+
+def test_version_endpoint_does_not_fall_back_from_invalid_preferred_vercel_sha(monkeypatch):
+    monkeypatch.setenv("VERCEL_GIT_COMMIT_SHA", "not-a-full-git-sha")
+    monkeypatch.setenv("GITHUB_SHA", "fedcba9876543210fedcba9876543210fedcba98")
+    response = client.get("/version")
+    assert response.status_code == 200
+    assert response.json()["commit"] == "unknown"
+
+
+def test_health_endpoint_is_liveness_only_without_database_or_identity(monkeypatch):
+    monkeypatch.delattr(app.state, "session_factory", raising=False)
+    monkeypatch.delattr(app.state, "principal_resolver", raising=False)
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+def test_readyz_fails_closed_without_database_session_factory(monkeypatch):
+    monkeypatch.delattr(app.state, "session_factory", raising=False)
+    monkeypatch.setattr(app.state, "principal_resolver", lambda _request: object(), raising=False)
+    response = client.get("/readyz")
+    assert response.status_code == 503
+    assert "PostgreSQL and configured Firebase token verification" in response.json()["detail"]
+
+
+def test_readyz_fails_closed_without_identity_resolver(monkeypatch):
+    class HealthySession:
+        def __enter__(self): return self
+        def __exit__(self, *_args): return False
+        def execute(self, _query): return object()
+    monkeypatch.setattr(app.state, "session_factory", HealthySession, raising=False)
+    monkeypatch.delattr(app.state, "principal_resolver", raising=False)
+    response = client.get("/readyz")
+    assert response.status_code == 503
+    assert "PostgreSQL and configured Firebase token verification" in response.json()["detail"]
+
+
+def test_readyz_returns_sanitized_503_when_database_probe_fails(monkeypatch):
+    class FailingSession:
+        def __enter__(self): return self
+        def __exit__(self, *_args): return False
+        def execute(self, _query): raise RuntimeError("synthetic-private-database-detail")
+    monkeypatch.setattr(app.state, "session_factory", FailingSession, raising=False)
+    monkeypatch.setattr(app.state, "principal_resolver", lambda _request: object(), raising=False)
+    response = client.get("/readyz")
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Database readiness check failed."}
+    assert "synthetic-private-database-detail" not in response.text
+
+
+def test_readyz_reports_ready_only_after_database_probe_and_identity_configuration(monkeypatch):
+    calls = []
+    class HealthySession:
+        def __enter__(self): return self
+        def __exit__(self, *_args): return False
+        def execute(self, _query):
+            calls.append("database-probe")
+            return object()
+    monkeypatch.setattr(app.state, "session_factory", HealthySession, raising=False)
+    monkeypatch.setattr(app.state, "principal_resolver", lambda _request: object(), raising=False)
+    response = client.get("/readyz")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ready"}
+    assert calls == ["database-probe"]

@@ -1,0 +1,139 @@
+{
+  "schema_version": 2,
+  "recorded_date_utc": "2026-12-26",
+  "repository": "AbdullahOmaar/ai-business-assistant",
+  "pull_request": 568,
+  "branch": "aiba/plat-02-trial-01",
+  "candidates": [
+    {
+      "candidate_id": "api-vercel-ready-2026-12-25",
+      "surface": "API",
+      "provider": "Vercel",
+      "project": "ai-business-assistant-api",
+      "deployment_id": "CJHEP35meF3q7QwPjDKsvqEMta7w",
+      "immutable_url": "https://ai-business-assistant-api-git-aiba-pl-f1d6f3-abdullahomarrefaat.vercel.app",
+      "origin_url": "https://ai-business-assistant-api-git-aiba-pl-f1d6f3-abdullahomarrefaat.vercel.app",
+      "environment": "Preview",
+      "branch": null,
+      "source_sha": null,
+      "terminal_status": "SUCCESS",
+      "observed_at": "2026-12-25T17:13:47Z",
+      "evidence": "PR #568 comment 8072002696: Vercel bot displayed Ready and a Preview URL; provider-correlated repository/PR/project/branch/full SHA, prior Owner acceptance, runtime identity, compatibility review, and recovery-target identity are unavailable.",
+      "provider_correlation": null,
+      "owner_acceptance": null,
+      "compatibility_review": null,
+      "recovery_target": null,
+      "runtime": {
+        "origin_url": null,
+        "health_status_code": null,
+        "health_status": null,
+        "ready_status_code": null,
+        "ready_status": null,
+        "version_commit": null
+      },
+      "verdict": "NOT VERIFIED AS LKG"
+    },
+    {
+      "candidate_id": "web-cloudflare-build-failed-2026-12-25",
+      "surface": "Web",
+      "provider": "Cloudflare Pages",
+      "project": "ai-business-assistant-web",
+      "deployment_id": "28d5c5d3-0023-476d-82ba-92e8da1d36be",
+      "immutable_url": null,
+      "origin_url": null,
+      "environment": null,
+      "branch": "aiba/plat-02-trial-01",
+      "source_sha": null,
+      "terminal_status": "FAILURE",
+      "observed_at": "2026-12-25T17:13:44Z",
+      "evidence": "PR #568 comment 8072001925: Pages build failed; provider log/root cause and immutable source identity unavailable.",
+      "provider_correlation": null,
+      "owner_acceptance": null,
+      "compatibility_review": null,
+      "recovery_target": null,
+      "runtime": {
+        "origin_url": null,
+        "http_status_code": null,
+        "build_fingerprint": null
+      },
+      "verdict": "NOT VERIFIED AS LKG"
+    },
+    {
+      "candidate_id": "web-vercel-quota-failure-2026-12-25",
+      "surface": "Web",
+      "provider": "Vercel",
+      "project": "ai-business-assistant-web",
+      "deployment_id": null,
+      "immutable_url": null,
+      "origin_url": null,
+      "environment": "Preview",
+      "branch": "aiba/plat-02-trial-01",
+      "source_sha": null,
+      "terminal_status": "FAILURE",
+      "observed_at": "2026-12-25T17:13:45Z",
+      "evidence": "PR #568 comment 8072002287: deployment rejected by api-deployments-free-per-day; no deployment identity supplied.",
+      "provider_correlation": null,
+      "owner_acceptance": null,
+      "compatibility_review": null,
+      "recovery_target": null,
+      "runtime": {
+        "origin_url": null,
+        "http_status_code": null,
+        "build_fingerprint": null
+      },
+      "verdict": "NOT VERIFIED AS LKG"
+    },
+    {
+      "candidate_id": "api-vercel-quota-failure-2026-12-25",
+      "surface": "API",
+      "provider": "Vercel",
+      "project": "ai-business-assistant-api",
+      "deployment_id": null,
+      "immutable_url": null,
+      "origin_url": null,
+      "environment": "Preview",
+      "branch": "aiba/plat-02-trial-01",
+      "source_sha": null,
+      "terminal_status": "FAILURE",
+      "observed_at": "2026-12-25T17:14:04Z",
+      "evidence": "PR #568 comment 8072008405: deployment rejected by api-deployments-free-per-day; no deployment identity supplied.",
+      "provider_correlation": null,
+      "owner_acceptance": null,
+      "compatibility_review": null,
+      "recovery_target": null,
+      "runtime": {
+        "origin_url": null,
+        "health_status_code": null,
+        "health_status": null,
+        "ready_status_code": null,
+        "ready_status": null,
+        "version_commit": null
+      },
+      "verdict": "NOT VERIFIED AS LKG"
+    }
+  ],
+  "recovery_targets": [],
+  "surface_verdicts": {
+    "API": "NOT VERIFIED AS LKG",
+    "Web": "NOT VERIFIED AS LKG"
+  },
+  "decision": "STOP",
+  "stop_policy": {
+    "provider_failure": "STOP",
+    "identity_mismatch": "STOP",
+    "incompatible_database": "STOP",
+    "missing_recovery_target": "STOP",
+    "unknown_evidence": "STOP",
+    "missing_owner_approval": "STOP",
+    "missing_read_access": "STOP"
+  },
+  "rollback_authorization": "NOT AUTHORIZED",
+  "rollback_authority": {
+    "approval_required": true,
+    "approver": "OWNER_OR_BOSS",
+    "manager_role_grants_authority": false,
+    "scope": "ONE_EXACT_SURFACE_TARGET_ACTION",
+    "database_restore_or_downgrade": "PROHIBITED"
+  },
+  "live_rehearsal": "NOT RUN"
+}

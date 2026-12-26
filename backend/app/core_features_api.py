@@ -39,7 +39,7 @@ from app.models import (
     SalesReturn,
 )
 from app.rate_limit import rate_limit
-from app.platform_plan_resolution import resolve_trial_days
+from app.platform_plan_resolution import active_plan_assignment, current_plan_assignment, resolve_trial_days
 from app.whatsapp_billing import trial_end_at
 from app.security import (
     AuthenticatedPrincipal,
@@ -830,6 +830,56 @@ def activate_business_session(business_id: UUID, session: Session = Depends(get_
         raise
     return {**_serialize_business(item), "role": membership.role.value}
 
+
+
+
+@router.get("/businesses/{business_id}/plan-state")
+def get_business_plan_state(
+    business_id: UUID,
+    session: Session = Depends(get_session),
+    principal: AuthenticatedPrincipal = Depends(get_principal),
+):
+    """Read the current tenant plan/trial snapshot without materializing transitions."""
+    try:
+        _authorize(session, principal, business_id)
+    except AuthorizationError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    business = session.scalars(select(Business).where(
+        Business.id == business_id, Business.is_active.is_(True),
+    )).one_or_none()
+    if business is None:
+        raise HTTPException(status_code=404, detail="Business not found")
+
+    now = datetime.now(UTC)
+    assignment = current_plan_assignment(session, business_id=business_id)
+    effective = active_plan_assignment(session, business_id=business_id) is not None
+    if assignment is None:
+        return {
+            "business_id": str(business_id),
+            "assignment": None,
+            "evaluated_at": now.isoformat(),
+        }
+
+    remaining_seconds = None
+    if assignment.status == "trialing" and assignment.trial_ends_at is not None:
+        trial_end = assignment.trial_ends_at
+        if trial_end.tzinfo is None:
+            trial_end = trial_end.replace(tzinfo=UTC)
+        remaining_seconds = max(0, int((trial_end - now).total_seconds()))
+
+    return {
+        "business_id": str(business_id),
+        "assignment": {
+            "id": str(assignment.id),
+            "status": assignment.status,
+            "is_effective": effective,
+            "starts_at": assignment.starts_at.isoformat(),
+            "ends_at": assignment.ends_at.isoformat() if assignment.ends_at else None,
+            "trial_ends_at": assignment.trial_ends_at.isoformat() if assignment.trial_ends_at else None,
+            "trial_remaining_seconds": remaining_seconds,
+        },
+        "evaluated_at": now.isoformat(),
+    }
 
 @router.get("/businesses/{business_id}/features")
 def get_business_features(business_id: UUID, session: Session = Depends(get_session),

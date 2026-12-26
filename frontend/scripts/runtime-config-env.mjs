@@ -31,6 +31,12 @@ const FIREBASE_ENV = {
   projectId: 'AIBA_RUNTIME_FIREBASE_PROJECT_ID',
   appId: 'AIBA_RUNTIME_FIREBASE_APP_ID',
 };
+function isPlaceholderRuntimeValue(raw) {
+  const value = String(raw ?? '').trim();
+  if (!value) return false;
+  return /(^|[._/:\\-])(?:your|placeholder|replace[-_ ]?me|change[-_ ]?me|changeme|todo|undefined|null)(?=$|[._/:\\-])/i.test(value);
+}
+
 const EMPTY_RUNTIME_CONFIG = {
   apiBaseUrl: '',
   firebase: { apiKey: '', authDomain: '', projectId: '', appId: '' },
@@ -102,6 +108,16 @@ export function createRuntimeConfigFromEnv(env = {}) {
   }
   if (mode === 'development' && !String(env.AIBA_RUNTIME_API_BASE_URL ?? '').trim() &&
       Object.values(FIREBASE_ENV).every(key => !String(env[key] ?? '').trim())) return EMPTY_RUNTIME_CONFIG;
+  if (mode !== 'development') {
+    const hostedValues = [
+      ['AIBA_RUNTIME_API_BASE_URL', env.AIBA_RUNTIME_API_BASE_URL],
+      ...Object.entries(FIREBASE_ENV).map(([field, key]) => [key, env[key]]),
+    ];
+    const placeholder = hostedValues.find(([, value]) => isPlaceholderRuntimeValue(value));
+    if (placeholder) {
+      throw new Error(`${placeholder[0]} contains a placeholder value; refusing hosted runtime configuration.`);
+    }
+  }
   const firebase = Object.fromEntries(Object.entries(FIREBASE_ENV)
     .map(([field, key]) => [field, String(env[key] ?? '').trim()]));
   const apiValue = String(env.AIBA_RUNTIME_API_BASE_URL ?? '').trim();

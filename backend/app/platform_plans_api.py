@@ -91,6 +91,8 @@ class PlanAssignmentInput(BaseModel):
     ends_at: datetime | None = None
     trial_ends_at: datetime | None = None
     reason: str = Field(min_length=3, max_length=500)
+    expected_current_assignment_id: UUID | None = None
+    idempotency_key: str | None = Field(default=None, min_length=8, max_length=160, pattern=r"^[A-Za-z0-9._:-]+$")
 
 
 class FeatureOverrideInput(BaseModel):
@@ -118,6 +120,14 @@ def _business_or_404(session: Session, business_id: UUID) -> Business:
     return business
 
 
+def _as_utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
 def _validate_maps(features: dict[str, bool], limits: dict[str, int]) -> None:
     unknown_features = sorted(set(features) - set(FEATURE_DEFAULTS))
     if unknown_features:
@@ -127,6 +137,8 @@ def _validate_maps(features: dict[str, bool], limits: dict[str, int]) -> None:
         raise HTTPException(status_code=422, detail="The plan contains an unsupported usage-limit key.")
     if any(not isinstance(value, int) or isinstance(value, bool) or value < 1 or value > 1_000_000 for value in limits.values()):
         raise HTTPException(status_code=422, detail="Usage limits must be positive integers within the supported range.")
+    if limits.get("whatsapp.trial_days") == 10:
+        raise HTTPException(status_code=422, detail="A 10-day trial is prohibited; configure a different positive duration.")
 
 
 def _audit(
@@ -393,11 +405,13 @@ def assign_platform_plan(
     session: Session = Depends(get_session),
     principal: AuthenticatedPrincipal = Depends(get_principal),
 ) -> dict:
+    """Assign a new plan or perform an optimistic, idempotent lifecycle transition."""
     _require_write(request, principal)
     _business_or_404(session, business_id)
     plan = session.get(PlatformPlan, body.plan_id)
     if plan is None or plan.status != "published":
         raise HTTPException(status_code=422, detail="Only a published plan version can be assigned.")
+
     now = datetime.now(UTC)
     starts_at = body.starts_at or now
     if starts_at.tzinfo is None:
@@ -427,11 +441,113 @@ def assign_platform_plan(
     if trial_ends_at is not None and ends_at is not None and trial_ends_at > ends_at:
         raise HTTPException(status_code=422, detail="The trial end cannot be later than the assignment end.")
 
-    # Serialize replacement on the tenant row; the partial unique index is the final concurrency guard.
+    # Serialize both transitions and replacements per tenant.
     session.scalar(select(Business.id).where(Business.id == business_id).with_for_update())
-    previous = current_plan_assignment(session, business_id=business_id)
-    if previous is not None:
-        previous.is_current = False
+    current = session.scalar(
+        select(PlatformPlanAssignment)
+        .where(
+            PlatformPlanAssignment.business_id == business_id,
+            PlatformPlanAssignment.is_current.is_(True),
+        )
+        .with_for_update()
+    )
+
+    if body.expected_current_assignment_id is not None:
+        if not body.idempotency_key:
+            raise HTTPException(status_code=422, detail="Lifecycle transitions require an idempotency key.")
+        # The tenant row lock serializes requests. Replays return the original
+        # response and never append a second audit event.
+        prior_events = session.scalars(
+            select(PlatformPlanAuditEvent).where(
+                PlatformPlanAuditEvent.action == "platform.tenant_plan.transitioned",
+                PlatformPlanAuditEvent.target_type == "business",
+                PlatformPlanAuditEvent.target_id == str(business_id),
+            ).order_by(PlatformPlanAuditEvent.created_at.desc())
+        ).all()
+        for event in prior_events:
+            if event.details.get("idempotency_key") == body.idempotency_key:
+                if (event.details.get("request_status") != body.status
+                        or event.details.get("request_plan_id") != str(plan.id)
+                        or event.details.get(
+                            "request_expected_assignment_id", event.details.get("assignment_id")
+                        ) != str(body.expected_current_assignment_id)):
+                    raise HTTPException(status_code=409, detail="The idempotency key was already used for a different lifecycle request.")
+                return event.details["response"]
+
+        if current is None or current.id != body.expected_current_assignment_id:
+            raise HTTPException(status_code=409, detail="The current plan assignment changed; refresh before retrying.")
+        if current.plan_id != plan.id:
+            raise HTTPException(status_code=409, detail="A lifecycle transition cannot change the assigned plan version.")
+        allowed_transitions = {
+            "trialing": {"active", "paused", "expired"},
+            "active": {"paused", "expired"},
+            "paused": {"active", "expired"},
+            "expired": set(),
+        }
+        if body.status not in allowed_transitions[current.status]:
+            raise HTTPException(status_code=409, detail="The requested plan lifecycle transition is not allowed.")
+        if body.status == "active":
+            ends_at_utc = _as_utc(current.ends_at)
+            trial_ends_at_utc = _as_utc(current.trial_ends_at)
+            if ends_at_utc is not None and ends_at_utc <= now:
+                raise HTTPException(status_code=409, detail="An expired assignment cannot be reactivated.")
+            if trial_ends_at_utc is not None and trial_ends_at_utc <= now:
+                raise HTTPException(status_code=409, detail="An expired trial cannot be reactivated.")
+        previous_status = current.status
+        current.status = body.status
+        current.reason = body.reason.strip()
+        response = {
+            "assignment_id": str(current.id),
+            "business_id": str(business_id),
+            "plan_id": str(plan.id),
+            "plan_key": plan.plan_key,
+            "plan_version": plan.version,
+            "status": current.status,
+            "starts_at": current.starts_at.isoformat(),
+            "ends_at": current.ends_at.isoformat() if current.ends_at else None,
+            "trial_ends_at": current.trial_ends_at.isoformat() if current.trial_ends_at else None,
+            "is_current": current.is_current,
+        }
+        _audit(
+            session, actor=principal.subject, action="platform.tenant_plan.transitioned",
+            target_type="business", target_id=str(business_id), reason=body.reason,
+            details={
+                "assignment_id": str(current.id),
+                "idempotency_key": body.idempotency_key,
+                "request_status": body.status,
+                "request_plan_id": str(plan.id),
+                "request_expected_assignment_id": str(body.expected_current_assignment_id),
+                "before_status": previous_status,
+                "after_status": current.status,
+                "response": response,
+            },
+        )
+        _commit(session)
+        return response
+
+    if current is not None and current.plan_id == plan.id and current.status != "expired":
+        raise HTTPException(
+            status_code=409,
+            detail="An existing plan assignment requires expected_current_assignment_id for lifecycle changes.",
+        )
+
+    if body.status == "trialing":
+        prior_trial = session.scalar(
+            select(PlatformPlanAssignment.id)
+            .where(
+                PlatformPlanAssignment.business_id == business_id,
+                PlatformPlanAssignment.trial_ends_at.is_not(None),
+            )
+            .limit(1)
+        )
+        if prior_trial is not None:
+            raise HTTPException(
+                status_code=409,
+                detail="This workspace has already used its trial; a second trial assignment is not allowed.",
+            )
+
+    if current is not None:
+        current.is_current = False
         session.flush()
     assignment = PlatformPlanAssignment(
         business_id=business_id,
@@ -446,11 +562,15 @@ def assign_platform_plan(
     )
     session.add(assignment)
     session.flush()
-    _audit(session, actor=principal.subject, action="platform.tenant_plan.assigned",
-           target_type="business", target_id=str(business_id), reason=body.reason,
-           details={"assignment_id": str(assignment.id), "plan_id": str(plan.id),
-                    "plan_key": plan.plan_key, "version": plan.version, "status": body.status,
-                    "trial_days": effective_trial_days})
+    _audit(
+        session, actor=principal.subject, action="platform.tenant_plan.assigned",
+        target_type="business", target_id=str(business_id), reason=body.reason,
+        details={
+            "assignment_id": str(assignment.id), "plan_id": str(plan.id),
+            "plan_key": plan.plan_key, "version": plan.version, "status": body.status,
+            "trial_days": effective_trial_days,
+        },
+    )
     _commit(session)
     return {
         "assignment_id": str(assignment.id),
@@ -558,6 +678,8 @@ def set_platform_tenant_limit_override(
     _business_or_404(session, business_id)
     if limit_key not in LIMIT_KEYS:
         raise HTTPException(status_code=404, detail="Usage-limit key not found.")
+    if limit_key == "whatsapp.trial_days" and body.value == 10:
+        raise HTTPException(status_code=422, detail="A 10-day trial is prohibited; configure a different positive duration.")
     row = session.scalar(select(PlatformTenantLimitOverride).where(
         PlatformTenantLimitOverride.business_id == business_id,
         PlatformTenantLimitOverride.limit_key == limit_key,

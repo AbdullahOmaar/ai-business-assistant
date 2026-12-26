@@ -74,7 +74,7 @@ mkdirSync(outDir, { recursive: true });
 const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM_PATH || undefined,
 });
-const manifest = { capturedAt: new Date().toISOString(), base, surfaces: [] };
+const manifest = { capturedAt: new Date().toISOString(), base, networkPolicy: 'same-origin only; external requests are blocked', surfaces: [] };
 try {
   for (const surface of SURFACES) {
     const context = await browser.newContext({ viewport: surface.viewport });
@@ -82,13 +82,62 @@ try {
       await context.addInitScript(() => localStorage.setItem('aba-language', 'en'));
     }
     const page = await context.newPage();
+    const blockedExternalOrigins = new Set();
+    const pageErrors = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+    await page.route('**/*', async (route) => {
+      const requested = new URL(route.request().url());
+      if (requested.origin !== base && !['data:', 'blob:'].includes(requested.protocol)) {
+        blockedExternalOrigins.add(requested.origin);
+        await route.abort();
+        return;
+      }
+      await route.continue();
+    });
     await page.goto(base + '/', { waitUntil: 'networkidle' });
+    await page.locator('aba-root').waitFor({ state: 'visible', timeout: 15000 });
     await page.waitForTimeout(750);
+    const rendered = await page.evaluate(() => {
+      const root = document.querySelector('aba-root');
+      const visibleDescendant = root && [...root.querySelectorAll('*')].some((element) => {
+        const style = window.getComputedStyle(element);
+        return style.display !== 'none'
+          && style.visibility !== 'hidden'
+          && element.getClientRects().length > 0;
+      });
+      return {
+        rootVisible: Boolean(root && visibleDescendant),
+        textLength: (root?.innerText ?? '').trim().length,
+        viewportWidth: window.innerWidth,
+        documentWidth: Math.max(
+          document.documentElement.scrollWidth,
+          document.body?.scrollWidth ?? 0,
+        ),
+      };
+    });
+    if (!rendered.rootVisible || rendered.textLength < 8) {
+      throw new Error(`Rendered app is empty or hidden on ${surface.name}: ${JSON.stringify(rendered)}`);
+    }
+    if (rendered.documentWidth > rendered.viewportWidth + 1) {
+      throw new Error(`Horizontal overflow on ${surface.name}: ${rendered.documentWidth}px > ${rendered.viewportWidth}px`);
+    }
+    if (pageErrors.length) {
+      throw new Error(`Uncaught browser errors on ${surface.name}: ${pageErrors.join(' | ')}`);
+    }
     const file = surface.name + '.png';
-    await page.screenshot({ path: join(outDir, file) });
-    manifest.surfaces.push({ ...surface, file });
+    const screenshot = await page.screenshot({ path: join(outDir, file), animations: 'disabled' });
+    if (screenshot.byteLength < 1000) {
+      throw new Error(`Screenshot artifact is unexpectedly small on ${surface.name}.`);
+    }
+    manifest.surfaces.push({
+      ...surface,
+      file,
+      screenshotBytes: screenshot.byteLength,
+      renderedTextLength: rendered.textLength,
+      blockedExternalOrigins: [...blockedExternalOrigins].sort(),
+    });
     await context.close();
-    console.log('captured', file);
+    console.log('visual smoke PASS', file, JSON.stringify(rendered));
   }
 } finally {
   await browser.close();

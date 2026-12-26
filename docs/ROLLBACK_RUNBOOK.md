@@ -23,50 +23,53 @@ Do not roll back on a hunch. The smoke verdict and Sentry are the
 evidence; a single transient connection drop is not — the smoke
 script retries transport failures before it fails.
 
-## Who decides, who runs it
+## Rollback authority — explicit Owner/Boss approval only
 
-- **Decision:** the manager. The person on call executes; the manager
-  is notified the moment the decision is taken.
-- **Notify:** `#ops-room` (coordination floor) and `#ci-alerts`, plus
-  the manager directly. One message, this shape:
+A manager, incident commander, on-call operator, release manager, or provider
+dashboard role does **not** grant rollback authority. Notification, incident
+severity, a failed smoke check, a green CI run, or a previously successful
+rollback does not grant it either.
 
-  > Rollback: <project> <release> → <previous release>. Reason:
-  > <smoke FAIL / Sentry spike / wrong release>. Decided by <name>
-  > at <time>. Verification after: <smoke result>.
+No Vercel Fast Path, instant rollback, revert-merge PR, grouped deployment
+revert, provider API call, or other state-changing recovery path is pre-approved
+by this runbook. This document is preparation and policy only.
 
-- A rollback is recorded in `docs/RELEASE_EVIDENCE_REGISTER.md` the
-  same day, with what was rolled back, why, and the smoke result
-  after it.
+Before any provider-side rollback, obtain a separate, explicit, one-time
+authorization from the Owner or Boss. The approval must identify all of:
 
-## Deploy rollback — two paths
+- the exact affected surface (API or Web);
+- the exact current deployment identity;
+- the exact target deployment ID and immutable URL;
+- the single exact action authorized; and
+- the incident/evidence reference and approval timestamp.
 
-**Fast path — Vercel instant rollback.** Revert the deployment to
-the previous production deployment in the Vercel dashboard. Use this
-when production is broken now. It is the fastest way back to a known
-good state, but it leaves main ahead of production — so it must be
-followed by the repo path the same day.
+Authorization for one surface, target, and action grants no authority for any
+other surface, target, database operation, repeated attempt, or future action.
+If approval is absent, ambiguous, stale, or does not match the proposed action,
+**STOP**. A manager may coordinate and notify, but cannot substitute for the
+required Owner/Boss authorization. Execution and post-action verification may
+occur only after that separate authorization and under its exact scope.
 
-**Repo path — revert-merge PR.** `git revert <merge-commit>` of the
-faulty merge, opened as a PR and merged through QA like any other
-change (PASS + green CI). Grouped deploys roll back as a group: revert
-the whole group, never one part of it. After either path, main and
-production must agree again — that is what the smoke script verifies.
+## Database migration recovery — forward-only
 
-## Migration rollback — the rule that makes code rollback safe
+Persistent database recovery is **forward-only** and follows
+`docs/ROLLBACK_FORWARD_ONLY.md`. An application rollback never authorizes
+a schema downgrade. Never run `alembic downgrade`, a down/reverse migration,
+destructive inverse SQL, restore-overwrite, or manual migration-history edits
+against a persistent, shared, production, or unidentified database.
 
-A code rollback **never** needs a schema rollback: migrations are
-additive-only by policy (`docs/MIGRATION_POLICY.md` — expand first,
-deploy, contract in a later release). The old code runs correctly
-against the new schema.
-
-Downgrade a migration (`alembic downgrade <previous>`) only when the
-migration itself is the fault — for example a bad index blocking
-writes — and only after confirming no data is lost by the downgrade.
-Never downgrade a migration that changed data semantics, and never
-downgrade from CI: the downgrade runs from the Vercel build
-environment, where `DATABASE_URL` lives. Every migration ships with
-its downgrade script and a rollback note saying what breaks if it is
-downgraded; a migration without one is not merged.
+- Reproduce migration and compatibility issues only against disposable CI
+  PostgreSQL with synthetic fixtures. CI migration jobs must use only their
+  job-owned ephemeral PostgreSQL service; they must not inherit or target a
+  persistent `DATABASE_URL`.
+- Correct incompatibilities through a reviewed additive, backward-compatible
+  forward migration or application fix, preserving existing records and audit
+  history. Verify old/new application compatibility where required.
+- A migration applied to a persistent environment is not reversed as part of
+  application rollback. Any persistent migration or recovery action requires
+  its own explicit owner authorization and a separately reviewed procedure.
+- Do not run migrations from a hosting build environment or use a provider's
+  build-time database connection as a recovery mechanism.
 
 ## Verification after a rollback
 

@@ -196,10 +196,20 @@ async def close_runtime() -> None:
 @app.get("/version", tags=["health"])
 def version_info() -> dict[str, str]:
     """Expose non-sensitive release metadata so the UI can detect stale API deployments."""
-    commit = os.getenv("VERCEL_GIT_COMMIT_SHA", "").strip() or os.getenv("GITHUB_SHA", "").strip() or "unknown"
+    # A 12-character fingerprint is meaningful only when derived from a
+    # complete Git SHA. Prefer Vercel's immutable build identity; use the
+    # GitHub Actions value only when Vercel did not provide one.
+    candidate_sha = os.getenv("VERCEL_GIT_COMMIT_SHA", "").strip()
+    if not candidate_sha:
+        candidate_sha = os.getenv("GITHUB_SHA", "").strip()
+    is_full_git_sha = (
+        len(candidate_sha) == 40
+        and all(character in "0123456789abcdefABCDEF" for character in candidate_sha)
+    )
+    commit = candidate_sha[:12].lower() if is_full_git_sha else "unknown"
     return {
         "version": app.version,
-        "commit": commit[:12],
+        "commit": commit,
         # Keep provider environment separate from the explicit app mode:
         # a Vercel Production deployment can host an isolated internal demo.
         "environment": os.getenv("VERCEL_ENV", "unknown"),

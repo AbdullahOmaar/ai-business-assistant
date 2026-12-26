@@ -277,7 +277,9 @@ const WORKSPACE_RECORD_PAGE_SIZE = 100;
               <aba-mobile-app-header
                 [language]="language"
                 [appVersion]="appVersion"
-                [workspaceName]="business.name"
+                [workspaceName]="tenantWorkspaceName"
+                [brandMark]="tenantMarkText"
+                [showPlatformName]="tenantIdentity?.show_platform_name ?? true"
                 [businesses]="businesses"
                 [selectedBusinessId]="selectedBusinessId"
                 [pageTitle]="pageTitle"
@@ -2143,6 +2145,14 @@ export class AppComponent implements OnInit, OnDestroy {
 
   get tenantTheme(): TenantIdentityProfile['theme_preset'] {
     return this.tenantIdentity?.theme_preset || 'modern-hybrid';
+  }
+
+  get tenantWorkspaceName(): string {
+    const profile = this.tenantIdentity;
+    const localized = this.language === 'ar'
+      ? (profile?.display_name_ar || profile?.display_name_en)
+      : (profile?.display_name_en || profile?.display_name_ar);
+    return localized?.trim() || this.business?.name || '';
   }
 
   get tenantDisplayName(): string {

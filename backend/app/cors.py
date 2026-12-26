@@ -50,10 +50,17 @@ def _development_origins() -> list[str]:
         value = item.strip()
         if not value:
             continue
-        parsed = urlsplit(value)
-        if (parsed.scheme not in ("http", "https") or not parsed.hostname
+        try:
+            parsed = urlsplit(value)
+            # Accessing .port validates numeric syntax and the legal TCP range.
+            _ = parsed.port
+        except ValueError as exc:
+            raise ValueError("Development CORS values must be exact origins.") from exc
+        if ("*" in value or parsed.scheme not in ("http", "https") or not parsed.hostname
+            or parsed.username is not None or parsed.password is not None
+            or parsed.netloc.endswith(":")
             or parsed.path not in ("", "/") or parsed.query or parsed.fragment):
-            raise ValueError("Development CORS values must be exact origins.")
+            raise ValueError("Development CORS values must be exact origins without wildcards or credentials.")
         if parsed.scheme == "http" and parsed.hostname not in ("localhost", "127.0.0.1", "::1"):
             raise ValueError("Non-local development origins must use HTTPS.")
         values.append(f"{parsed.scheme}://{parsed.netloc}")

@@ -320,6 +320,10 @@ jobs:
         run: |
           python scripts/validate_project_knowledge.py
           python -m unittest discover -s tests -p 'test_project_knowledge_validator.py' -v
+          python scripts/lkg_inventory_validator.py
+          python -m unittest discover -s tests -p 'test_lkg_inventory_validator.py' -v
+          python scripts/s1_09a_evidence_validator.py
+          python -m unittest discover -s backend/tests -p 'test_s1_09a_evidence_validator.py' -v
           python -m unittest discover -s tests -p 'test_github_actions_slack_failure.py' -v
           python -m unittest discover -s tests -p 'test_ci_validation_scope.py' -v
 
@@ -519,8 +523,9 @@ jobs:
     name: frontend-production-build
     needs: [detect-changes]
     if: needs.detect-changes.outputs.frontend_build == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # Playwright 1.57.0 Chromium is not supported on ubuntu-26.04 yet.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -541,6 +546,21 @@ jobs:
       - name: Compile production frontend
         working-directory: frontend
         run: npx ng build
+      - name: Install ephemeral Playwright Chromium tooling
+        working-directory: frontend
+        run: |
+          npm install --no-save --package-lock=false playwright@1.57.0
+          npx playwright install --with-deps chromium
+      - name: Capture rendered visual smoke surfaces
+        working-directory: frontend
+        run: node tools/visual-regression/capture.mjs "tools/visual-regression/runs/ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+      - name: Upload visual smoke screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: visual-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+          path: frontend/tools/visual-regression/runs/ci-${{ github.run_id }}-${{ github.run_attempt }}/
+          if-no-files-found: ignore
 
   frontend-dependency-audit:
     name: frontend-dependency-audit

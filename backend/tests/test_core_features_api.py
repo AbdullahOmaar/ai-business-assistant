@@ -142,6 +142,56 @@ def test_create_workspace_assigns_creator_as_owner(configured_client):
         assert audit.details["trial_days"] == 14
 
 
+
+
+@pytest.mark.new_tenant
+def test_workspace_plan_state_is_read_only_and_reports_dynamic_trial_remaining(configured_client):
+    created = configured_client.post("/api/v1/businesses", json={
+        "name": "Read-only Trial State", "currency_code": "EGP"
+    })
+    assert created.status_code == 201, created.text
+    business_id = created.json()["id"]
+
+    with app.state.session_factory() as session:
+        assignment_before = session.scalar(select(PlatformPlanAssignment).where(
+            PlatformPlanAssignment.business_id == UUID(business_id),
+            PlatformPlanAssignment.is_current.is_(True),
+        ))
+        assert assignment_before is not None
+        assignment_id = assignment_before.id
+        trial_end_before = assignment_before.trial_ends_at
+        audit_count_before = session.scalar(select(func.count(PlatformPlanAuditEvent.id)))
+
+    response = configured_client.get(f"/api/v1/businesses/{business_id}/plan-state")
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["business_id"] == business_id
+    assert payload["assignment"]["id"] == str(assignment_id)
+    assert payload["assignment"]["status"] == "trialing"
+    assert payload["assignment"]["is_effective"] is True
+    assert payload["assignment"]["trial_ends_at"] == trial_end_before.isoformat()
+    assert 0 < payload["assignment"]["trial_remaining_seconds"] <= 14 * 24 * 60 * 60
+    assert payload["evaluated_at"]
+
+    with app.state.session_factory() as session:
+        assignment_after = session.get(PlatformPlanAssignment, assignment_id)
+        audit_count_after = session.scalar(select(func.count(PlatformPlanAuditEvent.id)))
+        assert assignment_after.status == "trialing"
+        assert assignment_after.trial_ends_at == trial_end_before
+        assert audit_count_after == audit_count_before
+
+
+def test_workspace_plan_state_denies_non_member(configured_client):
+    created = configured_client.post("/api/v1/businesses", json={
+        "name": "Private Trial State", "currency_code": "EGP"
+    })
+    assert created.status_code == 201, created.text
+    business_id = created.json()["id"]
+    app.state.principal_resolver = lambda request: AuthenticatedPrincipal("not-a-member")
+    response = configured_client.get(f"/api/v1/businesses/{business_id}/plan-state")
+    assert response.status_code == 403
+
+
 @pytest.mark.new_tenant
 def test_onboarding_trial_uses_tenant_override_and_audits_effective_duration(configured_client):
     from app.core_features_api import _assign_default_trial_plan

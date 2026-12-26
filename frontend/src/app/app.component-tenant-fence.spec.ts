@@ -157,3 +157,11 @@ test('Home background hydration does not re-enable the global startup overlay', 
   assert.match(appComponentSource, /async loadWorkspaceData\(showGlobalLoading = true\): Promise<void>/);
   assert.match(appComponentSource, /this\.loading = showGlobalLoading && !this\.staleWorkspaceCacheActive;/);
 });
+
+test('mobile header receives the active tenant identity rather than the platform default', () => {
+  assert.match(appComponentSource, /get tenantWorkspaceName\(\): string/);
+  assert.match(appComponentSource, /return localized\?\.trim\(\) \|\| this\.business\?\.name \|\| ''/);
+  assert.match(appComponentSource, /\[workspaceName\]="tenantWorkspaceName"/);
+  assert.match(appComponentSource, /\[brandMark\]="tenantMarkText"/);
+  assert.match(appComponentSource, /\[showPlatformName\]="tenantIdentity\?\.show_platform_name \?\? true"/);
+});

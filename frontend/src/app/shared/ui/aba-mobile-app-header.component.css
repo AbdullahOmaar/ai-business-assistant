@@ -126,6 +126,19 @@
   background: var(--aba-color-surface-subtle, #f8fafc);
 }
 .workspace-copy { display: grid; align-items: start; gap: 1px; }
+.workspace-brand-mark {
+  display: inline-grid;
+  width: 20px;
+  height: 20px;
+  margin-inline-end: 6px;
+  place-items: center;
+  border-radius: 6px;
+  background: var(--aba-color-surface-hover, #f1f5f9);
+  color: var(--aba-color-primary, #0f766e);
+  font-size: 12px;
+  font-weight: 800;
+  vertical-align: middle;
+}
 .context-label {
   color: var(--aba-color-text-secondary, #5d6878);
   font-size: 12px;

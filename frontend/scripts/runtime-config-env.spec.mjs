@@ -6,6 +6,40 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildConnectSrc, createRuntimeConfigFromEnv, exactProductionOrigin, resolveDemoApiOrigin, RUNTIME_CONFIG_ENV_NAMES, serializeRuntimeConfig, ORIGIN_POLICY } from './runtime-config-env.mjs';
 
+function readConnectSrc(value, label) {
+  assert.equal(typeof value, 'string', `${label} CSP must be present`);
+  const directive = value.split(';').map(part => part.trim()).find(part => part.startsWith('connect-src '));
+  assert.ok(directive, `${label} CSP connect-src directive must exist`);
+  return directive.slice('connect-src '.length).trim().split(/\s+/);
+}
+
+function assertExactDemoConnectSrc(sources, label) {
+  const expected = ["'self'", ...ORIGIN_POLICY.demoPreview.apiOrigins, ...ORIGIN_POLICY.connectSrcStatic];
+  assert.deepEqual([...sources].sort(), [...expected].sort(), `${label} CSP must contain only exact approved API and static origins`);
+  assert.equal(sources.some(source => source.includes('*')), false, `${label} CSP must not contain wildcard sources`);
+  for (const source of sources) {
+    if (source === "'self'") continue;
+    assert.equal(source.startsWith('https://'), true, `${label} CSP source must be HTTPS: ${source}`);
+    const parsed = new URL(source);
+    assert.equal(parsed.origin, source, `${label} CSP source must not include path/query/fragment`);
+    assert.equal(parsed.username, '', `${label} CSP source must not include credentials`);
+    assert.equal(parsed.password, '', `${label} CSP source must not include credentials`);
+  }
+}
+
+test('Vercel and Cloudflare static CSP share the exact demo/preview allowlist', () => {
+  const frontendRoot = fileURLToPath(new URL('..', import.meta.url));
+  const vercelSource = execFileSync('git', ['show', 'HEAD:frontend/vercel.json'], { cwd: frontendRoot, encoding: 'utf8' });
+  const vercel = JSON.parse(vercelSource);
+  const vercelCsp = vercel.headers?.[0]?.headers?.find(item => item.key === 'Content-Security-Policy')?.value;
+  assertExactDemoConnectSrc(readConnectSrc(vercelCsp, 'Vercel'), 'Vercel');
+  const cloudflareHeaders = execFileSync('git', ['show', 'HEAD:frontend/public/_headers'], { cwd: frontendRoot, encoding: 'utf8' });
+  const cloudflareCsp = cloudflareHeaders.split(/\r?\n/)
+    .find(line => line.trimStart().startsWith('Content-Security-Policy:'))
+    ?.trim().slice('Content-Security-Policy:'.length).trim();
+  assertExactDemoConnectSrc(readConnectSrc(cloudflareCsp, 'Cloudflare Pages'), 'Cloudflare Pages');
+});
+
 const NEW_API_PREVIEW_ORIGIN = 'https://ai-business-assistant-api-git-aiba-pl-ca9777-abdullahomarrefaat.vercel.app';
 
 test('Vercel static CSP contains every exact API origin from shared policy and no wildcard', () => {
@@ -95,6 +129,27 @@ test('missing local development environment produces placeholders only', () => {
     apiBaseUrl: '', firebase: { apiKey: '', authDomain: '', projectId: '', appId: '' },
     sentry: { dsn: '', environment: '' },
   });
+});
+
+
+test('hosted demo and production modes fail closed when API and Firebase settings are absent', () => {
+  for (const AIBA_DEPLOYMENT_MODE of ['demo', 'production']) {
+    assert.throws(() => createRuntimeConfigFromEnv({ AIBA_DEPLOYMENT_MODE }),
+      /API and all Firebase runtime settings must be configured together/);
+  }
+});
+
+test('hosted demo and production modes reject placeholder-only API and Firebase settings', () => {
+  for (const AIBA_DEPLOYMENT_MODE of ['demo', 'production']) {
+    assert.throws(() => createRuntimeConfigFromEnv({
+      AIBA_DEPLOYMENT_MODE,
+      AIBA_RUNTIME_API_BASE_URL: 'https://your-api.example.test',
+      AIBA_RUNTIME_FIREBASE_API_KEY: 'YOUR_FIREBASE_API_KEY',
+      AIBA_RUNTIME_FIREBASE_AUTH_DOMAIN: 'your-project.firebaseapp.com',
+      AIBA_RUNTIME_FIREBASE_PROJECT_ID: 'your-project-id',
+      AIBA_RUNTIME_FIREBASE_APP_ID: 'replace-me',
+    }), /placeholder/i);
+  }
 });
 
 test('complete deployment settings are injected from environment', () => {

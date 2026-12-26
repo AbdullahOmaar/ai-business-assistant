@@ -105,8 +105,9 @@ class WhatsAppCreditEvent(Base):
 
 def resolve_whatsapp_limit(session: Session, *, business_id: UUID, key: str, default: int) -> int:
     """Resolve an audited tenant override, then published plan value, then product default."""
-    from app.platform_plan_resolution import assigned_plan_limit, tenant_limit_override
+    from app.platform_plan_resolution import assigned_plan_limit, require_platform_plan_schema, tenant_limit_override
 
+    require_platform_plan_schema(session)
     override = tenant_limit_override(session, business_id=business_id, limit_key=key)
     configured = override if override is not None else assigned_plan_limit(
         session, business_id=business_id, limit_key=key
@@ -119,23 +120,41 @@ def resolve_whatsapp_limit(session: Session, *, business_id: UUID, key: str, def
 
 def resolve_plan_tier(session: Session, *, business_id: UUID) -> str:
     from app.models.platform_plans import PlatformPlan
-    from app.platform_plan_resolution import active_plan_assignment, current_plan_assignment
+    from app.platform_plan_resolution import (
+        active_plan_assignment, current_plan_assignment, require_platform_plan_schema,
+    )
 
+    require_platform_plan_schema(session)
     current = current_plan_assignment(session, business_id=business_id)
     assignment = active_plan_assignment(session, business_id=business_id)
     if current is not None and assignment is None:
         raise ValueError("WhatsApp sending is disabled for an inactive platform plan assignment.")
-    plan = session.get(PlatformPlan, assignment.plan_id) if assignment is not None else None
-    key = (plan.plan_key if plan is not None else "").strip().lower()
-    return {
+    if assignment is None:
+        raise ValueError("WhatsApp sending is disabled because no active platform plan assignment exists.")
+    plan = session.get(PlatformPlan, assignment.plan_id)
+    if plan is None:
+        raise ValueError("WhatsApp sending is disabled because the assigned plan is missing.")
+    # A published default-trial plan is an explicit product designation,
+    # not a commercial tier name. Resolve it to the Basic allowance while
+    # preserving fail-closed handling for arbitrary unknown plan keys.
+    if bool(getattr(plan, "is_default_trial", False)):
+        return "basic"
+    key = (plan.plan_key or "").strip().lower()
+    tier = {
         "starter": "basic", "standard": "basic", "basic": "basic",
+        "aiba-demo-trial": "basic",
         "growth": "growth", "pro": "pro", "premium": "pro",
-    }.get(key, "basic")
+    }.get(key)
+    if tier is None:
+        raise ValueError("WhatsApp sending is disabled for an unsupported platform plan tier.")
+    return tier
 
 
 def trial_end_at(starts_at: datetime, *, trial_days: int = TRIAL_DAYS) -> datetime:
     if trial_days < 1:
         raise ValueError("Trial duration must be positive.")
+    if trial_days == 10:
+        raise ValueError("A 10-day trial is prohibited.")
     return starts_at + timedelta(days=trial_days)
 
 
