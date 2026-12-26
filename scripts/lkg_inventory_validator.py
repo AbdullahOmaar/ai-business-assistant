@@ -124,8 +124,8 @@ def candidate_is_qualified(candidate, inventory=None):
         need(isinstance(compatibility.get("dependent_releases"), list),
              "compatibility_review.dependent_releases")
         need(not_future(compatibility.get("reviewed_at")), "compatibility_review.reviewed_at")
-        need(isinstance(compatibility.get("unresolved_incidents"), list),
-             "compatibility_review.unresolved_incidents")
+        need(compatibility.get("unresolved_incidents") == [],
+             "compatibility_review.unresolved_incidents_must_be_empty")
         need(not_future(compatibility.get("incident_reviewed_at")),
              "compatibility_review.incident_reviewed_at")
         need(compatibility.get("incident_clear") is True,

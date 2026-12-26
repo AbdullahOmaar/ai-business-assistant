@@ -411,3 +411,8 @@ python -m unittest discover -s tests -p 'test_lkg_inventory_validator.py' -v
 ### Execution and evidence boundary
 
 This is offline validator/test/documentation work only. No live HTTP probe, provider access, browser session, tenant mutation, database operation, migration, deployment, publish, or rollback is performed. Cloudflare/Semaphore provider diagnosis, Vercel Preview identity, S1-08B/S1-09B, live Tenant A/B, authenticated 390×844/1440×900, and live LKG/rollback remain blocked or NOT RUN.
+
+
+### Exact-head correction — Verify #51896903845
+
+The first Verify attempt on `91f528b8823c7689a4389a359110fe098ccea100` exposed two failures in the new LKG positive fixtures: the fixtures did not include the newly required provider-correlation `surface` field. The production validator behavior was correct; both synthetic complete-candidate tests failed for incomplete test evidence. Corrected the fixtures, and tightened the unresolved-incidents list to require an empty list (not merely a list type). This is a test/contract correction only; it does not add provider evidence or alter the live STOP decision. The correction is committed separately by normal fast-forward and requires fresh exact-head Verify.

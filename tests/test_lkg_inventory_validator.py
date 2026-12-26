@@ -176,6 +176,13 @@ class LkgTests(unittest.TestCase):
         self.assertIn("compatibility_review.unresolved_incidents",
                       validator.candidate_is_qualified(c, inventory)[1])
 
+
+    def test_unresolved_incidents_block_lkg_even_when_compatibility_flag_is_true(self):
+        c, inventory = complete_pair("API")
+        c["compatibility_review"]["unresolved_incidents"] = ["incident-123"]
+        self.assertIn("compatibility_review.unresolved_incidents_must_be_empty",
+                      validator.candidate_is_qualified(c, inventory)[1])
+
     def test_recovery_target_environment_must_match_candidate(self):
         c, inventory = complete_pair("API")
         c["recovery_target"]["environment"] = "Production"
@@ -206,7 +213,7 @@ def complete_pair(surface):
             "provider": "TestProvider", "project": "aiba-project",
             "deployment_id": "deployment-current", "immutable_url": origin + "/immutable",
             "origin_url": origin, "environment": "Preview",
-            "branch": "aiba/plat-02-trial-01", "source_sha": sha,
+            "branch": "aiba/plat-02-trial-01", "source_sha": sha, "surface": surface,
         },
         "owner_acceptance": {
             "reference": "owner-approval", "timestamp": "2026-12-24T05:00:00Z",
