@@ -14,7 +14,7 @@ TERMINAL = {"SUCCESS", "FAILURE", "CANCELLED", "TIMED_OUT"}
 
 
 def parsed_https(value):
-    if not isinstance(value, str) or not value.strip():
+    if not isinstance(value, str) or not value.strip() or any(ch.isspace() for ch in value):
         return None
     try:
         parsed = urlsplit(value)
