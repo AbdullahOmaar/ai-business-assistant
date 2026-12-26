@@ -252,3 +252,57 @@ def test_unknown_terminal_provider_status_fails_closed():
             f"{label} deployment did not reach successful terminal status"
             in result["reasons"]
         )
+
+def test_api_and_web_pin_independent_complete_provider_identity_records():
+    required = (
+        "surface", "provider", "project", "deployment_id", "environment",
+        "branch", "immutable_url", "source_sha",
+    )
+    api, web, ci = records()
+    for field in required:
+        assert api[field] and web[field]
+    assert api["surface"] == "API"
+    assert web["surface"] == "Web"
+    assert api["source_sha"] == web["source_sha"] == SHA
+    assert api["provider"] != web["provider"]
+    assert api["project"] != web["project"]
+    assert api["deployment_id"] != web["deployment_id"]
+    assert api["immutable_url"] != web["immutable_url"]
+    assert evaluate(api=api, web=web, ci=ci) == {"status": "PASS", "reasons": []}
+
+
+def test_api_web_identity_records_cannot_be_swapped_or_mixed():
+    api, web, ci = records()
+    result = evaluate(api=web, web=api, ci=ci)
+    assert result["status"] != "PASS"
+    assert any("API surface identity is mismatched" == reason
+               or "Web surface identity is mismatched" == reason
+               for reason in result["reasons"])
+
+
+def test_api_and_web_each_reject_short_sha_substitution():
+    for surface in ("API", "Web"):
+        api, web, ci = records()
+        target = api if surface == "API" else web
+        target["source_sha"] = SHA[:12]
+        result = evaluate(api=api, web=web, ci=ci)
+        assert result["status"] != "PASS"
+        assert f"{surface} full 40-character source SHA is missing or invalid" in result["reasons"]
+
+
+def test_api_and_web_identity_fields_are_independently_required():
+    required = ("provider", "project", "deployment_id", "environment", "branch",
+                "immutable_url", "source_sha")
+    for surface in ("API", "Web"):
+        for field in required:
+            api, web, ci = records()
+            target = api if surface == "API" else web
+            target.pop(field)
+            result = evaluate(api=api, web=web, ci=ci)
+            assert result["status"] != "PASS", (surface, field)
+            assert any(surface in reason and (
+                field.replace("_", " ") in reason
+                or (field == "source_sha" and "full 40-character source SHA" in reason)
+                or (field == "immutable_url" and "immutable HTTPS deployment URL" in reason)
+            ) for reason in result["reasons"]), (surface, field, result["reasons"])
+
