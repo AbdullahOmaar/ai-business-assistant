@@ -186,8 +186,15 @@ For **each** API and Web surface, collect all fields below from the existing rea
 - **ACC: 0 PASS / 1 FAIL / 5 BLOCKED / 3 NOT RUN.**
 - **Sprint 0: 0/10.**
 - Published CSP/deployed exact-origin CORS: **NOT VERIFIED**.
-- API LKG and Web LKG: **NOT VERIFIED AS LKG**; rollback **NOT AUTHORIZED / NOT RUN**.
+- API LKG and Web LKG: **NOT VERIFIED AS LKG**.
+- Rollback: **NOT AUTHORIZED / NOT RUN**.
 - Live Tenant A→B and B→A: **NOT RUN**.
 - Authenticated 390×844 and 1440×900: **NOT RUN**.
 - Commercial invariants unchanged: dynamic admin-configured 14-day trial (never 10); WhatsApp service caps 300 / 1,000 / 2,000; offers 10 / 30 / 60; prepaid top-up 100 = 490 EGP / 30 SAR; marketing/offer messages prepaid, never unlimited.
 - No persistent/shared/production migration, secret/token exposure, provider write, deployment, manual redeploy, merge, Ready transition, main write, or deletion.
+
+
+### CI follow-up — contract assertion correction
+
+- Verify run [51867949571](https://github.com/AbdullahOmaar/ai-business-assistant/actions/runs/51867949571) later completed its backend job with **1 failed, 1,746 passed, 2 skipped, 56 warnings**. The sole failure was `test_acceptance_ledger_keeps_exact_head_ci_separate_from_live_acceptance`: it required the literal `Rollback: **NOT AUTHORIZED / NOT RUN**`, while the ledger expressed the same state with bold markup around the entire label. This was a documentation/contract-string mismatch, not a product/backend regression.
+- Corrected the ledger to include the explicit required status phrase and clarified the procedure's wording for the effective enforced CSP response. The correction requires a fresh exact-head Verify; no result from `5a1dc0334ea788ab43f77dbb4e4bb871e8aa6032` or `541e40eac772d8baa59adc16494ebbd754c50c4d` is transferred.

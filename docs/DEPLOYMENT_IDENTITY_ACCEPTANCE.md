@@ -113,7 +113,7 @@ Complete one independent record for the API and one for the Web. A repository fi
 | Health/readiness | `GET /health` 200/status ok; `GET /readyz` 200/status ready | N/A |
 | Canonical response | N/A | Canonical Web GET returns HTTP 200 |
 | Runtime config | N/A | `GET /runtime-config.json`; API base exactly matches an approved API origin |
-| Published security policy | N/A | Actual enforced response `Content-Security-Policy` header inspected |
+| Published security policy | N/A | Actual effective enforced response `Content-Security-Policy` header inspected |
 | Deployed CORS controls | Approved Web Origin preflight + GET echo exact Origin; unlisted and lookalike origins omit `Access-Control-Allow-Origin` | N/A |
 
 For the Web CSP, compare the actual enforced `connect-src` directive to exactly `'self'`, the approved API aliases, and `connectSrcStatic` from `backend/app/origin-policy.json`. Reject wildcard, unlisted host, suffix match, path, query, fragment, credentials, or broad scheme sources. For CORS, verify both positive and negative controls in a real browser context; the negative response must not be readable cross-origin.
