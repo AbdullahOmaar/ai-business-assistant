@@ -1,0 +1,89 @@
+"""CI contract checks for acceptance evidence and the LKG decision boundary."""
+
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+LEDGER = ROOT / "docs" / "ACCEPTANCE_EVIDENCE_AUDIT_2026-12-26.md"
+RUNBOOK = ROOT / "docs" / "ROLLBACK_RUNBOOK.md"
+TENANT_TESTS = ROOT / "backend" / "tests" / "test_business_tenant_boundaries.py"
+CORS_TESTS = ROOT / "backend" / "tests" / "test_cors_origin_policy.py"
+DEPLOYMENT_PROCEDURE = ROOT / "docs" / "DEPLOYMENT_IDENTITY_ACCEPTANCE.md"
+
+
+def test_acceptance_ledger_keeps_exact_head_ci_separate_from_live_acceptance():
+    ledger = LEDGER.read_text(encoding="utf-8")
+    required = (
+        "3cbf778963a540e01edc24969d910e9b6765b861",
+        "Verify [run 51866624872]",
+        "13/13 jobs",
+        "all-checks-passed",
+        "Cloudflare Pages",
+        "GitGuardian Security Checks",
+        "48 commits scanned",
+        "Semaphore push Pipeline FAILURE",
+        "database_url_target_mismatch",
+        "0 PASS / 1 FAIL / 5 BLOCKED / 3 NOT RUN",
+        "Sprint 0 remains 0/10",
+        "390×844",
+        "1440×900",
+        "Live Tenant A→B and B→A: **NOT RUN**",
+        "Published CSP/deployed exact-origin CORS: **NOT VERIFIED**",
+        "Rollback: **NOT AUTHORIZED / NOT RUN**",
+    )
+    missing = [item for item in required if item not in ledger]
+    assert not missing, f"Acceptance ledger is missing required boundaries: {missing}"
+
+
+def test_lkg_runbook_keeps_all_five_qualification_gates():
+    runbook = RUNBOOK.read_text(encoding="utf-8")
+    required = (
+        "Immutable identity",
+        "Known accepted baseline",
+        "Runtime evidence",
+        "Compatibility",
+        "Recoverability",
+        "NOT VERIFIED AS LKG",
+        "Rollback decision and execution record",
+    )
+    missing = [item for item in required if item not in runbook]
+    assert not missing, f"LKG/rollback contract is incomplete: {missing}"
+
+
+def test_ten01_two_tenant_and_foreign_id_regressions_remain_present():
+    source = TENANT_TESTS.read_text(encoding="utf-8")
+    required = (
+        "def test_synthetic_tenant_a_and_b_cannot_cross_read_or_mutate(",
+        "def test_owner_cannot_read_or_mutate_foreign_resource_ids_without_side_effects(",
+        "def test_invoice_rejects_customer_and_product_ids_from_another_business(",
+        "def test_owner_cannot_cross_read_foreign_customer_statement_reports_or_purchase_orders(",
+    )
+    missing = [item for item in required if item not in source]
+    assert not missing, f"TEN-01 regression inventory is missing: {missing}"
+
+
+def test_exact_origin_and_read_only_deployment_acceptance_inventory_remains_present():
+    cors_source = CORS_TESTS.read_text(encoding="utf-8")
+    deployment = DEPLOYMENT_PROCEDURE.read_text(encoding="utf-8")
+    required_cors_tests = (
+        "def test_demo_uses_only_exact_shared_web_aliases(",
+        "def test_demo_rejects_unlisted_provider_aliases_and_lookalikes(",
+        "def test_shared_origin_policy_rejects_wildcard_aliases(",
+        "def test_production_requires_exact_custom_web_origin(",
+        "def test_missing_production_mode_fails_closed(",
+    )
+    missing = [item for item in required_cors_tests if item not in cors_source]
+    assert not missing, f"Exact-origin CORS regressions are missing: {missing}"
+    for item in ("GET /health", "GET /readyz", "GET /version", "runtime-config.json", "Access-Control-Allow-Origin"):
+        assert item in deployment, f"Read-only deployment procedure is missing: {item}"
+
+
+def test_approved_commercial_invariants_are_explicit_in_the_ledger():
+    ledger = LEDGER.read_text(encoding="utf-8")
+    required = (
+        "dynamic and admin-configured, default **14 days**, never 10",
+        "**300 / 1,000 / 2,000**",
+        "**10 / 30 / 60**",
+        "**100 units = 490 EGP / 30 SAR**",
+    )
+    missing = [item for item in required if item not in ledger]
+    assert not missing, f"Commercial invariants are missing or drifted: {missing}"
