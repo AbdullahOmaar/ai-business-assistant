@@ -21,8 +21,9 @@ def parsed_https(value):
         _ = parsed.port
     except ValueError:
         return None
-    if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
-            or parsed.password is not None or parsed.query or parsed.fragment):
+    if (parsed.scheme != "https" or not parsed.hostname or "*" in parsed.hostname
+            or parsed.username is not None or parsed.password is not None
+            or parsed.query or parsed.fragment):
         return None
     return parsed
 

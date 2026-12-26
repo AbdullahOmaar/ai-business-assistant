@@ -50,6 +50,21 @@ class ValidateLkgEvidenceCiTests(unittest.TestCase):
         errors = validator.validate_inventory(data)
         self.assertIn("rollback_authorization must remain NOT AUTHORIZED", errors)
 
+    def test_direct_validator_rejects_malformed_or_wildcard_origin_url(self):
+        for origin in ("https://bad host.example.test", "https://*.example.test"):
+            data = copy.deepcopy(self.inventory)
+            candidate = self._claim_first_candidate_as_lkg(data)
+            candidate["origin_url"] = origin
+            errors = validator.validate_inventory(data)
+            self.assertTrue(any("falsely claims VERIFIED AS LKG" in error for error in errors))
+            self.assertTrue(any("origin_url" in error for error in errors))
+
+    def test_direct_validator_rejects_unknown_terminal_status(self):
+        data = copy.deepcopy(self.inventory)
+        data["candidates"][0]["terminal_status"] = "BOGUS"
+        errors = validator.validate_inventory(data)
+        self.assertTrue(any("terminal_status must be terminal" in error for error in errors))
+
 
 if __name__ == "__main__":
     unittest.main()
