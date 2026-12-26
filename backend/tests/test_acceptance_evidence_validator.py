@@ -300,9 +300,16 @@ def test_api_and_web_identity_fields_are_independently_required():
             target.pop(field)
             result = evaluate(api=api, web=web, ci=ci)
             assert result["status"] != "PASS", (surface, field)
-            assert any(surface in reason and (
-                field.replace("_", " ") in reason
-                or (field == "source_sha" and "full 40-character source SHA" in reason)
-                or (field == "immutable_url" and "immutable HTTPS deployment URL" in reason)
-            ) for reason in result["reasons"]), (surface, field, result["reasons"])
+            expected_fragments = {
+                "provider": f"{surface} provider is missing",
+                "project": f"{surface} project is missing",
+                "deployment_id": f"{surface} deployment ID is missing",
+                "environment": f"{surface} environment is missing",
+                "branch": f"{surface} branch is missing",
+                "immutable_url": f"{surface} immutable HTTPS deployment URL is missing or invalid",
+                "source_sha": f"{surface} full 40-character source SHA is missing or invalid",
+            }
+            assert expected_fragments[field] in result["reasons"], (
+                surface, field, result["reasons"]
+            )
 
