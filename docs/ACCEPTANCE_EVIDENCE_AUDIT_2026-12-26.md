@@ -198,3 +198,38 @@ For **each** API and Web surface, collect all fields below from the existing rea
 
 - Verify run [51867949571](https://github.com/AbdullahOmaar/ai-business-assistant/actions/runs/51867949571) later completed its backend job with **1 failed, 1,746 passed, 2 skipped, 56 warnings**. The sole failure was `test_acceptance_ledger_keeps_exact_head_ci_separate_from_live_acceptance`: it required the literal `Rollback: **NOT AUTHORIZED / NOT RUN**`, while the ledger expressed the same state with bold markup around the entire label. This was a documentation/contract-string mismatch, not a product/backend regression.
 - Corrected the ledger to include the explicit required status phrase and clarified the procedure's wording for the effective enforced CSP response. The correction requires a fresh exact-head Verify; no result from `5a1dc0334ea788ab43f77dbb4e4bb871e8aa6032` or `541e40eac772d8baa59adc16494ebbd754c50c4d` is transferred.
+
+
+---
+
+## 9. EXEC-PULSE-20261226-0208 — exact-head red adjudication, CI-contract correction, provider build classification
+
+### Exact-head Verify adjudication
+
+- Candidate SHA: 3aca65e29e31c9f8cd6048c0eed53d515239b774; PR #568 remains OPEN / DRAFT / UNMERGED.
+- Verify run [51868527511](https://github.com/AbdullahOmaar/ai-business-assistant/actions/runs/51868527511): **COMPLETED / FAILURE** on this exact SHA. 11 jobs SUCCESS; backend-accounting FAILURE; all-checks-passed FAILURE; zero pending jobs.
+- Backend job [160359975535](https://github.com/AbdullahOmaar/ai-business-assistant/actions/runs/51868527511/job/160359975535): **1 failed, 1,746 passed, 2 skipped, 56 warnings**. Sole failure: test_exact_origin_and_read_only_deployment_acceptance_inventory_remains_present asserted the temporary historical text “backend-accounting IN PROGRESS” must remain in the ledger. The job log identifies this exact string assertion; no application/accounting test failed.
+- Cloudflare Pages check-run 160359920284: **FAILURE**, summary “Build failed”. The GitHub check links to the existing provider dashboard, but the provider build log/first failing command is not exposed in GitHub. Root cause remains **UNKNOWN**.
+- GitGuardian check-run 160359812349: **SUCCESS**, 51 commits scanned without uncovered secrets.
+- Semaphore combined status: ci/semaphoreci/push: Pipeline **FAILURE**. Exact pipeline URL: https://abdullahomar.semaphoreci.com/workflows/0ee5104b-c263-4d42-94c0-079f4fe7a4ad?pipeline_id=db96ffbb-6870-434a-929a-4857f51aec0e. The Semaphore project page is not accessible through the read-only connector, so the failed block/job/command is **UNKNOWN**.
+
+### Provider build configuration classification (repository evidence only)
+
+- .semaphore/semaphore.yml defines one block, **Frontend regression and production build**, with one job, **Install, test, and build frontend**. Its commands are checkout, Node 22.19.0, cd frontend, npm ci, then npm run build. frontend/package.json defines that script as npm test && ng build. This identifies the intended Semaphore execution path, but does not identify which command failed; without provider task logs, do not classify it as an npm, test, or Angular-build failure.
+- frontend/vercel.json explicitly sets buildCommand to node scripts/write-build-info.mjs && ng build, which differs from the package build script because it does not invoke npm test. It sets output directory dist/ai-business-assistant/browser.
+- frontend/public/_headers is the tracked Cloudflare Pages response-header file, not a Pages build configuration. The inspected repository tree contains no tracked wrangler.toml or Cloudflare Pages build configuration specifying the provider's build command/root/output. The check-run failure summary provides no first failing command. Therefore the Cloudflare dual-build root cause cannot be derived from repository config alone; retain **UNKNOWN** until the owner/operator supplies sanitized read-only logs/config from the existing failed build. No retry/redeploy.
+- Do not assume Cloudflare uses the Vercel command or package script unless the existing provider configuration/log confirms it.
+
+### LKG / rollback proof audit
+
+- docs/ROLLBACK_RUNBOOK.md defines five independent LKG gates: immutable provider identity, prior Owner acceptance of the same SHA on the same surface/environment, runtime identity/readiness, compatibility, and read-only recoverability. API and Web are selected independently.
+- The runbook explicitly requires an incident/reason, current and target deployment IDs/full SHAs, evidence satisfying all five gates, decision owner/time, and exact authorized recovery action. Provider-side rollback is not authorized by acceptance-only work.
+- docs/ROLLBACK_FORWARD_ONLY.md prohibits persistent down/reverse migrations, destructive restore-overwrite, and recovery against unidentified databases; it confines CI migration reproduction to disposable PostgreSQL and requires separate authorization for any persistent migration.
+- No API or Web deployment meets the LKG evidence gates. **API LKG: NOT VERIFIED AS LKG; Web LKG: NOT VERIFIED AS LKG; rollback: NOT AUTHORIZED / NOT RUN.** This is a runbook/policy proof, not proof that an LKG exists.
+
+### Corrective action and unchanged acceptance state
+
+- Replace the stale assertion about a transient in-progress CI state with assertions against the terminal exact-head run and the stable acceptance boundaries. Preserve the earlier 11-success/1-in-progress observation as historical only.
+- Add contract coverage for the Semaphore command path and the five LKG/forward-only rollback controls.
+- ACC remains **0 PASS / 1 FAIL / 5 BLOCKED / 3 NOT RUN**; Sprint 0 remains **0/10**. Published CSP/CORS, API/Web LKG, live A/B, authenticated 390×844/1440×900 remain unverified/not run. No provider action, persistent migration, merge, Ready transition, deploy, main write, force push, or PR #563 change.
+- Commercial invariants unchanged: dynamic admin-configured 14-day trial (never 10); WhatsApp service caps 300 / 1,000 / 2,000; offers 10 / 30 / 60; prepaid top-up 100 = 490 EGP / 30 SAR; marketing/offer messages prepaid, never unlimited.

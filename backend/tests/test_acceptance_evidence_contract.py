@@ -44,9 +44,20 @@ def test_lkg_runbook_keeps_all_five_qualification_gates():
         "Recoverability",
         "NOT VERIFIED AS LKG",
         "Rollback decision and execution record",
+        "Select an LKG independently for each affected surface (API and Web)",
+        "explicit owner authorization",
     )
     missing = [item for item in required if item not in runbook]
     assert not missing, f"LKG/rollback contract is incomplete: {missing}"
+
+    forward_only = (ROOT / "docs" / "ROLLBACK_FORWARD_ONLY.md").read_text(encoding="utf-8")
+    for item in (
+        "Database recovery is forward-only",
+        "Alembic downgrade or any down/reverse migration against a persistent environment",
+        "disposable PostgreSQL in CI",
+        "separately authorized",
+    ):
+        assert item in forward_only, f"Forward-only recovery contract is missing: {item}"
 
 
 def test_ten01_two_tenant_and_foreign_id_regressions_remain_present():
@@ -83,12 +94,22 @@ def test_exact_origin_and_read_only_deployment_acceptance_inventory_remains_pres
         assert item in deployment, f"Read-only deployment procedure is missing: {item}"
 
     ledger = LEDGER.read_text(encoding="utf-8")
+    semaphore = (ROOT / ".semaphore" / "semaphore.yml").read_text(encoding="utf-8")
+    frontend_package = (ROOT / "frontend" / "package.json").read_text(encoding="utf-8")
+    for item in ("Frontend regression and production build", "npm ci", "npm run build", "22.19.0"):
+        assert item in semaphore, f"Semaphore pipeline contract is missing: {item}"
+    assert '"build": "npm test && ng build"' in frontend_package
+
     for item in (
         "EXEC-PULSE-20261226-0158", "11 completed jobs SUCCESS",
-        "backend-accounting IN PROGRESS", "49 commits scanned",
-        "Cloudflare Pages: FAILURE", "Sprint 1 Phase 1",
+        "49 commits scanned", "Cloudflare Pages: FAILURE", "Sprint 1 Phase 1",
         "effective enforced", "byte-for-byte", "0 PASS / 1 FAIL / 5 BLOCKED / 3 NOT RUN",
         "Authenticated 390×844 and 1440×900: **NOT RUN**",
+        "Verify run [51868527511]", "COMPLETED / FAILURE",
+        "1 failed, 1,746 passed, 2 skipped, 56 warnings",
+        "test_exact_origin_and_read_only_deployment_acceptance_inventory_remains_present",
+        "ci/semaphoreci/push: Pipeline", "Cloudflare dual-build root cause cannot be derived",
+        "API LKG: NOT VERIFIED AS LKG; Web LKG: NOT VERIFIED AS LKG",
     ):
         assert item in ledger, f"Published-origin acceptance ledger is missing: {item}"
 
