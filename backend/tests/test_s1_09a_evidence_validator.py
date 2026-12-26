@@ -1,6 +1,7 @@
 import copy
 import json
 import sys
+import unittest
 from pathlib import Path
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
@@ -10,9 +11,9 @@ if str(REPOSITORY_ROOT) not in sys.path:
 from scripts.s1_09a_evidence_validator import IDENTITY_FIELDS, TEMPLATE, validate
 
 
-class TestS109AEvidenceValidator:
+class TestS109AEvidenceValidator(unittest.TestCase):
     @classmethod
-    def setup_class(cls):
+    def setUpClass(cls):
         cls.template = json.loads(TEMPLATE.read_text(encoding="utf-8"))
 
     def verified(self, data, surface):
