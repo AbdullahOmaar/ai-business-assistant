@@ -137,7 +137,8 @@ def test_origin_must_be_canonical_and_match_immutable_url():
         assert evaluate(api=api, web=web, ci=ci)["status"] != "PASS"
     api, web, ci = records()
     api["origin_url"] = "https://other.example.test"
-    assert "origin_url does not match immutable deployment URL" in evaluate(api=api, web=web, ci=ci)["reasons"]
+    assert any("origin_url does not match immutable deployment URL" in reason
+               for reason in evaluate(api=api, web=web, ci=ci)["reasons"])
 
 
 def test_api_web_must_share_exact_full_sha_environment_and_branch():

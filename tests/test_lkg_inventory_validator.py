@@ -21,6 +21,7 @@ class LkgTests(unittest.TestCase):
         self.assertEqual([], validator.validate_inventory(copy.deepcopy(self.inventory)))
         self.assertEqual("STOP", self.inventory["decision"])
         self.assertEqual([], self.inventory["recovery_targets"])
+        self.assertEqual("STOP", self.inventory["stop_policy"]["missing_read_access"])
 
     def test_incomplete_candidate_cannot_claim_lkg(self):
         data = copy.deepcopy(self.inventory)
@@ -89,6 +90,59 @@ class LkgTests(unittest.TestCase):
         c, inventory = complete_pair("API")
         c["recovery_target"]["available"] = False
         self.assertIn("recovery_target.available",
+                      validator.candidate_is_qualified(c, inventory)[1])
+        c, inventory = complete_pair("API")
+        c["recovery_target"]["read_access_verified"] = False
+        self.assertIn("recovery_target.read_access_verified",
+                      validator.candidate_is_qualified(c, inventory)[1])
+
+    def test_provider_correlation_missing_fields_stop(self):
+        for field in ("repository", "pull_request", "provider", "project", "deployment_id",
+                      "immutable_url", "origin_url", "environment", "branch", "source_sha", "surface"):
+            c, inventory = complete_pair("API")
+            c["provider_correlation"].pop(field)
+            self.assertIn("provider_correlation." + field,
+                          validator.candidate_is_qualified(c, inventory)[1])
+
+    def test_observed_timestamp_missing_invalid_and_future_stop(self):
+        for value in (None, "not-a-timestamp", "2026-12-27T00:00:00Z"):
+            c, inventory = complete_pair("API")
+            c["observed_at"] = value
+            self.assertIn("observed_at_valid_non_future",
+                          validator.candidate_is_qualified(c, inventory)[1])
+
+    def test_owner_compatibility_and_recovery_timestamps_missing_invalid_future_stop(self):
+        mutations = (
+            ("owner_acceptance", "timestamp", None),
+            ("owner_acceptance", "timestamp", "not-a-timestamp"),
+            ("owner_acceptance", "timestamp", "2999-01-01T00:00:00Z"),
+            ("compatibility_review", "reviewed_at", None),
+            ("compatibility_review", "reviewed_at", "not-a-timestamp"),
+            ("compatibility_review", "reviewed_at", "2999-01-01T00:00:00Z"),
+            ("compatibility_review", "incident_reviewed_at", None),
+            ("compatibility_review", "incident_reviewed_at", "2999-01-01T00:00:00Z"),
+            ("recovery_target", "verified_at", None),
+            ("recovery_target", "verified_at", "not-a-timestamp"),
+            ("recovery_target", "verified_at", "2999-01-01T00:00:00Z"),
+        )
+        for section, field, value in mutations:
+            c, inventory = complete_pair("API")
+            c[section][field] = value
+            self.assertTrue(validator.candidate_is_qualified(c, inventory)[1],
+                            (section, field, value))
+
+    def test_recovery_identity_missing_fields_stop(self):
+        for field in ("candidate_id", "deployment_id", "immutable_url", "surface",
+                      "provider", "project", "environment", "branch", "source_sha"):
+            c, inventory = complete_pair("API")
+            c["recovery_target"].pop(field)
+            self.assertTrue(any("recovery_target." in item
+                                for item in validator.candidate_is_qualified(c, inventory)[1]))
+
+    def test_compatibility_false_stops(self):
+        c, inventory = complete_pair("API")
+        c["compatibility_review"]["compatible"] = False
+        self.assertIn("compatibility_review.compatible",
                       validator.candidate_is_qualified(c, inventory)[1])
 
     def test_compatibility_requires_all_revisions_and_dependents(self):
@@ -237,7 +291,8 @@ def complete_pair(surface):
             "surface": surface, "provider": "TestProvider", "project": "aiba-project",
             "environment": "Preview", "branch": "aiba/plat-02-trial-01",
             "source_sha": sha, "available": True,
-            "verified_at": "2026-12-25T04:30:00Z", "evidence": "read-only-target-evidence",
+            "verified_at": "2026-12-25T04:30:00Z", "read_access_verified": True,
+            "evidence": "read-only-target-evidence",
         },
         "runtime": ({"origin_url": origin, "health_status_code": 200, "health_status": "ok",
                      "ready_status_code": 200, "ready_status": "ready", "version_commit": sha[:12]}
@@ -248,7 +303,7 @@ def complete_pair(surface):
     recovery = {key: candidate["recovery_target"][key] for key in
                 ("candidate_id", "deployment_id", "immutable_url", "surface", "provider",
                  "project", "environment", "branch", "source_sha", "available",
-                 "verified_at", "evidence")}
+                 "verified_at", "read_access_verified", "evidence")}
     inventory = {
         "schema_version": 2, "repository": "AbdullahOmaar/ai-business-assistant",
         "pull_request": 568, "branch": "aiba/plat-02-trial-01",

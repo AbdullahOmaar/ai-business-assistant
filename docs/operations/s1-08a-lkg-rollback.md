@@ -38,9 +38,10 @@ hard **STOP**; it is never treated as a warning or inferred from a green CI run.
    must be explicitly true; missing/unknown revisions or dependents means STOP.
 7. **Recovery target identity:** identify a separate inventory recovery-target
    record by candidate ID, deployment ID, immutable URL, surface, provider,
-   project, environment, branch, and full SHA. Its availability, evidence, and
-   timezone-aware verification time must be present and must match the exact
-   referenced record. A generic “available” flag without the target identity
+   project, environment, branch, and full SHA. Its availability, explicit
+   read-access verification, evidence, and timezone-aware verification time
+   must be present and must match the exact referenced record. Missing read
+   access is an explicit STOP condition. A generic “available” flag without the target identity
    is insufficient.
 
 Provider “Ready”, green GitHub Verify, a version prefix alone, recency, or a
@@ -67,7 +68,7 @@ independently **NOT VERIFIED AS LKG**; global decision is **STOP**.
    origin/runtime identity mismatch, incompatible or unknown schema/API/data
    contract, missing/unreadable/mismatched recovery target, future or unknown
    evidence, or missing explicit approval.
-5. If compatibility is unknown or unsafe, STOP and fix forward. No database
+5. If read access to the recovery target is missing or compatibility is unknown or unsafe, STOP and fix forward. No database
    downgrade, reverse migration, restore-overwrite, or migration-history edit.
 6. Prepare incident, current and target identities, all evidence references,
    compatibility record, and the exact proposed surface/target/action.

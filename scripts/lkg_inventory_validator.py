@@ -141,6 +141,7 @@ def candidate_is_qualified(candidate, inventory=None):
                  "recovery_target." + key)
         need(https_url(recovery.get("immutable_url")), "recovery_target.immutable_url")
         need(recovery.get("available") is True, "recovery_target.available")
+        need(recovery.get("read_access_verified") is True, "recovery_target.read_access_verified")
         need(not_future(recovery.get("verified_at")), "recovery_target.verified_at")
         need(isinstance(recovery.get("evidence"), str) and bool(recovery["evidence"].strip()),
              "recovery_target.evidence")
@@ -155,6 +156,9 @@ def candidate_is_qualified(candidate, inventory=None):
                             "project", "environment", "branch", "source_sha"):
                     need(match.get(key) == recovery.get(key), "recovery_target." + key + "_matches_inventory")
                 need(match.get("available") is True, "recovery_target.inventory_available")
+                need(match.get("read_access_verified") is True, "recovery_target.inventory_read_access_verified")
+                need(match.get("read_access_verified") == recovery.get("read_access_verified"),
+                     "recovery_target.read_access_verified_matches_inventory")
                 need(not_future(match.get("verified_at")), "recovery_target.inventory_verified_at")
                 need(isinstance(match.get("evidence"), str) and bool(match["evidence"].strip()),
                      "recovery_target.inventory_evidence")
@@ -266,7 +270,8 @@ def validate_inventory(data):
     if data.get("decision") != "STOP":
         errors.append("decision must remain STOP until every required gate passes")
     stop = data.get("stop_policy")
-    if not isinstance(stop, dict) or stop.get("provider_failure") != "STOP"             or stop.get("identity_mismatch") != "STOP"             or stop.get("incompatible_database") != "STOP"             or stop.get("missing_recovery_target") != "STOP"             or stop.get("unknown_evidence") != "STOP"             or stop.get("missing_owner_approval") != "STOP":
+    if not isinstance(stop, dict) or stop.get("provider_failure") != "STOP"             or stop.get("identity_mismatch") != "STOP"             or stop.get("incompatible_database") != "STOP"             or stop.get("missing_recovery_target") != "STOP"             or stop.get("unknown_evidence") != "STOP"             or stop.get("missing_owner_approval") != "STOP" \
+             or stop.get("missing_read_access") != "STOP":
         errors.append("stop_policy must STOP for every defined blocker")
     if data.get("rollback_authorization") != "NOT AUTHORIZED":
         errors.append("rollback_authorization must remain NOT AUTHORIZED")

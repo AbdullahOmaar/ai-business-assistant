@@ -23,34 +23,32 @@ Do not roll back on a hunch. The smoke verdict and Sentry are the
 evidence; a single transient connection drop is not — the smoke
 script retries transport failures before it fails.
 
-## Who decides, who runs it
+## Rollback authority — explicit Owner/Boss approval only
 
-- **Decision:** the manager. The person on call executes; the manager
-  is notified the moment the decision is taken.
-- **Notify:** `#ops-room` (coordination floor) and `#ci-alerts`, plus
-  the manager directly. One message, this shape:
+A manager, incident commander, on-call operator, release manager, or provider
+dashboard role does **not** grant rollback authority. Notification, incident
+severity, a failed smoke check, a green CI run, or a previously successful
+rollback does not grant it either.
 
-  > Rollback: <project> <release> → <previous release>. Reason:
-  > <smoke FAIL / Sentry spike / wrong release>. Decided by <name>
-  > at <time>. Verification after: <smoke result>.
+No Vercel Fast Path, instant rollback, revert-merge PR, grouped deployment
+revert, provider API call, or other state-changing recovery path is pre-approved
+by this runbook. This document is preparation and policy only.
 
-- A rollback is recorded in `docs/RELEASE_EVIDENCE_REGISTER.md` the
-  same day, with what was rolled back, why, and the smoke result
-  after it.
+Before any provider-side rollback, obtain a separate, explicit, one-time
+authorization from the Owner or Boss. The approval must identify all of:
 
-## Deploy rollback — two paths
+- the exact affected surface (API or Web);
+- the exact current deployment identity;
+- the exact target deployment ID and immutable URL;
+- the single exact action authorized; and
+- the incident/evidence reference and approval timestamp.
 
-**Fast path — Vercel instant rollback.** Revert the deployment to
-the previous production deployment in the Vercel dashboard. Use this
-when production is broken now. It is the fastest way back to a known
-good state, but it leaves main ahead of production — so it must be
-followed by the repo path the same day.
-
-**Repo path — revert-merge PR.** `git revert <merge-commit>` of the
-faulty merge, opened as a PR and merged through QA like any other
-change (PASS + green CI). Grouped deploys roll back as a group: revert
-the whole group, never one part of it. After either path, main and
-production must agree again — that is what the smoke script verifies.
+Authorization for one surface, target, and action grants no authority for any
+other surface, target, database operation, repeated attempt, or future action.
+If approval is absent, ambiguous, stale, or does not match the proposed action,
+**STOP**. A manager may coordinate and notify, but cannot substitute for the
+required Owner/Boss authorization. Execution and post-action verification may
+occur only after that separate authorization and under its exact scope.
 
 ## Database migration recovery — forward-only
 

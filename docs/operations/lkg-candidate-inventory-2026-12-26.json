@@ -124,7 +124,8 @@
     "incompatible_database": "STOP",
     "missing_recovery_target": "STOP",
     "unknown_evidence": "STOP",
-    "missing_owner_approval": "STOP"
+    "missing_owner_approval": "STOP",
+    "missing_read_access": "STOP"
   },
   "rollback_authorization": "NOT AUTHORIZED",
   "rollback_authority": {

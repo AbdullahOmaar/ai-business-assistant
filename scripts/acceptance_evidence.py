@@ -313,7 +313,7 @@ def validate_acceptance_evidence(
         if count == 1:
             sources = directives[0]
             fail(sources == expected_sources, "published CSP connect-src does not exactly equal approved origin allowlist")
-            fail(any(not _origin_source(source) for source in sources),
+            fail(not any(not _origin_source(source) for source in sources),
                  "published CSP connect-src contains wildcard, broad scheme, path, or non-exact source")
     headers = web.get("security_headers")
     expected_headers = dict(expected_security_headers or _DEFAULT_SECURITY_HEADERS)
