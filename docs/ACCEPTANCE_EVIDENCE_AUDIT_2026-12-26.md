@@ -233,3 +233,63 @@ For **each** API and Web surface, collect all fields below from the existing rea
 - Add contract coverage for the Semaphore command path and the five LKG/forward-only rollback controls.
 - ACC remains **0 PASS / 1 FAIL / 5 BLOCKED / 3 NOT RUN**; Sprint 0 remains **0/10**. Published CSP/CORS, API/Web LKG, live A/B, authenticated 390×844/1440×900 remain unverified/not run. No provider action, persistent migration, merge, Ready transition, deploy, main write, force push, or PR #563 change.
 - Commercial invariants unchanged: dynamic admin-configured 14-day trial (never 10); WhatsApp service caps 300 / 1,000 / 2,000; offers 10 / 30 / 60; prepaid top-up 100 = 490 EGP / 30 SAR; marketing/offer messages prepaid, never unlimited.
+
+
+---
+
+## 10. EXEC-PULSE-20261226-0228 — exact-head CI revalidation and live-acceptance handoff
+
+### Exact-head CI evidence (repository/CI layer only)
+
+- PR #568 remains **OPEN / DRAFT / UNMERGED** on `aiba/plat-02-trial-01`; exact head: `cf7e5f12f164b20cb649d47eaeb41be6d97a8a71`.
+- Verify run [51870741862](https://github.com/AbdullahOmaar/ai-business-assistant/actions/runs/51870741862) completed **SUCCESS, 13/13 jobs** on that exact full SHA. All selected jobs completed: `detect-changes`, `backend-accounting`, `frontend-unit-tests`, `release-chain`, `answer-eval`, `frontend-dependency-audit`, `project-knowledge`, `authenticated-api-smoke`, `frontend-production-build`, `backend-container`, `backend-dependency-audit`, `secrets-scan`, and `all-checks-passed`. Aggregate job [160368659044](https://github.com/AbdullahOmaar/ai-business-assistant/actions/runs/51870741862/job/160368659044) is SUCCESS.
+- Backend regression job [160367158203](https://github.com/AbdullahOmaar/ai-business-assistant/actions/runs/51870741862/job/160367158203) completed SUCCESS. Authenticated smoke job [160367158291](https://github.com/AbdullahOmaar/ai-business-assistant/actions/runs/51870741862/job/160367158291) completed SUCCESS and logged exact candidate API SHA/readiness, unauthenticated denial, two isolated synthetic identities/workspaces, bidirectional cross-tenant workspace denial, exact-origin CORS positive preflight/GET and lookalike-origin rejection, invoice/audit checks, and cross-tenant denial.
+- **Important CI limitation:** the authenticated smoke log also records `isolated_demo_seed_failed` at `environment_validation`, reason `database_url_target_mismatch`; Demo sessions remained disabled. The smoke's synthetic CI assertions are not evidence that live Demo provisioning or authenticated Preview sessions work.
+- Migration-bearing jobs ran their migration steps only against disposable GitHub Actions PostgreSQL service containers. This is CI-only; no persistent, shared, production, Neon, or unidentified database migration is evidenced.
+- GitGuardian check [160367076435](https://github.com/AbdullahOmaar/ai-business-assistant/runs/160367076435): **SUCCESS**, 52 commits scanned without uncovering secrets.
+- Cloudflare Pages check [160367147930](https://github.com/AbdullahOmaar/ai-business-assistant/runs/160367147930): **FAILURE / Build failed**, linked deployment `a7f43493-8f75-496c-9296-066161bb0715`. The visible GitHub check exposes only the short commit prefix `cf7e5f1`; provider build logs, first failing command, exit code and full provider-side SHA remain unavailable. Root cause **UNKNOWN**.
+- Semaphore combined status remains **FAILURE** on this exact head; pipeline: https://abdullahomar.semaphoreci.com/workflows/86ba85a8-5ed5-4015-beae-2af37c3bcbdf?pipeline_id=e7806c06-abbb-4c37-a1e6-83495d2b18f6. Failed task/step and root cause remain **UNKNOWN**. No retry was initiated.
+
+### TEN-01 — CI evidence versus deployed A/B proof
+
+- **CI PASS for the named synthetic regression slice only:** the existing tenant-boundary module includes bidirectional synthetic Tenant A/B cross-read/mutation denial, foreign-resource-ID denial with before/after side-effect checks, foreign customer/product invoice-reference rejection, and additional statement/report/purchase-order boundaries. The exact-head backend regression and authenticated smoke jobs completed SUCCESS.
+- **Live deployed Tenant A→B and B→A: NOT RUN.** No authenticated Preview session or deployed two-tenant evidence was created by this checkpoint. The smoke's `database_url_target_mismatch` left Demo sessions disabled. Do not promote CI synthetic coverage to live acceptance.
+
+### API/Web deployment identity and LKG — separate live records
+
+The existing read-only procedures remain controlling: `docs/DEPLOYMENT_IDENTITY_ACCEPTANCE.md`, `docs/ROLLBACK_RUNBOOK.md`, and `docs/ROLLBACK_FORWARD_ONLY.md`.
+
+| Required live proof | API | Web |
+|---|---|---|
+| Provider project/service, deployment ID, immutable canonical URL | NOT VERIFIED | NOT VERIFIED |
+| Environment, branch, full 40-character source SHA | NOT VERIFIED | NOT VERIFIED |
+| Successful terminal provider deployment state | NOT VERIFIED | NOT VERIFIED |
+| Prior Owner acceptance of same SHA on same surface/environment, with reference + timestamp | NOT VERIFIED | NOT VERIFIED |
+| Runtime identity | `GET /version.commit` must match first 12 chars of full SHA | Served build-info fingerprint must match first 12 chars of full SHA |
+| Liveness/readiness or canonical response | `GET /health` 200/status ok and `GET /readyz` 200/status ready | Canonical Web GET HTTP 200 |
+| Runtime config / effective published security policy | N/A | `GET /runtime-config.json` must reference one exact policy-approved API origin; inspect actual enforced CSP `connect-src` |
+| Deployed CORS controls | Approved-origin preflight + GET echo exact Origin; unlisted + lookalike origins omit `Access-Control-Allow-Origin` and browser read is denied | N/A |
+| Compatibility and read-only recovery-target availability | NOT VERIFIED | NOT VERIFIED |
+| LKG verdict | **NOT VERIFIED AS LKG** | **NOT VERIFIED AS LKG** |
+
+A candidate becomes LKG only after all five runbook gates are independently evidenced for that surface: immutable identity, prior same-surface/environment Owner acceptance, matching runtime evidence, compatibility review, and read-only recoverability. API and Web are separate decisions; a green Verify, provider “Ready” badge, recent deployment, or matching version string alone is insufficient. Missing any field means **NOT VERIFIED AS LKG**. Rollback remains **NOT AUTHORIZED / NOT RUN**.
+
+### Live acceptance execution criteria and owner-reserved inputs
+
+No live action was performed. Once the owner supplies an authorized read-only path, execute only against existing deployments and the exact approved origins; do not bypass SSO, create sessions, mutate tenants, change settings, retry builds, or redeploy.
+
+1. **Provider identity first:** obtain the provider project/service, deployment ID, immutable canonical URL, environment, branch, full 40-character SHA, terminal state and timestamp independently for API and Web. The full SHA must equal the reviewed candidate SHA. For the failed Cloudflare build, obtain sanitized existing build logs showing initialization, install, build command, first failing step, exit code, build image/runtime and sanitized error excerpt. For Vercel, obtain read-only deployment metadata or an owner-authorized read-only viewing session; SSO/quota are not to be bypassed.
+2. **API GET-only proof:** on the identified canonical deployment, record HTTP status and sanitized non-sensitive fields from `GET /health`, `GET /readyz`, and `GET /version`. Require 200/status ok, 200/status ready, and `version.commit` matching the first 12 characters of the provider-correlated full SHA. Record environment and deploymentMode; unknown/missing identity fails.
+3. **Web GET-only proof:** require canonical document HTTP 200; fetch `/runtime-config.json` and confirm `apiBaseUrl` is exactly one policy-approved API origin; capture the actual enforced `Content-Security-Policy` response header and compare its effective `connect-src` against the shared exact-origin policy. No wildcard, unlisted host, suffix match, broad scheme, path or credential-bearing origin.
+4. **Published CORS controls:** from the approved Web origin, run preflight and GET and require byte-for-byte `Access-Control-Allow-Origin` echo. Repeat with at least one unlisted and one lookalike origin; require the header absent and browser JavaScript unable to read the response cross-origin. Preserve sanitized evidence only.
+5. **Independent LKG decision:** complete all five LKG gates separately for API and Web, including prior Owner acceptance reference/timestamp for the exact same SHA, surface and environment, compatibility/incident review, and read-only confirmation that the exact provider recovery target remains available. Do not execute rollback or redeploy.
+6. **Separate live visual/A-B gates:** only with separately authorized authenticated synthetic identities, capture genuine 390×844 and 1440×900 screenshots tied to the same verified deployment identity; execute the approved bidirectional Tenant A/B read/list/detail/mutation negative controls, owner-positive controls, cache/fresh-session checks and cleanup. These are separate live acceptance items, not implied by the read-only identity checks.
+
+**Owner inputs required to unblock:** sanitized read-only Cloudflare build logs for the existing failed deployment; read-only Vercel API/Web deployment metadata or an authorized read-only session past SSO; and, for the later authenticated visual/A/B gate only, separately delivered synthetic identities through a secure channel. No credentials, cookies, tokens, customer data or database URLs belong in this repository or chat.
+
+### Aggregate and invariant preservation
+
+- ACC remains **0 PASS / 1 FAIL / 5 BLOCKED / 3 NOT RUN**. Sprint 0 remains **0/10**.
+- Published CSP/deployed CORS: **NOT VERIFIED**. API LKG and Web LKG: **NOT VERIFIED AS LKG**. Live Tenant A→B and B→A: **NOT RUN**. Authenticated 390×844 and 1440×900: **NOT RUN**. Rollback: **NOT AUTHORIZED / NOT RUN**.
+- PR #563 remains untouched and frozen at `365e04dd1816a285bc2064d145c51d02e687231a`. PR #568 remains Draft/Open/Unmerged. No merge, Ready, publish, deploy, manual redeploy, provider write, force push, main write, deletion, payment, secret exposure, or persistent migration.
+- Commercial invariants unchanged: dynamic admin-configured **14-day** trial (never 10); WhatsApp service caps **300 / 1,000 / 2,000**; offers **10 / 30 / 60**; prepaid top-up **100 units = 490 EGP / 30 SAR**; marketing/offer messages prepaid, never unlimited.

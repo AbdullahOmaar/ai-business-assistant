@@ -124,3 +124,41 @@ def test_approved_commercial_invariants_are_explicit_in_the_ledger():
     )
     missing = [item for item in required if item not in ledger]
     assert not missing, f"Commercial invariants are missing or drifted: {missing}"
+
+
+
+def test_latest_ten01_lkg_and_deployment_identity_checkpoint_keeps_ci_live_boundary():
+    ledger = LEDGER.read_text(encoding="utf-8")
+    for item in (
+        "EXEC-PULSE-20261226-0228",
+        "cf7e5f12f164b20cb649d47eaeb41be6d97a8a71",
+        "Verify run [51870741862]",
+        "COMPLETED / SUCCESS, 13/13 jobs",
+        "isolated_demo_seed_failed",
+        "database_url_target_mismatch",
+        "Live deployed Tenant A→B and B→A: NOT RUN",
+        "API LKG",
+        "NOT VERIFIED AS LKG",
+        "Rollback remains **NOT AUTHORIZED / NOT RUN**",
+        "Cloudflare Pages check [160367147930]",
+        "Semaphore combined status remains **FAILURE**",
+        "390×844 and 1440×900 screenshots",
+        "0 PASS / 1 FAIL / 5 BLOCKED / 3 NOT RUN",
+        "Sprint 0 remains **0/10**",
+    ):
+        assert item in ledger, f"Latest TEN-01/LKG checkpoint is missing: {item}"
+
+    deployment = DEPLOYMENT_PROCEDURE.read_text(encoding="utf-8")
+    for item in (
+        "Provider project/service and deployment ID",
+        "Immutable canonical deployment URL",
+        "full 40-character SHA",
+        "GET /health",
+        "GET /readyz",
+        "GET /version",
+        "runtime-config.json",
+        "effective enforced",
+        "unlisted and lookalike origins",
+        "BLOCKED/NOT VERIFIED",
+    ):
+        assert item in deployment, f"Deployment identity live criterion is missing: {item}"
