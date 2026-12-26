@@ -179,6 +179,18 @@ def test_deployments_must_reach_successful_terminal_state():
     assert "Web deployment has not reached terminal status" in result["reasons"]
 
 
+def test_future_dated_api_and_web_evidence_is_not_verified():
+    api, web, _ = valid_records()
+    api["timestamp"] = (NOW + timedelta(seconds=1)).isoformat()
+    web["timestamp"] = (NOW + timedelta(seconds=1)).isoformat()
+
+    result = evaluate(api=api, web=web)
+
+    assert result["status"] == "NOT VERIFIED"
+    assert "API evidence timestamp is in the future" in result["reasons"]
+    assert "Web evidence timestamp is in the future" in result["reasons"]
+
+
 def test_naive_or_missing_timestamp_is_not_verified():
     api, web, _ = valid_records()
     api["timestamp"] = "2026-12-26T02:59:00"

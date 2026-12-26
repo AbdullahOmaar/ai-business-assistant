@@ -186,6 +186,10 @@ def validate_acceptance_evidence(
         if observed_at is not None:
             age_seconds = (now - observed_at).total_seconds()
             need(
+                age_seconds >= 0,
+                f"{surface} evidence timestamp is in the future",
+            )
+            need(
                 age_seconds <= max_age_seconds,
                 f"{surface} evidence is stale for the supplied freshness window",
             )
