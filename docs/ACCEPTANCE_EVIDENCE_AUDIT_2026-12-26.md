@@ -368,3 +368,6 @@ No live action was performed. Once the owner supplies an authorized read-only pa
 - ACC remains **0 PASS / 1 FAIL / 5 BLOCKED / 3 NOT RUN**; Sprint 0 remains **0/10**.
 - No new feature, migration, provider write, deploy, manual redeploy, publish, merge, Ready transition, main write, force push, secret/credential exposure, or deletion. PR #563 remains frozen and untouched.
 - Commercial invariants unchanged: dynamic admin-configured **14-day** trial (never 10); WhatsApp service caps **300 / 1,000 / 2,000**; offers **10 / 30 / 60**; prepaid top-up **100 units = 490 EGP / 30 SAR**; marketing/offer messages prepaid, never unlimited.
+
+
+**Explicit current status fields:** Semaphore push Pipeline: **FAILURE**; Semaphore cause: **UNKNOWN**. API deployment ID: **NOT VERIFIED**. Cloudflare deployment ID: `6b01b214-e07d-47b3-bb41-a5b749dabc4d` (failed build only). Rollback: **NOT AUTHORIZED / NOT RUN**. Sprint 0 remains **0/10**.

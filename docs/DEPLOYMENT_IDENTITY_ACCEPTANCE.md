@@ -202,3 +202,6 @@ A published-header PASS requires, on the identified canonical Web deployment:
 4. Bind every captured header/result to timestamp, canonical URL, provider deployment ID, provider-reported full SHA, and HTTP status. Redact secrets and cookies.
 
 **Never infer published headers from source configuration.** Until provider identity and these live response checks are available, published CSP/CORS and Web security-header acceptance remain **NOT VERIFIED**. This section does not authorize provider writes, sessions, deploys, retries, or setting changes.
+
+
+**Current ID fields, stated explicitly:** API deployment ID: **NOT VERIFIED**. Cloudflare deployment ID: `6b01b214-e07d-47b3-bb41-a5b749dabc4d` (failed build only; not a successful deployment identity).
