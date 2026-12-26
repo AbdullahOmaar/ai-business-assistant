@@ -55,3 +55,11 @@ PR #563 remains OPEN / DRAFT / UNMERGED at `365e04dd1816a285bc2064d145c51d02e687
 - The visual capture timed out waiting for `app-root`. Exact-source inspection confirms the Angular root component selector is `aba-root` (`frontend/src/app/app.component.ts` and `frontend/src/index.html`); the harness had used the wrong selector.
 - Only the capture harness selector is corrected from `app-root` to `aba-root`. All other render, overflow, same-origin, screenshot and artifact checks are retained.
 - Backend regression: 1,785 passed, 2 skipped, 56 warnings. No screenshot was produced in this attempt; a fresh Verify is required to establish visual capture success.
+
+
+## Third exact-head CI attempt and targeted correction
+
+- Verify run `51890239619` on `173430895b89d4331b8413a15af8780533afeed3`: COMPLETED / FAILURE. Runner/Chromium installation and Angular build succeeded; the capture reached the rendered-content check.
+- For Arabic mobile, the browser reported body text length 536 and document width 390 at viewport width 390 (no overflow), while the root host's own `getClientRects()` was empty. The Angular root host is layout-only; its rendered descendants own the visible boxes.
+- The harness now checks for at least one visible descendant inside `aba-root` and measures text within that root. No application UI/CSS behavior changed; overflow, browser-error, same-origin, screenshot-size and artifact assertions remain.
+- Backend regression: 1,785 passed, 2 skipped, 56 warnings. No screenshots were produced in this attempt; fresh exact-head Verify and artifact inspection remain mandatory.

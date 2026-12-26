@@ -98,10 +98,16 @@ try {
     await page.locator('aba-root').waitFor({ state: 'visible', timeout: 15000 });
     await page.waitForTimeout(750);
     const rendered = await page.evaluate(() => {
-      const root = document.querySelector('app-root');
+      const root = document.querySelector('aba-root');
+      const visibleDescendant = root && [...root.querySelectorAll('*')].some((element) => {
+        const style = window.getComputedStyle(element);
+        return style.display !== 'none'
+          && style.visibility !== 'hidden'
+          && element.getClientRects().length > 0;
+      });
       return {
-        rootVisible: Boolean(root && root.getClientRects().length),
-        textLength: (document.body?.innerText ?? '').trim().length,
+        rootVisible: Boolean(root && visibleDescendant),
+        textLength: (root?.innerText ?? '').trim().length,
         viewportWidth: window.innerWidth,
         documentWidth: Math.max(
           document.documentElement.scrollWidth,
