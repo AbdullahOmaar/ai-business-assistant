@@ -435,25 +435,56 @@ def test_configure_firebase_auth_fails_closed_without_admin_credentials_outside_
     assert not hasattr(target.state, "principal_resolver")
 
 
-def test_version_info_reports_provider_environment_and_explicit_mode(monkeypatch):
-    monkeypatch.setenv("VERCEL_GIT_COMMIT_SHA", "1234567890abcdef")
-    monkeypatch.setenv("GITHUB_SHA", "fallback-sha")
+def test_version_info_reports_full_provider_sha_and_explicit_mode(monkeypatch):
+    full_sha = "ABCDEF0123456789abcdef0123456789abcdef01"
+    monkeypatch.setenv("VERCEL_GIT_COMMIT_SHA", full_sha)
+    monkeypatch.setenv("GITHUB_SHA", "fedcba9876543210fedcba9876543210fedcba98")
     monkeypatch.setenv("VERCEL_ENV", "production")
     monkeypatch.setenv("AIBA_DEPLOYMENT_MODE", "demo")
     info = version_info()
     assert info["version"] == app.version
-    assert info["commit"] == "1234567890ab"
+    assert info["commit"] == "abcdef012345"
     assert info["environment"] == "production"
     assert info["deploymentMode"] == "demo"
+
+
+@pytest.mark.parametrize(
+    "invalid_sha",
+    [
+        "1234567890abcdef",  # short
+        "a" * 39,            # one character short
+        "a" * 41,            # too long
+        "g" * 40,            # non-hexadecimal
+        "a" * 39 + "-",      # invalid final character
+    ],
+)
+def test_version_info_fails_closed_for_invalid_preferred_vercel_sha(monkeypatch, invalid_sha):
+    monkeypatch.setenv("VERCEL_GIT_COMMIT_SHA", invalid_sha)
+    monkeypatch.setenv("GITHUB_SHA", "fedcba9876543210fedcba9876543210fedcba98")
+    assert version_info()["commit"] == "unknown"
+
+
+def test_version_info_uses_full_github_sha_when_vercel_sha_is_absent(monkeypatch):
+    monkeypatch.delenv("VERCEL_GIT_COMMIT_SHA", raising=False)
+    monkeypatch.setenv("GITHUB_SHA", "fedcba9876543210fedcba9876543210fedcba98")
+    assert version_info()["commit"] == "fedcba987654"
+
+
+def test_version_info_fails_closed_when_both_commit_identities_are_missing(monkeypatch):
+    monkeypatch.delenv("VERCEL_GIT_COMMIT_SHA", raising=False)
+    monkeypatch.delenv("GITHUB_SHA", raising=False)
+    assert version_info()["commit"] == "unknown"
 
 
 def test_version_info_fails_closed_when_explicit_mode_is_missing(monkeypatch):
     monkeypatch.setenv("VERCEL_ENV", "production")
     monkeypatch.delenv("AIBA_DEPLOYMENT_MODE", raising=False)
+    monkeypatch.delenv("VERCEL_GIT_COMMIT_SHA", raising=False)
+    monkeypatch.delenv("GITHUB_SHA", raising=False)
     info = version_info()
+    assert info["commit"] == "unknown"
     assert info["environment"] == "production"
     assert info["deploymentMode"] == "unknown"
-
 
 
 def test_firebase_jwks_cache_reuses_keys_until_server_cache_control_expires(monkeypatch):
