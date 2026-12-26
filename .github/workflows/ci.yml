@@ -323,7 +323,7 @@ jobs:
           python scripts/lkg_inventory_validator.py
           python -m unittest discover -s tests -p 'test_lkg_inventory_validator.py' -v
           python scripts/s1_09a_evidence_validator.py
-          python -m unittest discover -s tests -p 'test_s1_09a_evidence_validator.py' -v
+          python -m unittest discover -s backend/tests -p 'test_s1_09a_evidence_validator.py' -v
           python -m unittest discover -s tests -p 'test_github_actions_slack_failure.py' -v
           python -m unittest discover -s tests -p 'test_ci_validation_scope.py' -v
 
