@@ -1,0 +1,40 @@
+# S1-06 — rendered visual smoke CI
+
+Date: 2026-12-26. PR #568, branch `aiba/plat-02-trial-01`.
+
+## Pre-change check
+
+- Exact baseline: `78dc2d1ba5f4fb527cd405abb2fd261420be767b`.
+- Verify run `51887349901`: COMPLETED / SUCCESS, 13/13 jobs including `all-checks-passed`.
+- Backend regression on that exact baseline: 1,785 passed, 2 skipped, 56 warnings.
+- The existing `frontend/tools/visual-regression/capture.mjs` captured Arabic mobile 390×844, English mobile 390×844, and Arabic desktop 1440×900, but its README explicitly kept the harness outside CI.
+- The existing frontend CI ran source tests and production compilation; the authenticated smoke job exercised API contracts, not browser rendering or screenshot artifacts.
+
+## Implementation scope
+
+- Harden the existing capture harness to assert a visible/non-empty Angular app root, no uncaught page errors, no horizontal overflow, and non-empty screenshots.
+- Restrict browser network requests to the local static capture server. External origins are blocked and their origins are recorded in the manifest; no live API, login, session, or provider access is attempted.
+- Run the capture harness after the exact-SHA frontend production build using ephemeral Playwright 1.57.0 + Chromium tooling. Do not add a runtime dependency or modify package manifests/lockfiles.
+- Upload the three screenshots and manifest as a GitHub Actions artifact. Do not add a committed visual baseline or nondeterministic pixel-diff CI gate; reviewers inspect the artifact and may compare baselines manually on the same rendering environment.
+
+## Acceptance
+
+1. The exact-candidate Verify run completes with all 13 jobs SUCCESS, including `all-checks-passed`.
+2. The frontend production-build job runs the visual capture step successfully on the same full SHA.
+3. The artifact contains all three named PNGs and `manifest.json`; each image corresponds to its stated viewport and locale.
+4. A failed render, uncaught browser error, horizontal overflow, or missing/empty screenshot fails the CI job.
+
+## Explicit limits and controls
+
+- Signed-out login surfaces only; authenticated workspace views remain NOT RUN.
+- This does not prove live/demo deployment, authenticated 390×844 or 1440×900 acceptance, live tenant A/B, provider SHA identity, published CSP/CORS, LKG, or rollback.
+- No application behavior, API, migration, database schema, payment, pricing, secrets, provider settings, deployment, publish, Ready transition, merge, main, or PR #563 changes.
+- Any migration/schema checks selected by the broad workflow-change fallback use disposable GitHub Actions PostgreSQL only; no persistent/shared/production database is targeted.
+
+## Checkpoint state
+
+Implementation is prepared in the same candidate commit as this record. Exact-head Verify and artifact evidence must be read after push; predecessor results do not transfer.
+
+# Frozen neighboring work
+
+PR #563 remains OPEN / DRAFT / UNMERGED at `365e04dd1816a285bc2064d145c51d02e687231a` and is not modified by this batch.
