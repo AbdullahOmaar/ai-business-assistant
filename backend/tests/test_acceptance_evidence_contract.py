@@ -73,8 +73,24 @@ def test_exact_origin_and_read_only_deployment_acceptance_inventory_remains_pres
     )
     missing = [item for item in required_cors_tests if item not in cors_source]
     assert not missing, f"Exact-origin CORS regressions are missing: {missing}"
-    for item in ("GET /health", "GET /readyz", "GET /version", "runtime-config.json", "Access-Control-Allow-Origin"):
+    for item in (
+        "GET /health", "GET /readyz", "GET /version", "runtime-config.json",
+        "Access-Control-Allow-Origin", "Published evidence record and strict PASS rule",
+        "Immutable canonical deployment URL", "full 40-character SHA",
+        "effective enforced", "unlisted and lookalike origins",
+        "BLOCKED/NOT VERIFIED", "Cloudflare Pages", "Vercel Preview",
+    ):
         assert item in deployment, f"Read-only deployment procedure is missing: {item}"
+
+    ledger = LEDGER.read_text(encoding="utf-8")
+    for item in (
+        "EXEC-PULSE-20261226-0158", "11 completed jobs SUCCESS",
+        "backend-accounting IN PROGRESS", "49 commits scanned",
+        "Cloudflare Pages: FAILURE", "Sprint 1 Phase 1",
+        "effective enforced", "byte-for-byte", "0 PASS / 1 FAIL / 5 BLOCKED / 3 NOT RUN",
+        "Authenticated 390×844 and 1440×900: **NOT RUN**",
+    ):
+        assert item in ledger, f"Published-origin acceptance ledger is missing: {item}"
 
 
 def test_approved_commercial_invariants_are_explicit_in_the_ledger():

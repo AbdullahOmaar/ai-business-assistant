@@ -120,3 +120,74 @@ A green Verify, recent deployment, provider “Ready” label, or version string
 ## 7. Checkpoint completion rule
 
 This ledger records the pre-write exact-head evidence and intended checks. The resulting checkpoint commit SHA and its Verify/check-run conclusions must be read from GitHub after the commit; no predecessor-head result may be transferred to the new SHA. If Verify is pending, stop writes. If red, fix only the documented failure.
+
+
+---
+
+## 8. EXEC-PULSE-20261226-0158 — Phase 1 published-origin / deployment-identity evidence gap
+
+**Ordered item:** Sprint 1 Phase 1 — close the repository-to-published-environment evidence gap for exact-origin CSP/CORS and API/Web deployment identity. This is a read-only acceptance specification and evidence inventory, not a live PASS.
+
+### Exact-head snapshot before this checkpoint
+
+- PR #568 is OPEN / DRAFT / UNMERGED on `aiba/plat-02-trial-01`; inspected head: `5a1dc0334ea788ab43f77dbb4e4bb871e8aa6032`.
+- Verify run [51867949571](https://github.com/AbdullahOmaar/ai-business-assistant/actions/runs/51867949571) is **IN PROGRESS** on that exact head. Latest observed job snapshot: 11 completed jobs SUCCESS; `backend-accounting` IN PROGRESS; `all-checks-passed` not yet present. This is NOT GREEN.
+- Cloudflare Pages: FAILURE / “Build failed”; first failing provider step, command, exit code, and root cause remain **UNKNOWN** because provider logs are not available in the read-only GitHub evidence.
+- GitGuardian: SUCCESS, 49 commits scanned, no secrets uncovered.
+- Semaphore combined status: FAILURE; provider task/root cause UNKNOWN from available status metadata.
+- No Vercel check-run or provider-correlated API/Web deployment identity was visible in the exact-head checks inspected.
+- This snapshot is historical to `5a1dc0334ea788ab43f77dbb4e4bb871e8aa6032`; it must not be transferred to a subsequent head.
+
+### Repository evidence — not published evidence
+
+- `backend/app/origin-policy.json` enumerates exact HTTPS Demo/Preview API and Web origins and static `connect-src` origins.
+- `backend/app/cors.py` uses exact-origin matching and fail-closed deployment-mode validation; wildcard and unlisted/lookalike origins are rejected.
+- `frontend/vercel.json` and `frontend/public/_headers` carry static CSP policy; the frontend unit test compares their `connect-src` sets against the shared policy.
+- Backend origin-policy tests and authenticated CI smoke exercise positive exact-origin CORS and negative lookalike-origin behavior in CI.
+- None of these repository/CI facts proves which provider deployment is currently served or what headers it publishes.
+
+### Live acceptance record — separate API and Web rows required
+
+For **each** API and Web surface, collect all fields below from the existing read-only provider deployment view and matching public GET responses. Keep the full SHA and immutable URL together; redact secrets and all credentials.
+
+| Required field | API acceptance | Web acceptance |
+|---|---|---|
+| Provider project/service + deployment ID | Record exact values | Record exact values |
+| Immutable canonical deployment URL | Record exact URL | Record exact URL |
+| Environment + branch | Record exact values | Record exact values |
+| Full 40-character source SHA | Must equal reviewed candidate SHA | Must equal the same reviewed candidate SHA |
+| Provider terminal result | Must be successful/complete, not queued/building/failed | Must be successful/complete, not queued/building/failed |
+| Runtime identity | `GET /version` commit equals first 12 chars of full SHA; record `version`, `environment`, `deploymentMode` | Canonical Web GET returns HTTP 200; served build-info commit equals first 12 chars of full SHA |
+| Readiness | `GET /health` = 200/status ok and `GET /readyz` = 200/status ready | N/A |
+| Runtime config | N/A | `GET /runtime-config.json`; API base is one exact policy-approved API origin; no secret values are recorded |
+| Effective published CSP | N/A | Capture enforced response `Content-Security-Policy` from the actual canonical Web document; inspect actual `connect-src` |
+| Published CORS positive control | Approved Web Origin GET/preflight returns exact byte-for-byte `Access-Control-Allow-Origin` | N/A |
+| Published CORS negative control | Unlisted and lookalike origins receive no `Access-Control-Allow-Origin`; browser cannot read the response cross-origin | N/A |
+| Evidence binding | Timestamp, request URL, HTTP status, provider deployment ID, full SHA, sanitized response/header excerpt | Same, plus viewport/browser metadata if a screenshot is later authorized |
+
+### Exact-origin acceptance rule
+
+- Compare the **effective enforced** published CSP `connect-src` against `'self'` plus the exact API aliases and static origins in `origin-policy.json`. No wildcard, suffix match, unlisted hostname, path, query, fragment, credentials, or broad scheme source is accepted.
+- From the exact approved Web origin, test API preflight and GET. Require `Access-Control-Allow-Origin` to equal the request Origin byte-for-byte. Repeat with at least one unlisted origin and one lookalike origin; require the header to be absent. Record browser-enforced read denial for negative controls.
+- Do not substitute static configuration inspection, GitHub CI, a provider bot comment, a branch URL, or a “Ready” badge for deployed headers/runtime identity.
+
+### PASS / BLOCKED decision
+
+**PASS for this Phase-1 item only if** both API and Web provider identities are bound to the same reviewed full SHA; both provider deployments have successful terminal results; API health/readiness/version and Web canonical HTTP 200/build fingerprint match that SHA; the actual published enforced CSP passes the exact-origin comparison; and deployed CORS positive and negative controls pass. Missing any field, SSO/quota restriction, unavailable provider logs, or inability to establish deployment-to-SHA identity means **BLOCKED / NOT VERIFIED**, not PASS. Do not promote ACC from this documentation or from repository/CI evidence.
+
+### Owner-reserved blockers and safe unblocking
+
+- **Cloudflare build diagnosis:** existing deployment build logs are not exposed in GitHub. Owner/operator must provide sanitized read-only logs for the already-existing failed deployment(s), including first failing step/command, exit code, build image/runtime, and relevant error excerpt. No retry or redeploy.
+- **Vercel Preview identity:** Preview SSO/access and reported quota constraints prevent provider-correlated API/Web evidence. Owner/operator must supply read-only deployment details or an authorized read-only viewing session; do not bypass SSO or exhaust quota.
+- **Live A/B and authenticated 390×844 / 1440×900:** remain separate owner-authorized live acceptance activities. This checkpoint does not create sessions, mutate tenants, or capture screenshots.
+
+### Aggregate state preserved
+
+- **ACC: 0 PASS / 1 FAIL / 5 BLOCKED / 3 NOT RUN.**
+- **Sprint 0: 0/10.**
+- Published CSP/deployed exact-origin CORS: **NOT VERIFIED**.
+- API LKG and Web LKG: **NOT VERIFIED AS LKG**; rollback **NOT AUTHORIZED / NOT RUN**.
+- Live Tenant A→B and B→A: **NOT RUN**.
+- Authenticated 390×844 and 1440×900: **NOT RUN**.
+- Commercial invariants unchanged: dynamic admin-configured 14-day trial (never 10); WhatsApp service caps 300 / 1,000 / 2,000; offers 10 / 30 / 60; prepaid top-up 100 = 490 EGP / 30 SAR; marketing/offer messages prepaid, never unlimited.
+- No persistent/shared/production migration, secret/token exposure, provider write, deployment, manual redeploy, merge, Ready transition, main write, or deletion.

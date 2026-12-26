@@ -97,3 +97,31 @@ If a provider hides the full SHA or logs behind SSO/permissions, record the evid
 ## Acceptance boundary
 
 This procedure performs GET-only HTTP checks and repository-local tests. It does not create sessions, write live data, seed tenants, alter configuration, run migrations, deploy, or publish. Passing these checks is deployment-identity and origin-policy evidence only; it is not tenant-isolation acceptance or permission to enable public demo sessions.
+
+
+## 6. Published evidence record and strict PASS rule
+
+Complete one independent record for the API and one for the Web. A repository file, CI result, provider bot comment, branch URL, or provider “Ready” label is not a substitute for provider-correlated identity plus a matching live response.
+
+| Field | API | Web |
+|---|---|---|
+| Provider project/service and deployment ID | Required | Required |
+| Immutable canonical deployment URL | Required | Required |
+| Environment, branch, full 40-character SHA | Required; SHA must equal reviewed candidate | Required; same reviewed candidate SHA |
+| Successful terminal provider status | Required | Required |
+| Runtime fingerprint | `GET /version` commit equals first 12 chars of full SHA | Served build-info commit equals first 12 chars of full SHA |
+| Health/readiness | `GET /health` 200/status ok; `GET /readyz` 200/status ready | N/A |
+| Canonical response | N/A | Canonical Web GET returns HTTP 200 |
+| Runtime config | N/A | `GET /runtime-config.json`; API base exactly matches an approved API origin |
+| Published security policy | N/A | Actual enforced response `Content-Security-Policy` header inspected |
+| Deployed CORS controls | Approved Web Origin preflight + GET echo exact Origin; unlisted and lookalike origins omit `Access-Control-Allow-Origin` | N/A |
+
+For the Web CSP, compare the actual enforced `connect-src` directive to exactly `'self'`, the approved API aliases, and `connectSrcStatic` from `backend/app/origin-policy.json`. Reject wildcard, unlisted host, suffix match, path, query, fragment, credentials, or broad scheme sources. For CORS, verify both positive and negative controls in a real browser context; the negative response must not be readable cross-origin.
+
+**PASS only when** the API and Web records bind to the same reviewed full SHA, both provider deployments are successful and terminal, runtime fingerprints match, and published CSP plus deployed CORS controls pass. Missing evidence, SSO/quota restrictions, failed builds, or unavailable provider logs means BLOCKED/NOT VERIFIED. Record timestamp, exact URL, deployment ID, full SHA, HTTP status, and sanitized header/identity excerpt. Never store cookies, credentials, tokens, runtime secret values, customer data, or full HAR files.
+
+### Current project-specific blocker handling
+
+- Cloudflare Pages: retain build diagnosis as UNKNOWN until the owner/operator provides sanitized read-only logs for the existing failed deployment; do not retry or redeploy.
+- Vercel Preview: retain identity as BLOCKED while SSO/quota prevents read-only correlation; do not bypass access controls or exhaust quota.
+- Live Tenant A/B and authenticated 390×844 / 1440×900 remain separately authorized live-acceptance gates, not consequences of passing this procedure.
