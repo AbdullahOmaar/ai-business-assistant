@@ -81,3 +81,9 @@ The evidence-validator unit suite is part of the S1-09A exit criteria. Backend C
 - No secrets, production changes, deployment, merge, or Ready transition occurred.
 
 **Prepared does not mean rehearsed, accepted, deployed, or released.**
+
+## Exact-head CI evidence provenance — 2026-12-26
+
+Verify [run 51901657407](https://github.com/AbdullahOmaar/ai-business-assistant/actions/runs/51901657407) completed SUCCESS on full SHA `b62116bcc0216649249e536362eff1e2f3d994e1`: 13/13 jobs, including `backend-accounting` and `all-checks-passed`; backend **1,793 passed / 2 skipped / 56 warnings**. GitGuardian SUCCESS; Cloudflare Pages separate FAILURE, cause UNKNOWN.
+
+The backend-accounting artifact `backend-pytest-results` (artifact ID `17893873258`) contains `pytest.xml`. Inspection confirms the collected cases in `tests.test_acceptance_evidence_validator` include `test_unparseable_origin_url_is_rejected_without_pass` and `test_unknown_terminal_provider_status_fails_closed`. This directly proves these S1-08A negative tests were collected and run by backend-accounting on the exact SHA, rather than merely existing in the repository. The artifact is CI provenance, not live acceptance.
