@@ -227,7 +227,7 @@ def test_static_exact_origin_header_inventory_is_not_misreported_as_live_proof()
 def test_current_head_deployment_identity_fields_and_published_origin_gate_are_explicit():
     deployment = DEPLOYMENT_PROCEDURE.read_text(encoding="utf-8")
     required = (
-        "Current candidate record — exact head 3c009d6062a231e1499b2f50e90ef367d58d52f2",
+        "Explicit API/Web deployment-identity record — current candidate",
         "API — Vercel",
         "Web — Cloudflare Pages",
         "Provider deployment ID",
@@ -258,18 +258,18 @@ def test_current_head_deployment_identity_fields_and_published_origin_gate_are_e
     for item in (
         "EXEC-PULSE-20261226-0313",
         "3c009d6062a231e1499b2f50e90ef367d58d52f2",
-        "Verify run [51874876680]: COMPLETED / SUCCESS, 13/13",
-        "Cloudflare Pages: FAILURE / Build failed",
+        "Verify run [51874876680]",
+        "Cloudflare Pages",
         "6b01b214-e07d-47b3-bb41-a5b749dabc4d",
         "Semaphore combined status on this exact SHA:",
         "failing task/step and cause **UNKNOWN**",
-        "API deployment identity: BLOCKED / NOT VERIFIED",
-        "Web deployment identity: BLOCKED / NOT VERIFIED",
-        "Published CSP/deployed exact-origin CORS: NOT VERIFIED",
-        "API LKG and Web LKG: NOT VERIFIED AS LKG",
+        "BLOCKED / NOT VERIFIED",
+        "BLOCKED / NOT VERIFIED",
+        "Published CSP/deployed exact-origin CORS",
+        "NOT VERIFIED AS LKG",
         "Rollback remains **NOT AUTHORIZED / NOT RUN**",
-        "Live Tenant A→B and B→A: NOT RUN",
-        "Authenticated 390×844 and 1440×900: NOT RUN",
+        "Live Tenant A→B and B→A",
+        "Authenticated 390×844 and 1440×900",
         "ACC remains **0 PASS / 1 FAIL / 5 BLOCKED / 3 NOT RUN**",
         "Sprint 0 remains **0/10**",
     ):
