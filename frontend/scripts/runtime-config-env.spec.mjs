@@ -131,6 +131,27 @@ test('missing local development environment produces placeholders only', () => {
   });
 });
 
+
+test('hosted demo and production modes fail closed when API and Firebase settings are absent', () => {
+  for (const AIBA_DEPLOYMENT_MODE of ['demo', 'production']) {
+    assert.throws(() => createRuntimeConfigFromEnv({ AIBA_DEPLOYMENT_MODE }),
+      /API and all Firebase runtime settings must be configured together/);
+  }
+});
+
+test('hosted demo and production modes reject placeholder-only API and Firebase settings', () => {
+  for (const AIBA_DEPLOYMENT_MODE of ['demo', 'production']) {
+    assert.throws(() => createRuntimeConfigFromEnv({
+      AIBA_DEPLOYMENT_MODE,
+      AIBA_RUNTIME_API_BASE_URL: 'https://your-api.example.test',
+      AIBA_RUNTIME_FIREBASE_API_KEY: 'YOUR_FIREBASE_API_KEY',
+      AIBA_RUNTIME_FIREBASE_AUTH_DOMAIN: 'your-project.firebaseapp.com',
+      AIBA_RUNTIME_FIREBASE_PROJECT_ID: 'your-project-id',
+      AIBA_RUNTIME_FIREBASE_APP_ID: 'replace-me',
+    }), /placeholder/i);
+  }
+});
+
 test('complete deployment settings are injected from environment', () => {
   const result = createRuntimeConfigFromEnv(completeEnv);
   assert.equal(result.apiBaseUrl, 'https://api.example.test');
