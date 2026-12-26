@@ -86,12 +86,13 @@ independently **NOT VERIFIED AS LKG**; global decision is **STOP**.
 ## Offline guard and tests
 
 ```bash
-python scripts/lkg_inventory_validator.py
-python -m unittest discover -s tests -p 'test_lkg_inventory_validator.py' -v
+python scripts/validate_lkg_evidence.py
+(cd backend && python -m pytest -q tests/test_validate_lkg_evidence.py)
 ```
 
-The guard performs no network, provider, runtime, or database calls. It
-rejects incomplete LKG claims and invalid STOP/authority policy.
+The direct negative-test module lives in `backend/tests/`, matching the `backend-accounting` pytest root (`backend/` and `testpaths = ["tests"]`). Do not claim CI collection until the exact-head `backend-pytest-results/pytest.xml` artifact contains `tests.test_validate_lkg_evidence` and all three negative cases.
+
+The canonical `scripts/validate_lkg_evidence.py` guard performs no network, provider, runtime, or database calls. Its direct tests exercise incomplete LKG evidence, provider-identity mismatch, and invalid rollback authorization through `validate_inventory()`. Repository presence alone is not CI proof; exact-head backend artifact collection is required.
 
 ## Hard boundaries
 
