@@ -98,6 +98,7 @@ def candidate_is_qualified(candidate, inventory=None):
             "environment": candidate.get("environment"),
             "branch": candidate.get("branch"),
             "source_sha": sha,
+            "surface": surface,
         }
         for key, value in expected.items():
             need(value is not None and correlation.get(key) == value, "provider_correlation." + key)
@@ -116,12 +117,19 @@ def candidate_is_qualified(candidate, inventory=None):
     need(isinstance(compatibility, dict), "compatibility_review")
     if isinstance(compatibility, dict):
         for key in ("review_ref", "reviewed_by", "current_schema_revision",
-                    "candidate_schema_revision", "api_contract_revision", "data_contract_revision"):
+                    "candidate_schema_revision", "api_contract_revision", "data_contract_revision",
+                    "incident_review_ref", "incident_reviewed_by"):
             need(isinstance(compatibility.get(key), str) and bool(compatibility[key].strip()),
                  "compatibility_review." + key)
         need(isinstance(compatibility.get("dependent_releases"), list),
              "compatibility_review.dependent_releases")
         need(not_future(compatibility.get("reviewed_at")), "compatibility_review.reviewed_at")
+        need(isinstance(compatibility.get("unresolved_incidents"), list),
+             "compatibility_review.unresolved_incidents")
+        need(not_future(compatibility.get("incident_reviewed_at")),
+             "compatibility_review.incident_reviewed_at")
+        need(compatibility.get("incident_clear") is True,
+             "compatibility_review.incident_clear")
         need(compatibility.get("compatible") is True, "compatibility_review.compatible")
 
     recovery = candidate.get("recovery_target")
@@ -150,7 +158,7 @@ def candidate_is_qualified(candidate, inventory=None):
                 need(not_future(match.get("verified_at")), "recovery_target.inventory_verified_at")
                 need(isinstance(match.get("evidence"), str) and bool(match["evidence"].strip()),
                      "recovery_target.inventory_evidence")
-        for key in ("surface", "provider", "project"):
+        for key in ("surface", "provider", "project", "environment"):
             need(recovery.get(key) == candidate.get(key), "recovery_target." + key + "_match")
 
     runtime = candidate.get("runtime")

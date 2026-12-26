@@ -371,3 +371,43 @@ No live action was performed. Once the owner supplies an authorized read-only pa
 
 
 **Explicit current status fields:** Semaphore push Pipeline: **FAILURE**; Semaphore cause: **UNKNOWN**. API deployment ID: **NOT VERIFIED**. Cloudflare deployment ID: `6b01b214-e07d-47b3-bb41-a5b749dabc4d` (failed build only). Rollback: **NOT AUTHORIZED / NOT RUN**. Sprint 0 remains **0/10**.
+
+
+---
+
+## 13. EXEC-PULSE-20261226-0623 — S1-08A seven-gate re-review and acceptance-evidence validator hardening
+
+### S1-08A seven-gate re-review (repository-only)
+
+| Research gate | Re-review result | Correction in this checkpoint |
+|---|---|---|
+| Canonical `origin_url` | PASS after prior batch; HTTPS canonical origin is separate from immutable URL and must match its host | Retained strict origin/immutable URL equality |
+| Provider correlation | PASS after prior batch for repository, PR, provider, project, deployment, environment, branch, URL and full SHA | Added explicit surface binding to correlation |
+| Recovery-target identity | NEEDS HARDENING | Recovery target must also match candidate environment, in addition to surface/provider/project and its exact inventory record |
+| Compatibility evidence | NEEDS HARDENING | Added incident-review reference/reviewer/time, explicit `incident_clear=true`, and a typed unresolved-incidents list |
+| Negative tests | PASS, expanded | Added recovery-environment and incident-review negative cases |
+| STOP | PASS | Global decision remains STOP; every defined unknown/failure/identity/compatibility/recovery/approval blocker remains STOP |
+| Rollback-authority wording | PASS | Explicit one-time Owner/Boss approval for one exact surface, target and action; manager/Fast Path/checklist does not grant authority; persistent DB recovery remains prohibited |
+
+API and Web remain independently **NOT VERIFIED AS LKG**. This code does not create provider evidence or promote any candidate.
+
+### Acceptance-evidence validator — next no-owner batch
+
+The offline `scripts/acceptance_evidence.py` validator is hardened to require:
+- Exact Verify run ID/URL, full head SHA, successful conclusion, and successful `backend-accounting` plus `all-checks-passed` job verdicts.
+- Separate API and Web deployment IDs, provider/project/surface, immutable URL and canonical origin, environment, branch, repository, PR, full SHA, successful terminal state, timezone-aware timestamp, and a field-by-field provider-correlation record.
+- API health/readiness/version identity, exact positive CORS origin, and both unlisted + lookalike negative controls with absent ACAO and browser read denial.
+- Web canonical HTTP 200, build fingerprint, exact runtime-config API base, secret-exclusion assertion, exactly one enforced CSP `connect-src` equal to the supplied exact allowlist, and effective security-header values.
+- Caller-supplied freshness window; no invented freshness policy. Missing evidence returns **NOT VERIFIED**; observed mismatch/failure returns **FAIL**.
+
+Synthetic unit fixtures are deliberately labeled test-only; no live result is asserted. Run:
+```bash
+python -m pytest -q backend/tests/test_acceptance_evidence_validator.py
+python -m pytest -q backend/tests/test_acceptance_evidence_contract.py
+python scripts/lkg_inventory_validator.py
+python -m unittest discover -s tests -p 'test_lkg_inventory_validator.py' -v
+```
+
+### Execution and evidence boundary
+
+This is offline validator/test/documentation work only. No live HTTP probe, provider access, browser session, tenant mutation, database operation, migration, deployment, publish, or rollback is performed. Cloudflare/Semaphore provider diagnosis, Vercel Preview identity, S1-08B/S1-09B, live Tenant A/B, authenticated 390×844/1440×900, and live LKG/rollback remain blocked or NOT RUN.

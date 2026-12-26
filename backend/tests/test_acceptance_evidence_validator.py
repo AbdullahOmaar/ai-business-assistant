@@ -1,225 +1,209 @@
+"""Negative/positive tests for strict provider-correlated acceptance evidence."""
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import sys
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-
 from acceptance_evidence import validate_acceptance_evidence  # noqa: E402
 
-
-EXPECTED_SHA = "a" * 40
+SHA = "a" * 40
 NOW = datetime(2026, 12, 26, 3, 0, tzinfo=timezone.utc)
 API_ORIGIN = "https://api.example.test"
 WEB_ORIGIN = "https://web.example.test"
+STATIC = [
+    "https://identitytoolkit.googleapis.com",
+    "https://securetoken.googleapis.com",
+    "https://aiba.example.test",
+]
+CONNECT = ["'self'", API_ORIGIN, *STATIC]
+SECURITY = {
+    "x-frame-options": "DENY",
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+}
 
 
-def valid_records():
+def records():
     api = {
-        "deployment_id": "api-deploy-001",
-        "immutable_url": "https://api-deploy-001.example.test",
-        "environment": "preview",
-        "source_sha": EXPECTED_SHA,
-        "terminal_status": "success",
+        "surface": "API", "provider": "Vercel", "project": "api-project",
+        "deployment_id": "api-deploy-001", "immutable_url": API_ORIGIN + "/immutable/api-1",
+        "origin_url": API_ORIGIN, "environment": "Preview", "branch": "aiba/plat-02-trial-01",
+        "repository": "AbdullahOmaar/ai-business-assistant", "pull_request": 568,
+        "source_sha": SHA, "terminal_status": "success",
         "timestamp": (NOW - timedelta(minutes=2)).isoformat(),
-        "version_commit": EXPECTED_SHA[:12],
-        "health_status_code": 200,
-        "health_status": "ok",
-        "ready_status_code": 200,
-        "ready_status": "ready",
+        "provider_correlation": {
+            "repository": "AbdullahOmaar/ai-business-assistant", "pull_request": 568,
+            "branch": "aiba/plat-02-trial-01", "provider": "Vercel", "project": "api-project",
+            "deployment_id": "api-deploy-001", "immutable_url": API_ORIGIN + "/immutable/api-1",
+            "origin_url": API_ORIGIN, "environment": "Preview", "source_sha": SHA, "surface": "API",
+        },
+        "version_commit": SHA[:12], "version_environment": "Preview", "deployment_mode": "preview",
+        "health_status_code": 200, "health_status": "ok",
+        "ready_status_code": 200, "ready_status": "ready",
         "access_control_allow_origin": WEB_ORIGIN,
+        "cors_negative_controls": [
+            {"kind": "unlisted", "request_origin": "https://unlisted.example.test",
+             "access_control_allow_origin": None, "browser_read_blocked": True},
+            {"kind": "lookalike", "request_origin": "https://web.example.test.attacker.invalid",
+             "access_control_allow_origin": None, "browser_read_blocked": True},
+        ],
     }
     web = {
-        "deployment_id": "web-deploy-001",
-        "immutable_url": "https://web-deploy-001.example.test",
-        "environment": "preview",
-        "source_sha": EXPECTED_SHA,
-        "terminal_status": "success",
+        "surface": "Web", "provider": "Cloudflare Pages", "project": "web-project",
+        "deployment_id": "web-deploy-001", "immutable_url": WEB_ORIGIN + "/immutable/web-1",
+        "origin_url": WEB_ORIGIN, "environment": "Preview", "branch": "aiba/plat-02-trial-01",
+        "repository": "AbdullahOmaar/ai-business-assistant", "pull_request": 568,
+        "source_sha": SHA, "terminal_status": "success",
         "timestamp": (NOW - timedelta(minutes=3)).isoformat(),
-        "http_status": 200,
-        "build_fingerprint": EXPECTED_SHA[:12],
-        "content_security_policy": (
-            "default-src 'self'; "
-            f"connect-src 'self' {API_ORIGIN}"
-        ),
+        "provider_correlation": {
+            "repository": "AbdullahOmaar/ai-business-assistant", "pull_request": 568,
+            "branch": "aiba/plat-02-trial-01", "provider": "Cloudflare Pages", "project": "web-project",
+            "deployment_id": "web-deploy-001", "immutable_url": WEB_ORIGIN + "/immutable/web-1",
+            "origin_url": WEB_ORIGIN, "environment": "Preview", "source_sha": SHA, "surface": "Web",
+        },
+        "http_status": 200, "build_fingerprint": SHA[:12],
+        "runtime_config_api_base_url": API_ORIGIN, "runtime_config_has_no_secrets": True,
+        "content_security_policy": "default-src 'self'; connect-src " + " ".join(CONNECT),
+        "security_headers": SECURITY.copy(),
     }
-    ci = {"head_sha": EXPECTED_SHA, "conclusion": "success"}
+    ci = {"run_id": 12345, "run_url": "https://github.com/example/repo/actions/runs/12345",
+          "head_sha": SHA, "conclusion": "success",
+          "jobs": {"backend-accounting": "success", "all-checks-passed": "success"}}
     return api, web, ci
 
 
-def evaluate(api=None, web=None, ci=None, **overrides):
-    valid_api, valid_web, valid_ci = valid_records()
+def evaluate(api=None, web=None, ci=None, **kw):
+    a, w, c = records()
     return validate_acceptance_evidence(
-        expected_sha=overrides.pop("expected_sha", EXPECTED_SHA),
-        expected_environment=overrides.pop("expected_environment", "preview"),
-        expected_api_origin=overrides.pop("expected_api_origin", API_ORIGIN),
-        expected_web_origin=overrides.pop("expected_web_origin", WEB_ORIGIN),
-        ci=valid_ci if ci is None else ci,
-        api=valid_api if api is None else api,
-        web=valid_web if web is None else web,
-        now=overrides.pop("now", NOW),
-        max_age_seconds=overrides.pop("max_age_seconds", 600),
+        expected_sha=kw.get("expected_sha", SHA),
+        expected_environment=kw.get("expected_environment", "Preview"),
+        expected_api_origin=kw.get("expected_api_origin", API_ORIGIN),
+        expected_web_origin=kw.get("expected_web_origin", WEB_ORIGIN),
+        expected_repository=kw.get("expected_repository", "AbdullahOmaar/ai-business-assistant"),
+        expected_pull_request=kw.get("expected_pull_request", 568),
+        expected_branch=kw.get("expected_branch", "aiba/plat-02-trial-01"),
+        expected_api_provider=kw.get("expected_api_provider", "Vercel"),
+        expected_api_project=kw.get("expected_api_project", "api-project"),
+        expected_web_provider=kw.get("expected_web_provider", "Cloudflare Pages"),
+        expected_web_project=kw.get("expected_web_project", "web-project"),
+        expected_connect_sources=kw.get("expected_connect_sources", CONNECT),
+        ci=c if ci is None else ci, api=a if api is None else api, web=w if web is None else web,
+        now=kw.get("now", NOW), max_age_seconds=kw.get("max_age_seconds", 600),
     )
 
 
-def test_independent_api_and_web_records_pass_when_all_identity_matches():
-    api, web, ci = valid_records()
-    result = evaluate(api=api, web=web, ci=ci)
-    assert result == {"status": "PASS", "reasons": []}
+def test_complete_provider_correlated_api_web_and_exact_head_ci_pass():
+    api, web, ci = records()
+    assert evaluate(api=api, web=web, ci=ci) == {"status": "PASS", "reasons": []}
     assert api["deployment_id"] != web["deployment_id"]
 
 
-def test_missing_deployment_id_is_not_verified():
-    api, web, _ = valid_records()
-    api.pop("deployment_id")
-    result = evaluate(api=api, web=web)
-    assert result["status"] == "NOT VERIFIED"
-    assert "API deployment ID is missing" in result["reasons"]
-
-
-def test_missing_full_sha_is_not_verified():
-    api, web, _ = valid_records()
-    web.pop("source_sha")
-    result = evaluate(api=api, web=web)
-    assert result["status"] == "NOT VERIFIED"
-    assert "Web full 40-character source SHA is missing or invalid" in result["reasons"]
-
-
-def test_wrong_environment_is_not_verified():
-    api, web, _ = valid_records()
-    web["environment"] = "production"
-    result = evaluate(api=api, web=web)
-    assert result["status"] == "NOT VERIFIED"
-    assert "Web environment does not match the expected environment" in result["reasons"]
-
-
-def test_api_web_full_sha_mismatch_is_not_verified():
-    api, web, _ = valid_records()
-    web["source_sha"] = "b" * 40
-    result = evaluate(api=api, web=web)
-    assert result["status"] == "NOT VERIFIED"
-    assert "Web source SHA does not match the expected full SHA" in result["reasons"]
-
-
-def test_api_and_web_short_fingerprint_mismatch_is_not_verified():
-    api, web, _ = valid_records()
-    api["version_commit"] = "b" * 12
-    web["build_fingerprint"] = "c" * 12
-    result = evaluate(api=api, web=web)
-    assert result["status"] == "NOT VERIFIED"
-    assert "API /version fingerprint does not match the expected full SHA" in result["reasons"]
-    assert "Web build fingerprint does not match the expected full SHA" in result["reasons"]
-
-
-def test_stale_evidence_is_not_verified_using_caller_supplied_window():
-    api, web, _ = valid_records()
-    api["timestamp"] = (NOW - timedelta(minutes=11)).isoformat()
-    result = evaluate(api=api, web=web, max_age_seconds=600)
-    assert result["status"] == "NOT VERIFIED"
-    assert "API evidence is stale for the supplied freshness window" in result["reasons"]
-
-
-def test_api_health_failure_is_a_fail_not_a_pass():
-    api, web, _ = valid_records()
-    api["health_status_code"] = 503
-    result = evaluate(api=api, web=web)
-    assert result["status"] == "FAIL"
-    assert "API /health did not return HTTP 200/status ok" in result["reasons"]
-
-
-def test_api_readiness_failure_is_a_fail_not_a_pass():
-    api, web, _ = valid_records()
-    api["ready_status_code"] = 503
-    api["ready_status"] = "not_ready"
-    result = evaluate(api=api, web=web)
-    assert result["status"] == "FAIL"
-    assert "API /readyz did not return HTTP 200/status ready" in result["reasons"]
-
-
-def test_missing_published_headers_cannot_produce_pass():
-    api, web, _ = valid_records()
-    api.pop("access_control_allow_origin")
-    web.pop("content_security_policy")
-    result = evaluate(api=api, web=web)
-    assert result["status"] == "NOT VERIFIED"
-    assert "published API Access-Control-Allow-Origin header is missing" in result["reasons"]
-    assert "published enforced Web Content-Security-Policy header is missing" in result["reasons"]
-
-
-def test_mismatched_cors_origin_is_a_fail():
-    api, web, _ = valid_records()
-    api["access_control_allow_origin"] = "https://lookalike.example.test"
-    result = evaluate(api=api, web=web)
-    assert result["status"] == "FAIL"
-    assert "published API CORS origin does not exactly match the expected Web origin" in result["reasons"]
-
-
-def test_missing_or_mismatched_csp_connect_src_cannot_pass():
-    api, web, _ = valid_records()
-    web["content_security_policy"] = "default-src 'self'; connect-src *"
-    result = evaluate(api=api, web=web)
-    assert result["status"] == "FAIL"
-    assert "published CSP connect-src contains a wildcard" in result["reasons"]
-    assert "published CSP connect-src does not contain the exact expected API origin" in result["reasons"]
-
-
-def test_ci_must_be_successful_on_the_exact_full_sha():
-    api, web, ci = valid_records()
+def test_ci_requires_exact_sha_and_required_terminal_jobs():
+    api, web, ci = records()
     ci["head_sha"] = "b" * 40
     result = evaluate(api=api, web=web, ci=ci)
     assert result["status"] == "NOT VERIFIED"
-    assert "CI head SHA does not match the expected full SHA" in result["reasons"]
+    assert "CI head SHA does not match expected full SHA" in result["reasons"]
+    api, web, ci = records()
+    ci["jobs"]["all-checks-passed"] = "failure"
+    result = evaluate(api=api, web=web, ci=ci)
+    assert result["status"] == "FAIL"
 
 
-def test_deployments_must_reach_successful_terminal_state():
-    api, web, _ = valid_records()
-    web["terminal_status"] = "building"
-    result = evaluate(api=api, web=web)
+def test_provider_correlation_binds_repo_pr_branch_project_and_deployment():
+    for field, value in (("repository", "other/repo"), ("pull_request", 999),
+                         ("branch", "main"), ("project", "other"),
+                         ("deployment_id", "other-deployment"), ("source_sha", "b" * 40)):
+        api, web, ci = records()
+        api["provider_correlation"][field] = value
+        assert evaluate(api=api, web=web, ci=ci)["status"] == "NOT VERIFIED"
+
+
+def test_provider_mismatch_or_terminal_failure_is_fail():
+    api, web, ci = records()
+    web["provider"] = "Wrong provider"
+    assert evaluate(api=api, web=web, ci=ci)["status"] == "FAIL"
+    api, web, ci = records()
+    api["terminal_status"] = "failure"
+    assert evaluate(api=api, web=web, ci=ci)["status"] == "FAIL"
+
+
+def test_origin_must_be_canonical_and_match_immutable_url():
+    for value in (API_ORIGIN + "/path", API_ORIGIN + "?x=1", "https://u:p@api.example.test"):
+        api, web, ci = records()
+        api["origin_url"] = value
+        assert evaluate(api=api, web=web, ci=ci)["status"] != "PASS"
+    api, web, ci = records()
+    api["origin_url"] = "https://other.example.test"
+    assert "origin_url does not match immutable deployment URL" in evaluate(api=api, web=web, ci=ci)["reasons"]
+
+
+def test_api_web_must_share_exact_full_sha_environment_and_branch():
+    for field, value in (("source_sha", "b" * 40), ("environment", "Production"), ("branch", "main")):
+        api, web, ci = records()
+        web[field] = value
+        assert evaluate(api=api, web=web, ci=ci)["status"] != "PASS"
+
+
+def test_runtime_health_readiness_and_fingerprints_are_enforced():
+    api, web, ci = records()
+    api["health_status_code"] = 503
+    assert evaluate(api=api, web=web, ci=ci)["status"] == "FAIL"
+    api, web, ci = records()
+    api["ready_status"] = "not_ready"
+    assert evaluate(api=api, web=web, ci=ci)["status"] == "FAIL"
+    api, web, ci = records()
+    web["build_fingerprint"] = "b" * 12
+    assert evaluate(api=api, web=web, ci=ci)["status"] == "FAIL"
+
+
+def test_cors_requires_exact_positive_and_both_negative_controls():
+    api, web, ci = records()
+    api["access_control_allow_origin"] = "https://lookalike.example.test"
+    assert evaluate(api=api, web=web, ci=ci)["status"] == "FAIL"
+    api, web, ci = records()
+    api["cors_negative_controls"] = api["cors_negative_controls"][:1]
+    result = evaluate(api=api, web=web, ci=ci)
     assert result["status"] == "NOT VERIFIED"
-    assert "Web deployment has not reached terminal status" in result["reasons"]
+    assert "API CORS requires both unlisted and lookalike negative controls" in result["reasons"]
+    api, web, ci = records()
+    api["cors_negative_controls"][1]["browser_read_blocked"] = False
+    assert evaluate(api=api, web=web, ci=ci)["status"] == "NOT VERIFIED"
 
 
-def test_future_dated_api_and_web_evidence_is_not_verified():
-    api, web, _ = valid_records()
-    api["timestamp"] = (NOW + timedelta(seconds=1)).isoformat()
-    web["timestamp"] = (NOW + timedelta(seconds=1)).isoformat()
-
-    result = evaluate(api=api, web=web)
-
-    assert result["status"] == "NOT VERIFIED"
-    assert "API evidence timestamp is in the future" in result["reasons"]
-    assert "Web evidence timestamp is in the future" in result["reasons"]
-
-
-def test_naive_or_missing_timestamp_is_not_verified():
-    api, web, _ = valid_records()
-    api["timestamp"] = "2026-12-26T02:59:00"
-    result = evaluate(api=api, web=web)
-    assert result["status"] == "NOT VERIFIED"
-    assert "API timezone-aware evidence timestamp is missing or invalid" in result["reasons"]
+def test_csp_requires_exact_single_allowlist_and_rejects_wildcards_broad_schemes_paths():
+    for csp in (
+        "default-src 'self'; connect-src *",
+        "default-src 'self'; connect-src https: " + " ".join(CONNECT),
+        "default-src 'self'; connect-src " + " ".join(CONNECT) + " https://evil.example.test",
+        "default-src 'self'; connect-src https://api.example.test/path",
+        "default-src 'self'; connect-src " + " ".join(CONNECT) + "; connect-src 'self'",
+    ):
+        api, web, ci = records()
+        web["content_security_policy"] = csp
+        assert evaluate(api=api, web=web, ci=ci)["status"] == "FAIL"
 
 
-def test_missing_api_health_and_web_status_are_not_verified():
-    api, web, _ = valid_records()
-    api.pop("health_status_code")
-    web.pop("http_status")
-    result = evaluate(api=api, web=web)
-    assert result["status"] == "NOT VERIFIED"
-    assert "API /health HTTP status evidence is missing" in result["reasons"]
-    assert "canonical Web HTTP status evidence is missing" in result["reasons"]
+def test_runtime_config_and_effective_security_headers_are_required():
+    api, web, ci = records()
+    web.pop("runtime_config_api_base_url")
+    assert evaluate(api=api, web=web, ci=ci)["status"] == "NOT VERIFIED"
+    api, web, ci = records()
+    web["security_headers"]["x-frame-options"] = "SAMEORIGIN"
+    assert evaluate(api=api, web=web, ci=ci)["status"] == "FAIL"
 
 
-def test_incomplete_expected_sha_cannot_pass():
-    result = evaluate(expected_sha="abc")
-    assert result["status"] == "NOT VERIFIED"
-    assert result["reasons"] == [
-        "expected_sha must be a full 40-character hexadecimal SHA"
-    ]
+def test_stale_future_naive_and_missing_evidence_timestamps_never_pass():
+    for timestamp in ((NOW - timedelta(hours=2)).isoformat(),
+                      (NOW + timedelta(seconds=1)).isoformat(), "2026-12-26T02:59:00", None):
+        api, web, ci = records()
+        api["timestamp"] = timestamp
+        assert evaluate(api=api, web=web, ci=ci)["status"] == "NOT VERIFIED"
 
 
-def test_expected_origins_must_be_exact_https_origins():
-    result = evaluate(expected_api_origin="https://api.example.test/path")
-    assert result["status"] == "NOT VERIFIED"
-    assert result["reasons"] == [
-        "expected API and Web values must be exact HTTPS origins"
-    ]
+def test_invalid_expected_values_fail_closed():
+    assert evaluate(expected_sha="abc")["status"] == "NOT VERIFIED"
+    assert evaluate(expected_api_origin=API_ORIGIN + "/path")["status"] == "NOT VERIFIED"
+    assert evaluate(expected_pull_request=0)["status"] == "NOT VERIFIED"

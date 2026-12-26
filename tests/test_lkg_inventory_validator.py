@@ -94,6 +94,7 @@ class LkgTests(unittest.TestCase):
     def test_compatibility_requires_all_revisions_and_dependents(self):
         for field in ("current_schema_revision", "candidate_schema_revision",
                       "api_contract_revision", "data_contract_revision",
+                      "incident_review_ref", "incident_reviewed_by",
                       "review_ref", "reviewed_by"):
             c, inventory = complete_pair("API")
             c["compatibility_review"][field] = None
@@ -159,6 +160,28 @@ class LkgTests(unittest.TestCase):
         data["rollback_authority"]["scope"] = "GENERAL"
         self.assertTrue(any("rollback_authority" in e for e in validator.validate_inventory(data)))
 
+
+    def test_compatibility_requires_explicit_incident_review_and_clear_state(self):
+        for field in ("incident_review_ref", "incident_reviewed_by", "incident_reviewed_at"):
+            c, inventory = complete_pair("API")
+            c["compatibility_review"][field] = None
+            self.assertIn("compatibility_review." + field,
+                          validator.candidate_is_qualified(c, inventory)[1])
+        c, inventory = complete_pair("API")
+        c["compatibility_review"]["incident_clear"] = False
+        self.assertIn("compatibility_review.incident_clear",
+                      validator.candidate_is_qualified(c, inventory)[1])
+        c, inventory = complete_pair("API")
+        c["compatibility_review"]["unresolved_incidents"] = None
+        self.assertIn("compatibility_review.unresolved_incidents",
+                      validator.candidate_is_qualified(c, inventory)[1])
+
+    def test_recovery_target_environment_must_match_candidate(self):
+        c, inventory = complete_pair("API")
+        c["recovery_target"]["environment"] = "Production"
+        self.assertIn("recovery_target.environment_match",
+                      validator.candidate_is_qualified(c, inventory)[1])
+
     def test_complete_api_candidate_qualifies(self):
         candidate, inventory = complete_pair("API")
         self.assertTrue(validator.candidate_is_qualified(candidate, inventory)[0])
@@ -195,6 +218,10 @@ def complete_pair(surface):
             "current_schema_revision": "schema-current",
             "candidate_schema_revision": "schema-candidate",
             "api_contract_revision": "api-v1", "data_contract_revision": "data-v1",
+            "incident_review_ref": "incident-review-1",
+            "incident_reviewed_by": "reviewer",
+            "incident_reviewed_at": "2026-12-25T04:15:00Z",
+            "unresolved_incidents": [], "incident_clear": True,
             "dependent_releases": [], "compatible": True,
         },
         "recovery_target": {
