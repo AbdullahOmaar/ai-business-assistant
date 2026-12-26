@@ -72,7 +72,7 @@ class TestS109AEvidenceValidator(unittest.TestCase):
             data = copy.deepcopy(self.template)
             self.verified(data, surface)
             data[surface]["commit_sha"] = "a" * 12
-            assert any("full 40-character SHA" in e for e in validate(data))
+            assert any("full 40-character lowercase SHA" in e for e in validate(data))
             data = copy.deepcopy(self.template)
             self.verified(data, surface)
             data[surface]["commit_sha"] = "b" * 40
