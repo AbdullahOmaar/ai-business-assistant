@@ -222,3 +222,55 @@ def test_static_exact_origin_header_inventory_is_not_misreported_as_live_proof()
         "**NOT VERIFIED**",
     ):
         assert item in deployment, f"Static/live deployment identity boundary is missing: {item}"
+
+
+def test_current_head_deployment_identity_fields_and_published_origin_gate_are_explicit():
+    deployment = DEPLOYMENT_PROCEDURE.read_text(encoding="utf-8")
+    required = (
+        "Current candidate record — exact head 3c009d6062a231e1499b2f50e90ef367d58d52f2",
+        "API — Vercel",
+        "Web — Cloudflare Pages",
+        "Provider deployment ID",
+        "Immutable canonical deployment URL",
+        "Provider-reported environment",
+        "Provider-reported branch",
+        "Provider-reported full 40-character SHA",
+        "Terminal provider result",
+        "Runtime fingerprint",
+        "Health/readiness",
+        "NOT VERIFIED",
+        "BLOCKED",
+        "Cloudflare deployment ID: 6b01b214-e07d-47b3-bb41-a5b749dabc4d",
+        "API deployment ID: NOT VERIFIED",
+        "Published-header acceptance",
+        "Content-Security-Policy",
+        "Access-Control-Allow-Origin",
+        "X-Frame-Options",
+        "X-Content-Type-Options",
+        "Referrer-Policy",
+        "Permissions-Policy",
+        "never infer published headers from source configuration",
+    )
+    missing = [item for item in required if item not in deployment]
+    assert not missing, f"Current API/Web identity or published-header fields are missing: {missing}"
+
+    ledger = LEDGER.read_text(encoding="utf-8")
+    for item in (
+        "EXEC-PULSE-20261226-0313",
+        "3c009d6062a231e1499b2f50e90ef367d58d52f2",
+        "Verify run [51874876680]: COMPLETED / SUCCESS, 13/13",
+        "Cloudflare Pages: FAILURE / Build failed",
+        "6b01b214-e07d-47b3-bb41-a5b749dabc4d",
+        "Semaphore push Pipeline: FAILURE",
+        "Semaphore cause: UNKNOWN",
+        "API deployment identity: BLOCKED / NOT VERIFIED",
+        "Web deployment identity: BLOCKED / NOT VERIFIED",
+        "Published CSP/deployed exact-origin CORS: NOT VERIFIED",
+        "API LKG and Web LKG: NOT VERIFIED AS LKG",
+        "Rollback: NOT AUTHORIZED / NOT RUN",
+        "Live Tenant A→B and B→A: NOT RUN",
+        "Authenticated 390×844 and 1440×900: NOT RUN",
+        "ACC remains 0 PASS / 1 FAIL / 5 BLOCKED / 3 NOT RUN",
+        "Sprint 0 remains 0/10",
+    ):
+        assert item in ledger, f"Current exact-head deployment identity evidence is missing: {item}"

@@ -156,3 +156,49 @@ For the Web CSP, compare the actual enforced `connect-src` directive to exactly 
 - Cloudflare Pages: retain build diagnosis as UNKNOWN until the owner/operator provides sanitized read-only logs for the existing failed deployment; do not retry or redeploy.
 - Vercel Preview: retain identity as BLOCKED while SSO/quota prevents read-only correlation; do not bypass access controls or exhaust quota.
 - Live Tenant A/B and authenticated 390×844 / 1440×900 remain separately authorized live-acceptance gates, not consequences of passing this procedure.
+
+
+---
+
+## 7. Explicit API/Web deployment-identity record — current candidate
+
+This section pins the required fields independently for each surface. Values marked NOT VERIFIED or BLOCKED are deliberately not inferred from branch names, source configuration, GitHub check metadata, or stale provider comments.
+
+**Reviewed candidate:** `3c009d6062a231e1499b2f50e90ef367d58d52f2` on `aiba/plat-02-trial-01`. This is the repository candidate SHA, not proof that either provider deployed it.
+
+| Required field | API — Vercel | Web — Cloudflare Pages |
+|---|---|---|
+| Provider project/service | Expected project: `ai-business-assistant-api`; provider-side identity NOT VERIFIED | Project: `ai-business-assistant-web` (from existing GitHub Pages check link) |
+| Provider deployment ID | **NOT VERIFIED** | Existing failed deployment: `6b01b214-e07d-47b3-bb41-a5b749dabc4d` |
+| Immutable canonical deployment URL | **NOT VERIFIED** | **NOT VERIFIED**; dashboard URL is not a canonical served deployment URL |
+| Provider-reported environment | **NOT VERIFIED** | **NOT VERIFIED** |
+| Provider-reported branch | **NOT VERIFIED** | **NOT VERIFIED** |
+| Provider-reported full 40-character SHA | **NOT VERIFIED**; candidate SHA above is GitHub PR head only | **NOT VERIFIED**; Pages check is attached to candidate SHA, but provider build identity/full SHA is not exposed in available logs |
+| Terminal provider result | **NOT VERIFIED** for this candidate | **FAILURE / Build failed** for the existing deployment; not a successful terminal deployment |
+| Runtime fingerprint | `GET /version` commit **NOT RUN**; required match is first 12 chars of provider full SHA | Served build-info fingerprint **NOT RUN** |
+| Health/readiness | `GET /health` and `GET /readyz`: **NOT RUN** | Canonical Web HTTP 200: **NOT RUN** |
+| Runtime config | N/A | `GET /runtime-config.json`: **NOT RUN** |
+| Effective published security headers | N/A | Actual response headers **NOT VERIFIED** |
+| Deployed exact-origin CORS | Positive and negative live probes **NOT RUN** | N/A |
+| Identity verdict | **BLOCKED / NOT VERIFIED** | **BLOCKED / NOT VERIFIED** |
+
+Do not substitute the GitHub check's attached `head_sha` for a provider-reported source SHA. The failed Pages deployment ID is useful evidence of the failed attempt only; it does not create a successful Web LKG or a canonical URL. No current Vercel API deployment ID is established. Historical Vercel comments/IDs are not carried forward as current identity.
+
+### Published-header acceptance — source versus deployed response
+
+Repository source currently tracks CSP in `frontend/vercel.json` and `frontend/public/_headers`, with `connect-src` constrained to `'self'`, exact API origins from `backend/app/origin-policy.json`, and its exact static origins. Tracked additional Web headers are:
+
+- `X-Frame-Options: DENY`
+- `X-Content-Type-Options: nosniff`
+- `Referrer-Policy: strict-origin-when-cross-origin`
+- `Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()`
+
+These are **repository/source and CI-test evidence only**. They do not establish what Cloudflare or Vercel actually served, whether a CDN/proxy overrode them, or which deployment is live.
+
+A published-header PASS requires, on the identified canonical Web deployment:
+1. Capture the actual HTTP response's effective enforced `Content-Security-Policy`; parse its `connect-src` and require exact equality with `'self'` plus the policy's exact API and static origins. Reject wildcard, unlisted hosts, suffix matches, broad schemes, paths, queries, fragments, and credentials.
+2. Inspect the actual response values for `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, and `Permissions-Policy` against the tracked expected values above; record missing, duplicate, conflicting, or overridden values as failures.
+3. From the approved Web origin, verify API preflight and GET return `Access-Control-Allow-Origin` byte-for-byte equal to the request Origin. Repeat with unlisted and lookalike origins and require the header absent and browser read blocked.
+4. Bind every captured header/result to timestamp, canonical URL, provider deployment ID, provider-reported full SHA, and HTTP status. Redact secrets and cookies.
+
+**Never infer published headers from source configuration.** Until provider identity and these live response checks are available, published CSP/CORS and Web security-header acceptance remain **NOT VERIFIED**. This section does not authorize provider writes, sessions, deploys, retries, or setting changes.

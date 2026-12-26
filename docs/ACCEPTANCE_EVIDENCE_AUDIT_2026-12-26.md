@@ -333,3 +333,38 @@ No live action was performed. Once the owner supplies an authorized read-only pa
 - ACC remains **0 PASS / 1 FAIL / 5 BLOCKED / 3 NOT RUN**. Sprint 0 remains **0/10**.
 - PR #563 remains untouched, OPEN/DRAFT/UNMERGED at `365e04dd1816a285bc2064d145c51d02e687231a`. PR #568 remains Draft/Open/Unmerged. No merge, Ready, manual deploy, force-push, main write, secret change, payment, persistent migration, or provider setting change.
 - Commercial invariants unchanged: dynamic admin-configured **14-day** trial (never 10); WhatsApp service caps **300 / 1,000 / 2,000**; offers **10 / 30 / 60**; prepaid top-up **100 units = 490 EGP / 30 SAR**; marketing/offer messages prepaid, never unlimited.
+
+
+---
+
+## 12. EXEC-PULSE-20261226-0313 — deployment-identity / exact-origin evidence closure
+
+### Exact candidate and independent CI/provider status
+
+- PR #568 candidate and branch head: `3c009d6062a231e1499b2f50e90ef367d58d52f2`, `aiba/plat-02-trial-01`; PR remains OPEN / DRAFT / UNMERGED.
+- Verify run [51874876680](https://github.com/AbdullahOmaar/ai-business-assistant/actions/runs/51874876680): **COMPLETED / SUCCESS, 13/13** on that exact SHA, including `backend-accounting`, `authenticated-api-smoke`, and `all-checks-passed`.
+- GitGuardian [160380374314](https://github.com/AbdullahOmaar/ai-business-assistant/runs/160380374314): **SUCCESS**, 56 commits scanned without uncovering secrets.
+- Cloudflare Pages [160380465855](https://github.com/AbdullahOmaar/ai-business-assistant/runs/160380465855): **FAILURE / Build failed**, existing deployment ID `6b01b214-e07d-47b3-bb41-a5b749dabc4d`. Provider logs/first failing command/exit code are inaccessible through current read-only evidence; cause **UNKNOWN**. No retry/redeploy.
+- Semaphore combined status on this exact SHA: [Pipeline FAILURE](https://abdullahomar.semaphoreci.com/workflows/065c3004-519e-4d7a-a129-f12b8154bb3d?pipeline_id=0fe22644-a9ef-4020-ac48-8a6ba4942274); failing task/step and cause **UNKNOWN**. This is separate from Verify and does not change its 13/13 verdict. No retry.
+- PR #563 remains untouched, OPEN / DRAFT / UNMERGED at frozen head `365e04dd1816a285bc2064d145c51d02e687231a`.
+
+### API and Web identity — separate records, no inferred PASS
+
+- **API — Vercel:** deployment ID **NOT VERIFIED**; immutable canonical URL **NOT VERIFIED**; provider environment/branch/full SHA **NOT VERIFIED**; `GET /version`, `GET /health`, and `GET /readyz` fingerprint/readiness **NOT RUN**. API identity verdict: **BLOCKED / NOT VERIFIED**.
+- **Web — Cloudflare Pages:** existing failed deployment ID `6b01b214-e07d-47b3-bb41-a5b749dabc4d`; immutable canonical served URL **NOT VERIFIED**; provider environment/branch/full SHA **NOT VERIFIED**; terminal result **FAILURE**; served build fingerprint and canonical HTTP 200 **NOT RUN**. Web identity verdict: **BLOCKED / NOT VERIFIED**.
+- GitHub's check being attached to the candidate SHA is not equivalent to a provider-reported full source SHA. Source configuration and CI checks are not live deployment evidence.
+
+### Exact-origin published-header contract
+
+- Repository evidence: shared exact-origin policy, backend CORS tests, and frontend Vercel/Cloudflare static CSP tests exist. Tracked Web security headers include CSP, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, and Permissions-Policy.
+- Required live proof is pinned in `docs/DEPLOYMENT_IDENTITY_ACCEPTANCE.md`: actual enforced CSP `connect-src` exact-match; inspect the four additional effective response headers; positive preflight/GET exact byte-for-byte CORS echo; unlisted/lookalike negative controls with absent ACAO and browser read denial; bind results to provider deployment ID, canonical URL, provider full SHA, timestamp, and HTTP status.
+- Actual published CSP/security headers and deployed exact-origin CORS: **NOT VERIFIED**. No source/CI evidence is promoted to live PASS.
+
+### Acceptance and policy boundaries preserved
+
+- API LKG and Web LKG: **NOT VERIFIED AS LKG**; rollback: **NOT AUTHORIZED / NOT RUN**.
+- Live Tenant A→B and B→A: **NOT RUN**.
+- Authenticated 390×844 and 1440×900: **NOT RUN**.
+- ACC remains **0 PASS / 1 FAIL / 5 BLOCKED / 3 NOT RUN**; Sprint 0 remains **0/10**.
+- No new feature, migration, provider write, deploy, manual redeploy, publish, merge, Ready transition, main write, force push, secret/credential exposure, or deletion. PR #563 remains frozen and untouched.
+- Commercial invariants unchanged: dynamic admin-configured **14-day** trial (never 10); WhatsApp service caps **300 / 1,000 / 2,000**; offers **10 / 30 / 60**; prepaid top-up **100 units = 490 EGP / 30 SAR**; marketing/offer messages prepaid, never unlimited.
