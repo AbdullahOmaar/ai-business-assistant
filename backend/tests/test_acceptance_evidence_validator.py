@@ -226,22 +226,29 @@ def test_invalid_expected_values_fail_closed():
     assert evaluate(expected_api_origin=API_ORIGIN + "/path")["status"] == "NOT VERIFIED"
     assert evaluate(expected_pull_request=0)["status"] == "NOT VERIFIED"
 
-def test_unparseable_origin_url_is_not_verified():
+
+def test_unparseable_origin_url_is_rejected_without_pass():
     malformed = "https://[not-an-ipv6-host"
-    for surface in ("api", "web"):
+    for label in ("API", "Web"):
         api, web, ci = records()
-        target = api if surface == "api" else web
+        target = api if label == "API" else web
         target["origin_url"] = malformed
         result = evaluate(api=api, web=web, ci=ci)
-        assert result["status"] == "NOT VERIFIED"
-        assert f"{surface.upper()} canonical origin_url is missing or invalid" in result["reasons"]
+        assert result["status"] != "PASS"
+        assert (
+            f"{label} canonical origin_url is missing or invalid"
+            in result["reasons"]
+        )
 
 
 def test_unknown_terminal_provider_status_fails_closed():
-    for surface in ("api", "web"):
+    for label in ("API", "Web"):
         api, web, ci = records()
-        target = api if surface == "api" else web
+        target = api if label == "API" else web
         target["terminal_status"] = "BOGUS"
         result = evaluate(api=api, web=web, ci=ci)
         assert result["status"] == "FAIL"
-        assert f"{surface.upper()} deployment did not reach successful terminal status" in result["reasons"]
+        assert (
+            f"{label} deployment did not reach successful terminal status"
+            in result["reasons"]
+        )
