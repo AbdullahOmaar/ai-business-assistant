@@ -8,6 +8,8 @@ RUNBOOK = ROOT / "docs" / "ROLLBACK_RUNBOOK.md"
 TENANT_TESTS = ROOT / "backend" / "tests" / "test_business_tenant_boundaries.py"
 CORS_TESTS = ROOT / "backend" / "tests" / "test_cors_origin_policy.py"
 DEPLOYMENT_PROCEDURE = ROOT / "docs" / "DEPLOYMENT_IDENTITY_ACCEPTANCE.md"
+TENANT_FIXTURE_TESTS = ROOT / "backend" / "tests" / "test_tenant_isolation_synthetic_fixtures.py"
+TENANT_ROUTE_MATRIX = ROOT / "backend" / "tests" / "test_route_role_tenant_matrix.py"
 
 
 def test_acceptance_ledger_keeps_exact_head_ci_separate_from_live_acceptance():
