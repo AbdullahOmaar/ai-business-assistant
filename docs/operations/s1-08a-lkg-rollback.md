@@ -2,79 +2,104 @@
 
 **Scope:** repository-side preparation and read-only inventory only. This does
 not authorize deployment, provider writes, rollback, database operations,
-authenticated sessions, or live rehearsal.
+authenticated sessions, runtime probes, or live rehearsal.
 
 Canonical policy: `docs/ROLLBACK_RUNBOOK.md`,
 `docs/ROLLBACK_FORWARD_ONLY.md`, `docs/LKG_RELEASE_RECORD_TEMPLATE.md`,
 and `docs/DEPLOYMENT_IDENTITY_ACCEPTANCE.md`.
 
-## Candidate qualification
+## Candidate qualification — API and Web are independent
 
-Evaluate API and Web independently. A candidate qualifies only with all of:
-1. Provider deployment ID and immutable canonical HTTPS URL.
-2. Surface, environment, source branch, and provider-correlated full 40-char SHA.
-3. Successful terminal provider deployment state.
-4. Prior Owner acceptance reference and timezone-aware timestamp for the exact
-   same SHA, surface, and environment.
-5. Runtime identity: API HTTP 200 /health=ok, /readyz=ready, /version commit
-   equals SHA prefix; Web HTTP 200 and served build fingerprint equals SHA prefix.
-6. Explicit compatibility review covering schema, API/data contract, security,
-   and dependent releases.
-7. Timestamped read-only evidence that the exact recovery target remains available.
+A candidate is eligible only when every item below is independently evidenced.
+Missing, malformed, future-dated, ambiguous, or contradictory evidence is a
+hard **STOP**; it is never treated as a warning or inferred from a green CI run.
 
-Missing, malformed, mismatched, or contradictory evidence means **NOT VERIFIED
-AS LKG**. Provider Ready, green GitHub Verify, recency, or a version string alone
-never qualifies a candidate. Never infer a full SHA from a prefix.
+1. **Origin and immutable deployment URL:** record `origin_url` separately
+   from `immutable_url`. The origin is exactly `https://host[:port]` with no
+   path, query, fragment, username, or password. It must equal the canonical
+   origin parsed from the immutable deployment URL. Runtime probes must report
+   the same surface-specific origin.
+2. **Provider correlation:** record and cross-check repository, PR number,
+   provider, project, deployment ID, immutable URL, origin, environment,
+   source branch, and full 40-character source SHA. All values must describe
+   the same deployment; no value may be inferred from a PR comment or short SHA.
+3. **Terminal provider state:** provider result must be a successful terminal
+   state. Pending, unknown, failed, cancelled, or timed-out means STOP.
+4. **Prior Owner acceptance:** reference and timezone-aware, non-future time
+   for the exact same SHA, surface, and environment.
+5. **Runtime identity:** API requires HTTP 200 `/health=ok`, HTTP 200
+   `/readyz=ready`, and `/version` full identity matching the candidate SHA
+   prefix. Web requires HTTP 200 and served build fingerprint matching the
+   candidate SHA prefix. Runtime origin must match the candidate origin.
+   API-only fields cannot satisfy Web evidence and vice versa.
+6. **Compatibility evidence:** record review reference, reviewer, review time,
+   current and candidate schema revisions, API contract revision, data
+   contract revision, and the reviewed dependent-release list. Compatibility
+   must be explicitly true; missing/unknown revisions or dependents means STOP.
+7. **Recovery target identity:** identify a separate inventory recovery-target
+   record by candidate ID, deployment ID, immutable URL, surface, provider,
+   project, environment, branch, and full SHA. Its availability, evidence, and
+   timezone-aware verification time must be present and must match the exact
+   referenced record. A generic “available” flag without the target identity
+   is insufficient.
 
-Run the offline guard and tests:
-```bash
-python scripts/lkg_inventory_validator.py
-python -m unittest discover -s tests -p 'test_lkg_inventory_validator.py' -v
-```
-No network, provider, or database calls are made. The guard rejects any
-candidate marked VERIFIED AS LKG while mandatory evidence is incomplete.
+Provider “Ready”, green GitHub Verify, a version prefix alone, recency, or a
+URL without provider correlation never qualifies a candidate as LKG. Never
+infer a full SHA from a prefix.
 
 ## Read-only inventory — 2026-12-26
 
 Machine-readable record: `lkg-candidate-inventory-2026-12-26.json`.
-- Vercel API Ready Preview is recorded from PR comment 8072002696, but no
-  provider-correlated full SHA, prior Owner acceptance, runtime checks,
-  compatibility review, or recovery-target evidence is available.
-- Cloudflare Pages Web build failed; PR comment 8072001925 identifies
-  deployment 28d5c5d3-0023-476d-82ba-92e8da1d36be. Root cause/log unavailable.
-- Vercel Web and API attempts hit api-deployments-free-per-day quota in comments
-  8072002287 and 8072008405; no deployment identity was supplied.
+The current Vercel API Ready Preview, Cloudflare Pages failure, and Vercel
+quota failures remain **NOT VERIFIED AS LKG**. The record deliberately leaves
+uncorrelated identity, compatibility, runtime, and recovery-target fields
+unknown/null. No recovery target is asserted available. API and Web remain
+independently **NOT VERIFIED AS LKG**; global decision is **STOP**.
 
-API and Web verdicts: **NOT VERIFIED AS LKG**. This is a point-in-time record,
-not a live provider query.
-
-## Deterministic rollback decision
+## Deterministic decision and STOP conditions
 
 1. Capture incident, timestamp, affected surface, current deployment ID, URL,
-   and full SHA; preserve sanitized evidence.
-2. Stop progression for the affected release.
-3. Select and qualify LKG independently for each affected surface.
-4. Verify schema/API compatibility. If unknown or unsafe, STOP and fix forward.
-5. Confirm exact provider recovery target availability by read-only evidence.
-6. Prepare incident, current/target identities, evidence, compatibility,
-   decision owner/time, and exact surface/target/action.
-7. **STOP:** no provider action until explicit Owner authorization names the
-   surface, exact deployment target, and action.
-8. After separately authorized execution, verify that same surface and target.
-   API: health/readiness/version. Web: HTTP 200/build fingerprint. If failed,
-   stop and escalate; no blind repeated rollback.
+   and full SHA; preserve sanitized evidence only.
+2. Stop release progression for the affected surface.
+3. Qualify the API and Web LKG independently. Never substitute one surface for
+   the other.
+4. STOP on provider failure/unknown state, provider-correlation mismatch,
+   origin/runtime identity mismatch, incompatible or unknown schema/API/data
+   contract, missing/unreadable/mismatched recovery target, future or unknown
+   evidence, or missing explicit approval.
+5. If compatibility is unknown or unsafe, STOP and fix forward. No database
+   downgrade, reverse migration, restore-overwrite, or migration-history edit.
+6. Prepare incident, current and target identities, all evidence references,
+   compatibility record, and the exact proposed surface/target/action.
+7. **STOP — authorization boundary:** no provider action is permitted by this
+   runbook, a Fast Path, a manager role, a release checklist, or S1-08A
+   acceptance. Execution requires a separate, explicit, one-time Owner/Boss
+   approval naming the exact surface, immutable target deployment ID/URL, and
+   action. Approval for one surface/target/action grants no authority for any
+   other surface, target, database operation, or future action.
+8. Only after that separate approval may an authorized operator execute the
+   named provider action. Verify the same surface and target afterward. On
+   failed verification, STOP and escalate; never perform blind repeated
+   rollbacks.
+
+## Offline guard and tests
+
+```bash
+python scripts/lkg_inventory_validator.py
+python -m unittest discover -s tests -p 'test_lkg_inventory_validator.py' -v
+```
+
+The guard performs no network, provider, runtime, or database calls. It
+rejects incomplete LKG claims and invalid STOP/authority policy.
 
 ## Hard boundaries
 
 - No provider writes, manual deploy/publish, rollback, settings changes, live
   session, or runtime probes in S1-08A.
 - No merge, Ready, force push, new branch, or permanent/production/unknown DB.
-- Database recovery is forward-only: no downgrade, reverse migration,
-  restore-overwrite, DROP/TRUNCATE, or migration-history edits.
 - Only job-owned ephemeral PostgreSQL is allowed for CI trials.
 - Never mix API and Web identities or include secrets, credentials, cookies,
   database URLs, or customer data.
 
-S1-08A closes after this procedure, inventory, automated rejection tests, and
-terminal-green exact-head Verify are committed. Live LKG/rollback rehearsal is
-S1-08B: **NOT RUN / NOT AUTHORIZED**.
+S1-08A is repository-side preparation only. S1-08B live LKG/rollback rehearsal
+remains **NOT RUN / NOT AUTHORIZED** and requires its own Owner/Boss gate.
